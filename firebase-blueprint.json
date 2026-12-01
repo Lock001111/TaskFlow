@@ -1,0 +1,288 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "User workspace preferences, categories, and notification templates",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"]
+        },
+        "soundEnabled": {
+          "type": "boolean"
+        },
+        "pushEnabled": {
+          "type": "boolean"
+        },
+        "categories": {
+          "type": "array"
+        },
+        "notificationTemplates": {
+          "type": "array"
+        },
+        "selectedCalendarIds": {
+          "type": "array"
+        },
+        "targetCalendarId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "pinnedHeaders": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "theme", "soundEnabled", "categories", "notificationTemplates", "createdAt", "updatedAt"]
+    },
+    "TaskItem": {
+      "title": "TaskItem",
+      "description": "Task or recurring reminder with optional deadline, subtasks, and calendar link",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "subcategory": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "critical"]
+        },
+        "hasDeadline": {
+          "type": "boolean"
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "dueTime": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "recurrence": {
+          "type": "string",
+          "enum": ["none", "daily", "weekly", "monthly", "yearly", "custom"]
+        },
+        "customIntervalValue": {
+          "type": "integer"
+        },
+        "customIntervalUnit": {
+          "type": "string",
+          "enum": ["days", "weeks", "months", "years"]
+        },
+        "autoRegenerate": {
+          "type": "boolean"
+        },
+        "resetSubtasksOnRepeat": {
+          "type": "boolean"
+        },
+        "notifyOffsets": {
+          "type": "array"
+        },
+        "customNotifs": {
+          "type": "array"
+        },
+        "subtasks": {
+          "type": "array"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"]
+        },
+        "cycleCount": {
+          "type": "integer"
+        },
+        "googleCalendarEventId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "googleCalendarId": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "completedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "category", "priority", "hasDeadline", "recurrence", "status", "cycleCount", "createdAt", "updatedAt"]
+    },
+    "CompletedHistoryItem": {
+      "title": "CompletedHistoryItem",
+      "description": "Immutable record of a completed task cycle",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "subcategory": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "critical"]
+        },
+        "hasDeadline": {
+          "type": "boolean"
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "dueTime": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "recurrence": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "customIntervalValue": {
+          "type": "integer"
+        },
+        "customIntervalUnit": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "cycleCount": {
+          "type": "integer"
+        },
+        "subtasksSummary": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "subtasksSnapshot": {
+          "type": "array"
+        },
+        "completedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "wasOnTime": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "taskId", "title", "priority", "hasDeadline", "completedAt", "wasOnTime", "createdAt"]
+    },
+    "ActivityLogItem": {
+      "title": "ActivityLogItem",
+      "description": "Audit log entry for task and sync actions",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "timestamp", "action", "description", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "User workspace preferences and taxonomy definitions"
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/TaskItem" },
+      "description": "User tasks, recurring reminders, and subtask checklists"
+    },
+    "/users/{userId}/completedHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/CompletedHistoryItem" },
+      "description": "Completed task cycle history"
+    },
+    "/users/{userId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLogItem" },
+      "description": "User activity log stream"
+    }
+  }
+}

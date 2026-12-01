@@ -1,0 +1,991 @@
+import React, { useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  Bell,
+  Calendar,
+  Cloud,
+  Database,
+  Download,
+  FileSpreadsheet,
+  FolderOpen,
+  LogOut,
+  Pencil,
+  Pin,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Tag,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  CategoryGroup,
+  GoogleCalendarInfo,
+  InternalBackupEntry,
+  NotificationTemplate,
+  SettingsTab,
+  TaskItem,
+  WorkspaceSettings,
+} from '../types/taskflow';
+import type { ExportScope } from '../lib/exportImport';
+import { GoogleSignInButton } from './GoogleSignInButton';
+import { PWAInstallButton } from './PWAInstallButton';
+
+interface SettingsViewProps {
+  activeTab: SettingsTab;
+  onTabChange: (tab: SettingsTab) => void;
+  pinned: boolean;
+  onTogglePin: () => void;
+  user: User | null;
+  isSigningIn: boolean;
+  isCalendarConnected: boolean;
+  calendars: GoogleCalendarInfo[];
+  settings: WorkspaceSettings;
+  tasks: TaskItem[];
+  internalBackups: InternalBackupEntry[];
+  pushPermission: NotificationPermission | 'unsupported';
+  onGoogleSignIn: () => void;
+  onConnectGoogleCalendar: () => void;
+  onGoogleSignOut: () => void;
+  onForceCloudSync: () => void;
+  onToggleCalendarSelection: (calId: string) => void;
+  onSetTargetCalendar: (calId: string) => void;
+  onRefreshCalendars: () => void;
+  onAddCategory: (name: string, color: string) => void;
+  onRenameCategory: (catId: string, newName: string) => void;
+  onDeleteCategory: (catId: string) => void;
+  onAddSubcategory: (catId: string, subName: string) => void;
+  onDeleteSubcategory: (catId: string, subName: string) => void;
+  onAddNotifTemplate: (val: number, unit: 'days' | 'hours' | 'minutes') => void;
+  onToggleNotifTemplateFlag: (
+    id: string,
+    field: 'enabled' | 'defaultChecked',
+    val: boolean
+  ) => void;
+  onDeleteNotifTemplate: (id: string) => void;
+  onUpdateSettings: (partial: Partial<WorkspaceSettings>) => void;
+  onRequestPushPermission: () => void;
+  onTestUrgentPush: () => void;
+  onOpenExportPreview: (
+    type: 'excel' | 'pdf',
+    title: string,
+    scope: ExportScope,
+    author: string
+  ) => void;
+  onDownloadExcelTemplate: () => void;
+  onImportExcelFile: (file: File) => void;
+  onRunFullBackup: (trigger: string, writeLocal: boolean) => void;
+  onPickBackupFolder: () => void;
+  onClearBackupFolder: () => void;
+  onRestoreInternalBackup: (id: string) => void;
+  onDownloadInternalBackup: (id: string) => void;
+  onDeleteInternalBackup: (id: string) => void;
+  onImportJsonBackup: (file: File) => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  activeTab,
+  onTabChange,
+  pinned,
+  onTogglePin,
+  user,
+  isSigningIn,
+  isCalendarConnected,
+  calendars,
+  settings,
+  tasks,
+  internalBackups,
+  pushPermission,
+  onGoogleSignIn,
+  onConnectGoogleCalendar,
+  onGoogleSignOut,
+  onForceCloudSync,
+  onToggleCalendarSelection,
+  onSetTargetCalendar,
+  onRefreshCalendars,
+  onAddCategory,
+  onRenameCategory,
+  onDeleteCategory,
+  onAddSubcategory,
+  onDeleteSubcategory,
+  onAddNotifTemplate,
+  onToggleNotifTemplateFlag,
+  onDeleteNotifTemplate,
+  onUpdateSettings,
+  onRequestPushPermission,
+  onTestUrgentPush,
+  onOpenExportPreview,
+  onDownloadExcelTemplate,
+  onImportExcelFile,
+  onRunFullBackup,
+  onPickBackupFolder,
+  onClearBackupFolder,
+  onRestoreInternalBackup,
+  onDownloadInternalBackup,
+  onDeleteInternalBackup,
+  onImportJsonBackup,
+}) => {
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatColor, setNewCatColor] = useState('#4f46e5');
+  const [subInputs, setSubInputs] = useState<Record<string, string>>({});
+  const [renamingCatId, setRenamingCatId] = useState<string | null>(null);
+  const [renamingText, setRenamingText] = useState('');
+
+  const [newTplVal, setNewTplVal] = useState(5);
+  const [newTplUnit, setNewTplUnit] = useState<'days' | 'hours' | 'minutes'>('days');
+
+  const [exportTitle, setExportTitle] = useState('Laporan Jadwal & Tugas TaskFlow Pro');
+  const [exportScope, setExportScope] = useState<ExportScope>('all_with_history');
+  const [exportAuthor, setExportAuthor] = useState(
+    user?.displayName || user?.email || 'Pengguna TaskFlow Pro'
+  );
+
+  const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'sync', label: 'Cloud Sync & PWA', icon: <Cloud className="w-3.5 h-3.5" /> },
+    { id: 'calendar', label: 'Google Calendar', icon: <Calendar className="w-3.5 h-3.5" /> },
+    { id: 'categories', label: 'Kategori & Sub', icon: <Tag className="w-3.5 h-3.5" /> },
+    { id: 'notifications', label: 'Push Notifikasi', icon: <Bell className="w-3.5 h-3.5" /> },
+    { id: 'export', label: 'Ekspor & Impor', icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
+    { id: 'backup', label: 'Backup & Restore', icon: <Database className="w-3.5 h-3.5" /> },
+  ];
+
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
+      {/* Sticky Tabs Bar */}
+      <div
+        className={`px-4 py-2.5 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 rounded-t-xl ${
+          pinned ? 'sticky top-16 z-20 shadow-md' : ''
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-1">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => onTabChange(t.id)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === t.id
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 border border-slate-200 dark:border-slate-700 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {t.icon}
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={onTogglePin}
+          title={pinned ? 'Lepas sematan header' : 'Sematkan header'}
+          className={`p-2 rounded-lg border cursor-pointer transition-colors ${
+            pinned
+              ? 'bg-indigo-600 border-indigo-600 text-white'
+              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <Pin className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="p-5 space-y-5">
+        {/* TAB 1: CLOUD SYNC & PWA */}
+        {activeTab === 'sync' && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Sinkronisasi Cloud Real-Time
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Masuk dengan akun Google Anda agar seluruh tugas, riwayat, kategori, dan pengaturan langsung tersinkron otomatis antar PC dan HP secara real-time.
+                  </p>
+                </div>
+                {user ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onForceCloudSync}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Sync Sekarang
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onGoogleSignOut}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-semibold cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Keluar
+                    </button>
+                  </div>
+                ) : (
+                  <GoogleSignInButton onClick={onGoogleSignIn} disabled={isSigningIn} />
+                )}
+              </div>
+
+              <div className="px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  Status:{' '}
+                  {user ? (
+                    <strong className="text-emerald-600 dark:text-emerald-400">
+                      Terhubung sebagai {user.email || user.displayName}
+                    </strong>
+                  ) : (
+                    <strong className="text-slate-600 dark:text-slate-400">
+                      Penyimpanan Lokal (Offline-First)
+                    </strong>
+                  )}
+                </div>
+                <div className="text-slate-500 dark:text-slate-400 tabular-nums">
+                  Terakhir sync:{' '}
+                  {settings.lastSyncAt
+                    ? new Date(settings.lastSyncAt).toLocaleString('id-ID')
+                    : '-'}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Instalasi Aplikasi Mandiri (PWA)
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Pasang TaskFlow Pro di Windows, Mac, Android, atau iOS agar dapat diakses cepat dan tetap bekerja saat offline.
+                  </p>
+                </div>
+                <PWAInstallButton variant="settings" />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: GOOGLE CALENDAR */}
+        {activeTab === 'calendar' && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Integrasi Google Calendar
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Tampilkan agenda Google Calendar di Kalender TaskFlow Pro, kirim tugas berbatas waktu ke kalender Anda, atau ubah acara kalender menjadi tugas.
+                  </p>
+                </div>
+                {isCalendarConnected ? (
+                  <button
+                    type="button"
+                    onClick={onRefreshCalendars}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Muat Ulang Kalender
+                  </button>
+                ) : (
+                  <GoogleSignInButton
+                    onClick={onConnectGoogleCalendar}
+                    disabled={isSigningIn}
+                    label="Hubungkan Google Calendar"
+                  />
+                )}
+              </div>
+
+              {isCalendarConnected && (
+                <div className="space-y-3 pt-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                      Kalender Tujuan Saat Mengirim Tugas
+                    </label>
+                    <select
+                      value={settings.targetCalendarId || 'primary'}
+                      onChange={(e) => onSetTargetCalendar(e.target.value)}
+                      className="w-full max-w-md px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                    >
+                      {calendars
+                        .filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer')
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.summary} {c.primary ? '(Utama)' : ''}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">
+                      Kalender yang Ditampilkan di Tampilan Jadwal:
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {calendars.map((c) => {
+                        const checked = (settings.selectedCalendarIds || ['primary']).includes(
+                          c.id
+                        );
+                        return (
+                          <label
+                            key={c.id}
+                            className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer text-xs"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => onToggleCalendarSelection(c.id)}
+                              className="rounded border-slate-300 text-indigo-600"
+                            />
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: c.backgroundColor || '#4f46e5' }}
+                            />
+                            <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                              {c.summary} {c.primary ? '(Utama)' : ''}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: CATEGORIES */}
+        {activeTab === 'categories' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <input
+                type="text"
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                placeholder="Nama kategori baru..."
+                className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+              />
+              <input
+                type="color"
+                value={newCatColor}
+                onChange={(e) => setNewCatColor(e.target.value)}
+                className="w-10 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer p-0.5"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (newCatName.trim()) {
+                    onAddCategory(newCatName.trim(), newCatColor);
+                    setNewCatName('');
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Kategori
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                    <th className="py-2.5 px-3 text-left">Warna</th>
+                    <th className="py-2.5 px-3 text-left">Nama Kategori</th>
+                    <th className="py-2.5 px-3 text-left">Subkategori</th>
+                    <th className="py-2.5 px-3 text-left">Tugas Aktif</th>
+                    <th className="py-2.5 px-3 text-left">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {settings.categories.map((c: CategoryGroup) => {
+                    const count = tasks.filter(
+                      (t) => t.status === 'active' && t.category === c.name
+                    ).length;
+                    return (
+                      <tr key={c.id} className="align-top">
+                        <td className="py-2.5 px-3">
+                          <span
+                            className="inline-block w-4 h-4 rounded"
+                            style={{ backgroundColor: c.color }}
+                          />
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-slate-100">
+                          {renamingCatId === c.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={renamingText}
+                                onChange={(e) => setRenamingText(e.target.value)}
+                                className="px-2 py-1 rounded border border-indigo-400 bg-white dark:bg-slate-800 text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (renamingText.trim()) {
+                                    onRenameCategory(c.id, renamingText.trim());
+                                  }
+                                  setRenamingCatId(null);
+                                }}
+                                className="px-2 py-1 rounded bg-indigo-600 text-white text-[11px] cursor-pointer"
+                              >
+                                Simpan
+                              </button>
+                            </div>
+                          ) : (
+                            c.name
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 space-y-1.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            {(c.subcategories || []).map((sn) => (
+                              <span
+                                key={sn}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                              >
+                                {sn}
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteSubcategory(c.id, sn)}
+                                  className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={subInputs[c.id] || ''}
+                              onChange={(e) =>
+                                setSubInputs((p) => ({ ...p, [c.id]: e.target.value }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && (subInputs[c.id] || '').trim()) {
+                                  onAddSubcategory(c.id, subInputs[c.id].trim());
+                                  setSubInputs((p) => ({ ...p, [c.id]: '' }));
+                                }
+                              }}
+                              placeholder="+ Subkategori..."
+                              className="w-36 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if ((subInputs[c.id] || '').trim()) {
+                                  onAddSubcategory(c.id, subInputs[c.id].trim());
+                                  setSubInputs((p) => ({ ...p, [c.id]: '' }));
+                                }
+                              }}
+                              className="px-2 py-1 rounded bg-indigo-600 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              + Sub
+                            </button>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 tabular-nums text-slate-600 dark:text-slate-400">
+                          {count} tugas
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingCatId(c.id);
+                                setRenamingText(c.name);
+                              }}
+                              className="p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteCategory(c.id)}
+                              className="p-1.5 rounded border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: PUSH NOTIFICATIONS */}
+        {activeTab === 'notifications' && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  Sistem Push Notifikasi Tugas Mendesak
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                  Status izin browser:{' '}
+                  <strong>
+                    {pushPermission === 'granted'
+                      ? 'Aktif'
+                      : pushPermission === 'denied'
+                      ? 'Diblokir'
+                      : 'Belum Diaktifkan'}
+                  </strong>
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={onRequestPushPermission}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Aktifkan Notifikasi Browser
+                </button>
+                <button
+                  type="button"
+                  onClick={onTestUrgentPush}
+                  className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs font-semibold cursor-pointer"
+                >
+                  Uji Push Mendesak
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.pushEnabled !== false}
+                  onChange={(e) => onUpdateSettings({ pushEnabled: e.target.checked })}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <span>Kirim notifikasi push sistem untuk pengingat & tugas mendesak</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.soundEnabled !== false}
+                  onChange={(e) => onUpdateSettings({ soundEnabled: e.target.checked })}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <span>Bunyikan nada lembut (chime) saat notifikasi muncul</span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                Tambah Template Pengingat:
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={newTplVal}
+                onChange={(e) => setNewTplVal(Number(e.target.value) || 1)}
+                className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              />
+              <select
+                value={newTplUnit}
+                onChange={(e) =>
+                  setNewTplUnit(e.target.value as 'days' | 'hours' | 'minutes')
+                }
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              >
+                <option value="days">Hari Sebelum</option>
+                <option value="hours">Jam Sebelum</option>
+                <option value="minutes">Menit Sebelum</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => onAddNotifTemplate(newTplVal, newTplUnit)}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold cursor-pointer"
+              >
+                + Tambah
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                    <th className="py-2.5 px-3 text-left">Label Pengingat</th>
+                    <th className="py-2.5 px-3 text-left">Waktu</th>
+                    <th className="py-2.5 px-3 text-left">Tampilkan di Tugas</th>
+                    <th className="py-2.5 px-3 text-left">Centang Default</th>
+                    <th className="py-2.5 px-3 text-left">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {settings.notificationTemplates.map((tpl: NotificationTemplate) => {
+                    const unitName =
+                      tpl.unit === 'days' ? 'Hari' : tpl.unit === 'hours' ? 'Jam' : 'Menit';
+                    return (
+                      <tr key={tpl.id}>
+                        <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-slate-100">
+                          {tpl.label}
+                        </td>
+                        <td className="py-2.5 px-3 tabular-nums text-slate-600 dark:text-slate-400">
+                          {tpl.value === 0
+                            ? 'Saat Deadline'
+                            : `${tpl.value} ${unitName} Sebelum`}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={tpl.enabled}
+                              onChange={(e) =>
+                                onToggleNotifTemplateFlag(tpl.id, 'enabled', e.target.checked)
+                              }
+                            />
+                            <span>{tpl.enabled ? 'Aktif' : 'Sembunyi'}</span>
+                          </label>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={tpl.defaultChecked}
+                              onChange={(e) =>
+                                onToggleNotifTemplateFlag(
+                                  tpl.id,
+                                  'defaultChecked',
+                                  e.target.checked
+                                )
+                              }
+                            />
+                            <span>{tpl.defaultChecked ? 'Ya' : 'Tidak'}</span>
+                          </label>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {tpl.system ? (
+                            <span className="text-slate-400">Bawaan</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteNotifTemplate(tpl.id)}
+                              className="px-2 py-1 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 font-semibold cursor-pointer"
+                            >
+                              Hapus
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: EXPORT & IMPORT */}
+        {activeTab === 'export' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Ekspor Excel (.xlsx) & PDF
+              </h3>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  Judul Laporan
+                </label>
+                <input
+                  type="text"
+                  value={exportTitle}
+                  onChange={(e) => setExportTitle(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  Cakupan Data
+                </label>
+                <select
+                  value={exportScope}
+                  onChange={(e) => setExportScope(e.target.value as ExportScope)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  <option value="all_with_history">Semua Tugas + Riwayat Selesai</option>
+                  <option value="active_only">Hanya Tugas Aktif</option>
+                  <option value="filtered">Sesuai Filter Saat Ini</option>
+                  <option value="history_only">Hanya Riwayat Selesai</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  Nama Pembuat
+                </label>
+                <input
+                  type="text"
+                  value={exportAuthor}
+                  onChange={(e) => setExportAuthor(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenExportPreview('excel', exportTitle, exportScope, exportAuthor)
+                  }
+                  className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Preview & Ekspor Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenExportPreview('pdf', exportTitle, exportScope, exportAuthor)
+                  }
+                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Preview & Ekspor PDF
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Impor Tugas dari Excel (.xlsx)
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Impor daftar tugas secara massal dari file Excel hasil ekspor TaskFlow Pro atau menggunakan template resmi.
+              </p>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={onDownloadExcelTemplate}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Unduh Template
+                </button>
+                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  Pilih File Excel (.xlsx)
+                  <input
+                    type="file"
+                    accept=".xlsx"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) onImportExcelFile(f);
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 6: BACKUP & RESTORE */}
+        {activeTab === 'backup' && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  Backup Otomatis & File Lokal (.json)
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => onRunFullBackup('Manual', true)}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Backup Sekarang (Internal + File)
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    Penjadwalan Otomatis
+                  </label>
+                  <select
+                    value={settings.autoBackupEnabled ? 'true' : 'false'}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        autoBackupEnabled: e.target.value === 'true',
+                        lastAutoBackupAt:
+                          e.target.value === 'true' && !settings.lastAutoBackupAt
+                            ? new Date().toISOString()
+                            : settings.lastAutoBackupAt,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  >
+                    <option value="false">Nonaktif</option>
+                    <option value="true">Aktif (Terjadwal)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    Interval Backup
+                  </label>
+                  <select
+                    value={settings.autoBackupIntervalMinutes || 60}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        autoBackupIntervalMinutes: Number(e.target.value) || 60,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  >
+                    <option value={15}>Setiap 15 Menit</option>
+                    <option value={60}>Setiap 1 Jam</option>
+                    <option value={360}>Setiap 6 Jam</option>
+                    <option value={1440}>Harian (24 Jam)</option>
+                    <option value={10080}>Mingguan (7 Hari)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
+                <div>
+                  <div className="font-bold">Folder Backup Lokal</div>
+                  <div className="text-slate-500 dark:text-slate-400">
+                    {settings.backupFolderName
+                      ? `Folder: "${settings.backupFolderName}"`
+                      : 'Default: Folder Downloads'}
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={onPickBackupFolder}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    Pilih Folder
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClearBackupFolder}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={settings.autoBackupWriteLocal !== false}
+                    onChange={(e) =>
+                      onUpdateSettings({ autoBackupWriteLocal: e.target.checked })
+                    }
+                  />
+                  <span>Simpan file .json lokal saat jadwal otomatis berjalan</span>
+                </label>
+
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  Restore dari File JSON
+                  <input
+                    type="file"
+                    accept=".json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) onImportJsonBackup(f);
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  Snapshot Backup Internal ({internalBackups.length}/10)
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => onRunFullBackup('Snapshot Cepat', false)}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  + Buat Snapshot
+                </button>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                      <th className="py-2 px-3 text-left">#</th>
+                      <th className="py-2 px-3 text-left">Waktu Backup</th>
+                      <th className="py-2 px-3 text-left">Pemicu</th>
+                      <th className="py-2 px-3 text-left">Isi Data</th>
+                      <th className="py-2 px-3 text-left">Ukuran</th>
+                      <th className="py-2 px-3 text-left">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {internalBackups.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 text-center text-slate-500">
+                          Belum ada snapshot backup.
+                        </td>
+                      </tr>
+                    ) : (
+                      internalBackups.map((b, i) => (
+                        <tr key={b.id}>
+                          <td className="py-2 px-3 font-bold tabular-nums">#{i + 1}</td>
+                          <td className="py-2 px-3 tabular-nums">
+                            {new Date(b.createdAt).toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-2 px-3 font-semibold text-indigo-600 dark:text-indigo-400">
+                            {b.trigger}
+                          </td>
+                          <td className="py-2 px-3 tabular-nums">
+                            {b.taskCount} Tugas, {b.historyCount} Riwayat
+                          </td>
+                          <td className="py-2 px-3 tabular-nums">{b.sizeLabel}</td>
+                          <td className="py-2 px-3">
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onRestoreInternalBackup(b.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 text-white font-semibold cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                Restore
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDownloadInternalBackup(b.id)}
+                                className="p-1.5 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteInternalBackup(b.id)}
+                                className="p-1.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

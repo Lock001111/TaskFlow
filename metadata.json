@@ -1,0 +1,6 @@
+{
+  "name": "TaskFlow Pro",
+  "description": "Aplikasi pengingat tugas pintar dengan sinkronisasi cloud real-time, notifikasi push mendesak, integrasi Google Calendar, dan mode gelap.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

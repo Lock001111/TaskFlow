@@ -1,0 +1,2078 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="TaskFlow Pro" />
+  <title>TaskFlow Pro — Smart Reminder & Sync</title>
+
+  <!-- Browser Tab Favicon (Inline SVG agar selalu tajam) -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%234f46e5'/%3E%3Cstop offset='55%25' stop-color='%232563eb'/%3E%3Cstop offset='100%25' stop-color='%230ea5e9'/%3E%3C/linearGradient%3E%3ClinearGradient id='c' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2334d399'/%3E%3Cstop offset='100%25' stop-color='%2310b981'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' rx='116' fill='url(%23g)'/%3E%3Crect x='96' y='108' width='320' height='312' rx='44' fill='%23ffffff' fill-opacity='0.97'/%3E%3Crect x='168' y='74' width='176' height='58' rx='22' fill='%231e1b4b'/%3E%3Ccircle cx='256' cy='103' r='10' fill='%2338bdf8'/%3E%3Cpath d='M164 252 l54 54 l130 -130' fill='none' stroke='url(%23c)' stroke-width='38' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='156' y='346' width='200' height='24' rx='12' fill='%23cbd5e1'/%3E%3Ccircle cx='394' cy='126' r='46' fill='%23f59e0b'/%3E%3Cpath d='M394 102 v26 l16 10' fill='none' stroke='%23ffffff' stroke-width='10' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" id="appleTouchIcon" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.3/dist/jspdf.plugin.autotable.min.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+
+  <style>
+    :root {
+      --bg: #f3f6fb; --surface: #ffffff; --surface-2: #f8fafc; --surface-hover: #f1f5f9;
+      --border: #e2e8f0; --text: #0f172a; --text-muted: #64748b;
+      --primary: #4f46e5; --primary-hover: #4338ca; --primary-soft: #eef2ff;
+      --success: #10b981; --success-soft: #ecfdf5;
+      --warning: #f59e0b; --warning-soft: #fffbeb;
+      --danger: #ef4444; --danger-soft: #fef2f2;
+      --info: #0ea5e9; --info-soft: #f0f9ff;
+      --notif-card-bg: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); --notif-card-border: #f59e0b;
+      --overdue-card-bg: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%); --overdue-card-border: #ef4444;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 6px 18px rgba(15, 23, 42, 0.07);
+      --shadow-lg: 0 18px 36px rgba(15, 23, 42, 0.14);
+      --radius: 12px; --topbar-h: 55px; --stats-h: 74px;
+    }
+    [data-theme="dark"] {
+      --bg: #0b1120; --surface: #111827; --surface-2: #1e293b; --surface-hover: #263349;
+      --border: #283548; --text: #f1f5f9; --text-muted: #94a3b8;
+      --primary: #6366f1; --primary-hover: #818cf8; --primary-soft: rgba(99, 102, 241, 0.16);
+      --success: #34d399; --success-soft: rgba(16, 185, 129, 0.15);
+      --warning: #fbbf24; --warning-soft: rgba(245, 158, 11, 0.15);
+      --danger: #f87171; --danger-soft: rgba(239, 68, 68, 0.15);
+      --info: #38bdf8; --info-soft: rgba(14, 165, 233, 0.15);
+      --notif-card-bg: linear-gradient(135deg, rgba(245, 158, 11, 0.18) 0%, rgba(217, 119, 6, 0.10) 100%); --notif-card-border: #d97706;
+      --overdue-card-bg: linear-gradient(135deg, rgba(239, 68, 68, 0.18) 0%, rgba(185, 28, 28, 0.10) 100%); --overdue-card-border: #ef4444;
+      --shadow-sm: 0 1px 2px rgba(0,0,0,0.25); --shadow-md: 0 6px 18px rgba(0,0,0,0.35); --shadow-lg: 0 18px 36px rgba(0,0,0,0.5);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg); color: var(--text); min-height: 100vh;
+      transition: background 0.25s, color 0.25s; line-height: 1.42; font-size: 13.5px;
+    }
+    .app-shell { display: grid; grid-template-columns: 245px 1fr; min-height: 100vh; }
+    .sidebar {
+      background: var(--surface); border-right: 1px solid var(--border); padding: 15px 12px;
+      display: flex; flex-direction: column; gap: 13px; position: sticky; top: 0; height: 100vh; overflow-y: auto; z-index: 40;
+    }
+    .sidebar-backdrop { display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(2px); z-index: 35; }
+    .sidebar-backdrop.open { display: block; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 10px; cursor: pointer; transition: background 0.16s; }
+    .brand:hover { background: var(--surface-hover); }
+    .brand-logo { width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0; overflow: hidden; box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28); }
+    .brand-logo svg { width: 100%; height: 100%; display: block; }
+    .brand h1 { font-size: 15px; font-weight: 800; letter-spacing: -0.02em; }
+    .brand span { font-size: 11px; color: var(--text-muted); display: block; }
+    .nav-group { display: flex; flex-direction: column; gap: 3px; }
+    .nav-label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 4px 10px; }
+    .nav-btn {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8.5px 11px;
+      border-radius: 9px; border: none; background: transparent; color: var(--text); font-family: inherit;
+      font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.16s; text-align: left; width: 100%;
+    }
+    .nav-btn:hover { background: var(--surface-hover); }
+    .nav-btn.active { background: var(--primary-soft); color: var(--primary); }
+    .nav-btn-left { display: flex; align-items: center; gap: 8px; }
+    .badge-count { font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border); }
+    .nav-btn.active .badge-count { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .sync-card { margin-top: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 7px; }
+    .sync-status-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); flex-shrink: 0; }
+    .dot.online { background: var(--success); box-shadow: 0 0 0 3px var(--success-soft); }
+    .dot.syncing { background: var(--info); animation: pulse 1.2s infinite; }
+    .dot.error { background: var(--danger); }
+    @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(1.25); } }
+
+    .main { display: flex; flex-direction: column; min-width: 0; }
+    .topbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 9px 20px; display: flex; align-items: center; justify-content: space-between; gap: 10px; position: sticky; top: 0; z-index: 25; flex-wrap: wrap; }
+    .topbar-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 210px; }
+    .search-box { position: relative; flex: 1; max-width: 420px; }
+    .search-box input { width: 100%; padding: 7px 12px 7px 34px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-family: inherit; font-size: 13px; outline: none; }
+    .search-box input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); background: var(--surface); }
+    .search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 13px; pointer-events: none; }
+    .topbar-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: all 0.16s; white-space: nowrap; }
+    .btn:hover { background: var(--surface-hover); transform: translateY(-1px); }
+    .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); box-shadow: 0 3px 10px rgba(79, 70, 229, 0.22); }
+    .btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    .btn-success { background: var(--success); color: #fff; border-color: var(--success); }
+    .btn-danger { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+    .btn-danger:hover { background: var(--danger); color: #fff; }
+    .btn-reset-prominent { background: linear-gradient(135deg, #f97316, #ef4444); color: #fff; border-color: transparent; font-weight: 700; box-shadow: 0 3px 10px rgba(239, 68, 68, 0.24); }
+    .btn-reset-prominent:hover { background: linear-gradient(135deg, #ea580c, #dc2626); color: #fff; }
+    .btn-today-prominent { background: linear-gradient(135deg, #0ea5e9, #4f46e5); color: #fff; border-color: transparent; font-weight: 700; box-shadow: 0 3px 10px rgba(79, 70, 229, 0.25); }
+    .btn-today-prominent:hover { background: linear-gradient(135deg, #0284c7, #4338ca); color: #fff; }
+    .btn-install { background: linear-gradient(135deg, #10b981, #059669); color: #fff; border-color: transparent; font-weight: 700; box-shadow: 0 3px 10px rgba(16, 185, 129, 0.25); }
+    .btn-sm { padding: 5px 9px; font-size: 11.5px; border-radius: 7px; }
+    .btn-icon { width: 34px; height: 34px; padding: 0; position: relative; }
+
+    /* Icon-only Pin Button */
+    .btn.btn-pin-icon { width: 32px; height: 32px; padding: 0; border-radius: 8px; background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border); flex-shrink: 0; }
+    .btn.btn-pin-icon svg { width: 16px; height: 16px; transition: transform 0.2s; transform: rotate(35deg); }
+    .btn.btn-pin-icon.pinned { background: var(--primary); color: #fff; border-color: var(--primary); box-shadow: 0 3px 10px rgba(79, 70, 229, 0.28); }
+    .btn.btn-pin-icon.pinned svg { transform: rotate(0deg); }
+
+    /* Hide burger menu on PC */
+    .btn.mobile-menu-btn { display: none; }
+
+    .notif-dot-badge { position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 10px; font-weight: 800; display: none; align-items: center; justify-content: center; }
+    .notif-dot-badge.show { display: flex; }
+
+    .content { padding: 14px 20px 44px; display: flex; flex-direction: column; gap: 12px; max-width: 1420px; width: 100%; margin: 0 auto; }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .stats-grid.is-pinned { position: sticky; top: var(--topbar-h); z-index: 20; background: var(--bg); padding: 6px 0 8px; margin-top: -6px; }
+    .view-sticky-bar.is-pinned { position: sticky; top: calc(var(--topbar-h) + var(--stats-h)); z-index: 19; box-shadow: var(--shadow-md); }
+    .view-sticky-bar.is-pinned.no-stats { top: var(--topbar-h); }
+
+    .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 13px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; transition: all 0.18s; box-shadow: var(--shadow-sm); }
+    .stat-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: var(--primary); }
+    .stat-label { font-size: 11.5px; color: var(--text-muted); font-weight: 600; }
+    .stat-val { font-size: 21px; font-weight: 800; margin-top: 1px; letter-spacing: -0.02em; }
+    .stat-icon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: 16px; }
+
+    .filter-bar { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow-sm); }
+    .filter-top-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .chip-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1; }
+    .chip { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-muted); font-size: 11.5px; font-weight: 600; cursor: pointer; transition: all 0.15s; font-family: inherit; }
+    .chip:hover { border-color: var(--primary); color: var(--text); }
+    .chip.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .chip.custom-active { background: linear-gradient(135deg, #7c3aed, #4f46e5); color: #fff; border-color: transparent; box-shadow: 0 2px 8px rgba(124, 58, 237, 0.3); }
+
+    .select-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .select-control, .input-control { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-family: inherit; font-size: 12.5px; outline: none; }
+    .select-control:focus, .input-control:focus { border-color: var(--primary); background: var(--surface); }
+
+    /* Task Cards & Prominent Deadline Spotlight */
+    .task-list { display: flex; flex-direction: column; gap: 9px; }
+    .task-card { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow-sm); transition: all 0.18s; display: flex; flex-direction: column; gap: 8px; }
+    .task-card:hover { box-shadow: var(--shadow-md); }
+    .task-card.priority-critical { border-left-color: var(--danger); }
+    .task-card.priority-high { border-left-color: var(--warning); }
+    .task-card.priority-medium { border-left-color: var(--info); }
+    .task-card.priority-low { border-left-color: var(--text-muted); }
+    .task-card.in-notif-window { background: var(--notif-card-bg); border-color: var(--notif-card-border); border-left-width: 5px; }
+    .task-card.is-overdue { background: var(--overdue-card-bg); border-color: var(--overdue-card-border); border-left-width: 5px; }
+    .task-card.is-completed { opacity: 0.76; border-left-color: var(--success); background: var(--surface); }
+
+    .task-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .task-check-wrap { display: flex; align-items: flex-start; gap: 10px; flex: 1; min-width: 240px; }
+    .custom-check { width: 20px; height: 20px; border-radius: 6px; border: 2px solid var(--border); background: var(--surface); cursor: pointer; display: grid; place-items: center; flex-shrink: 0; margin-top: 2px; transition: all 0.15s; color: #fff; font-size: 12px; font-weight: 800; }
+    .custom-check:hover { border-color: var(--primary); }
+    .custom-check.checked { background: var(--success); border-color: var(--success); }
+
+    .task-title { font-size: 14.5px; font-weight: 800; word-break: break-word; }
+    .task-card.is-completed .task-title { text-decoration: line-through; color: var(--text-muted); }
+    .task-desc { font-size: 12.5px; color: var(--text-muted); margin-top: 2px; white-space: pre-line; }
+
+    /* Deadline Spotlight Box (Prominent) */
+    .task-right-area { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .deadline-spotlight {
+      display: flex; flex-direction: column; align-items: flex-end; justify-content: center;
+      padding: 6px 11px; border-radius: 10px; border: 1.5px solid var(--primary);
+      background: var(--primary-soft); color: var(--primary); min-width: 155px; text-align: right;
+    }
+    .deadline-spotlight .dl-countdown { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
+    .deadline-spotlight .dl-datetime { font-size: 12.5px; font-weight: 800; margin-top: 1px; }
+    .deadline-spotlight.is-overdue { background: var(--danger); color: #fff; border-color: var(--danger); box-shadow: 0 3px 10px rgba(239, 68, 68, 0.28); }
+    .deadline-spotlight.is-notif { background: linear-gradient(135deg, #f59e0b, #ea580c); color: #fff; border-color: transparent; box-shadow: 0 3px 10px rgba(245, 158, 11, 0.3); }
+    .deadline-spotlight.is-none { background: var(--surface-2); color: var(--text-muted); border-color: var(--border); border-style: dashed; }
+    .deadline-spotlight.is-done { background: var(--success-soft); color: var(--success); border-color: var(--success); }
+
+    .task-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-muted); }
+    .pill.danger { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+    .pill.warning { background: var(--warning-soft); color: var(--warning); border-color: transparent; }
+    .pill.success { background: var(--success-soft); color: var(--success); border-color: transparent; }
+    .pill.info { background: var(--info-soft); color: var(--info); border-color: transparent; }
+    .pill.primary { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
+
+    .subtask-section { background: rgba(255,255,255,0.55); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; display: flex; flex-direction: column; gap: 6px; }
+    [data-theme="dark"] .subtask-section { background: rgba(15,23,42,0.45); }
+    .progress-bar-wrap { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: var(--text-muted); }
+    .progress-track { flex: 1; height: 5px; border-radius: 999px; background: var(--border); overflow: hidden; }
+    .progress-fill { height: 100%; background: linear-gradient(90deg, var(--primary), var(--success)); border-radius: 999px; transition: width 0.25s; }
+    .subtask-items { display: flex; flex-direction: column; gap: 3px; }
+    .subtask-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 3px 5px; border-radius: 6px; }
+    .subtask-item:hover { background: var(--surface-hover); }
+    .subtask-left { display: flex; align-items: center; gap: 7px; flex: 1; cursor: pointer; flex-wrap: wrap; }
+    .subtask-left.done span.sub-title { text-decoration: line-through; color: var(--text-muted); }
+    .sub-done-time { font-size: 10.5px; font-weight: 600; color: var(--success); background: var(--success-soft); padding: 1px 6px; border-radius: 999px; }
+    .inline-subtask-add input { width: 100%; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12px; font-family: inherit; outline: none; }
+
+    .pagination-bar { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 9px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; box-shadow: var(--shadow-sm); }
+    .pagination-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+    /* Calendar */
+    .calendar-layout { display: grid; grid-template-columns: 1fr 330px; gap: 14px; align-items: start; }
+    .calendar-card, .day-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow-sm); }
+    .cal-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; background: var(--surface); border: 1px solid var(--border); padding: 9px 14px; border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+    .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+    .cal-weekday { text-align: center; font-size: 11px; font-weight: 700; color: var(--text-muted); padding: 5px 0; text-transform: uppercase; border-radius: 6px; }
+    .cal-weekday.is-sat { background: rgba(59, 130, 246, 0.14); color: #2563eb; }
+    .cal-weekday.is-sun { background: rgba(239, 68, 68, 0.14); color: #dc2626; }
+    [data-theme="dark"] .cal-weekday.is-sat { color: #60a5fa; }
+    [data-theme="dark"] .cal-weekday.is-sun { color: #f87171; }
+    .cal-cell { min-height: 80px; border: 1px solid var(--border); border-radius: 9px; padding: 5px; background: var(--surface-2); cursor: pointer; transition: all 0.15s; display: flex; flex-direction: column; gap: 3px; overflow: hidden; }
+    .cal-cell.is-sat { background: rgba(59, 130, 246, 0.085); border-color: rgba(59, 130, 246, 0.25); }
+    .cal-cell.is-sun { background: rgba(239, 68, 68, 0.085); border-color: rgba(239, 68, 68, 0.25); }
+    .cal-cell:hover { border-color: var(--primary); background: var(--surface); }
+    .cal-cell.other-month { opacity: 0.44; }
+    .cal-cell.today { border-color: var(--primary); box-shadow: inset 0 0 0 1.5px var(--primary); }
+    .cal-cell.selected { background: var(--primary-soft); border-color: var(--primary); }
+    .cal-date-num { font-size: 11.5px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+    .cal-cell.is-sat .cal-date-num span:first-child { color: #2563eb; }
+    .cal-cell.is-sun .cal-date-num span:first-child { color: #dc2626; }
+    [data-theme="dark"] .cal-cell.is-sat .cal-date-num span:first-child { color: #60a5fa; }
+    [data-theme="dark"] .cal-cell.is-sun .cal-date-num span:first-child { color: #f87171; }
+    .cal-cell.today .cal-date-num span:first-child { background: var(--primary); color: #fff !important; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; }
+    .cal-event-dot { font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--primary-soft); color: var(--primary); }
+    .cal-event-dot.critical { background: var(--danger-soft); color: var(--danger); }
+    .cal-event-dot.high { background: var(--warning-soft); color: var(--warning); }
+    .cal-event-dot.projected { border: 1px dashed var(--primary); background: transparent; }
+
+    .hist-sub-done { font-size: 11px; color: var(--text-muted); margin-bottom: 2px; }
+    .hist-sub-undone { font-size: 11px; color: var(--danger); background: var(--danger-soft); border: 1px solid rgba(239, 68, 68, 0.28); padding: 2px 6px; border-radius: 5px; font-weight: 600; margin-bottom: 2px; display: inline-block; }
+
+    .table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow-x: auto; box-shadow: var(--shadow-sm); }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { background: var(--surface-2); font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.04em; }
+    tr:hover td { background: var(--surface-hover); }
+
+    .settings-shell { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+    .settings-tabs { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); flex-wrap: wrap; border-radius: var(--radius) var(--radius) 0 0; }
+    .settings-tab-btn { padding: 7px 12px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text-muted); font-family: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+    .settings-tab-btn:hover { background: var(--surface-hover); color: var(--text); }
+    .settings-tab-btn.active { background: var(--surface); color: var(--primary); border-color: var(--border); box-shadow: var(--shadow-sm); }
+    .settings-pane { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+    .setting-section-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; display: flex; flex-direction: column; gap: 10px; }
+    .setting-section-title { font-size: 14px; font-weight: 800; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .tabs-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 9px 14px; box-shadow: var(--shadow-sm); }
+
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.58); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; padding: 14px; z-index: 100; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; width: 100%; max-width: 680px; max-height: 92vh; display: flex; flex-direction: column; box-shadow: var(--shadow-lg); animation: popIn 0.16s ease-out; }
+    .modal.modal-wide { max-width: 960px; }
+    @keyframes popIn { from { opacity: 0; transform: scale(0.96) translateY(6px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+    .modal-header { padding: 13px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .modal-body { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 11px; }
+    .modal-footer { padding: 11px 18px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .form-group { display: flex; flex-direction: column; gap: 4px; }
+    .form-group.full { grid-column: 1 / -1; }
+    .form-label { font-size: 12px; font-weight: 700; color: var(--text); }
+    textarea.input-control { resize: vertical; min-height: 56px; }
+    .notify-checkbox-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+    .check-chip { display: flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 12px; font-weight: 600; cursor: pointer; }
+
+    .preview-sheet-box { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #fff; color: #0f172a; }
+    .preview-excel-banner { background: #1e1b4b; color: #fff; padding: 10px 14px; font-weight: 800; font-size: 13px; }
+    .preview-excel-meta { background: #e0e7ff; color: #334155; padding: 6px 14px; font-size: 11px; font-style: italic; }
+    .preview-pdf-header { background: #1e1b4b; color: #fff; padding: 12px 16px; border-bottom: 3px solid #4f46e5; }
+    .preview-pdf-summary { margin: 12px 16px; padding: 10px 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 11.5px; }
+    .preview-pdf-footer { border-top: 1px solid #e2e8f0; padding: 8px 16px; display: flex; justify-content: space-between; font-size: 10.5px; color: #64748b; background: #f8fafc; }
+
+    .toast-container { position: fixed; bottom: 16px; right: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 200; max-width: 340px; }
+    .toast { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 10px; padding: 10px 14px; box-shadow: var(--shadow-lg); font-size: 12.5px; animation: slideIn 0.2s ease-out; }
+    .toast.success { border-left-color: var(--success); }
+    .toast.warning { border-left-color: var(--warning); }
+    .toast.danger { border-left-color: var(--danger); }
+    @keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }
+
+    .empty-state { text-align: center; padding: 34px 18px; background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); color: var(--text-muted); }
+    .hidden { display: none !important; }
+
+    @media (max-width: 1024px) {
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .calendar-layout { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 820px) {
+      .app-shell { grid-template-columns: 1fr; }
+      .sidebar { position: fixed; left: -265px; width: 245px; transition: left 0.24s ease; box-shadow: var(--shadow-lg); }
+      .sidebar.open { left: 0; }
+      .btn.mobile-menu-btn { display: inline-flex; }
+      .form-grid { grid-template-columns: 1fr; }
+      .content { padding: 12px; }
+      .topbar { padding: 10px 12px; }
+      .cal-cell { min-height: 60px; }
+      .task-right-area { width: 100%; justify-content: space-between; }
+      .deadline-spotlight { align-items: flex-start; text-align: left; flex: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()"></div>
+
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand" onclick="goHome()" title="Kembali ke Menu Utama">
+        <div class="brand-logo">
+          <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="sg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4f46e5"/><stop offset="55%" stop-color="#2563eb"/><stop offset="100%" stop-color="#0ea5e9"/></linearGradient>
+              <linearGradient id="sg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#34d399"/><stop offset="100%" stop-color="#10b981"/></linearGradient>
+            </defs>
+            <rect width="512" height="512" rx="116" fill="url(#sg1)"/>
+            <rect x="96" y="108" width="320" height="312" rx="44" fill="#ffffff" fill-opacity="0.97"/>
+            <rect x="168" y="74" width="176" height="58" rx="22" fill="#1e1b4b"/>
+            <circle cx="256" cy="103" r="10" fill="#38bdf8"/>
+            <path d="M164 252 l54 54 l130 -130" fill="none" stroke="url(#sg2)" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="156" y="346" width="200" height="24" rx="12" fill="#cbd5e1"/>
+            <circle cx="394" cy="126" r="46" fill="#f59e0b"/>
+            <path d="M394 102 v26 l16 10" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div>
+          <h1>TaskFlow Pro</h1>
+          <span>Smart Reminder & Sync</span>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label">Menu Utama</div>
+        <button class="nav-btn active" data-view="tasks" onclick="switchView('tasks')">
+          <span class="nav-btn-left">📋 Daftar Tugas</span>
+          <span class="badge-count" id="navCountTasks">0</span>
+        </button>
+        <button class="nav-btn" data-view="calendar" onclick="switchView('calendar')">
+          <span class="nav-btn-left">📅 Kalender Jadwal</span>
+          <span class="badge-count" id="navCountMonth">0</span>
+        </button>
+        <button class="nav-btn" data-view="history" onclick="switchView('history')">
+          <span class="nav-btn-left">🕘 Riwayat & Log</span>
+          <span class="badge-count" id="navCountHistory">0</span>
+        </button>
+        <button class="nav-btn" data-view="settings" onclick="switchView('settings')">
+          <span class="nav-btn-left">⚙️ Pengaturan</span>
+        </button>
+      </div>
+
+      <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:9px 11px; font-size:11.5px; display:flex; flex-direction:column; gap:4px;">
+        <div style="font-weight:700; display:flex; justify-content:space-between; align-items:center;">
+          <span>🛡️ Backup Internal</span>
+          <span class="badge-count" id="sidebarBackupCount">0/10</span>
+        </div>
+        <div style="color:var(--text-muted); font-size:11px;" id="sidebarAutoBackupStatus">Auto-backup: Nonaktif</div>
+      </div>
+
+      <div class="sync-card">
+        <div class="sync-status-row">
+          <span class="dot" id="syncDot"></span>
+          <span id="syncStatusText">Lokal (Belum terhubung)</span>
+        </div>
+        <div style="font-size:11px; color:var(--text-muted);" id="syncLastTime">Terakhir sync: -</div>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-sm btn-primary" style="flex:1;" onclick="handleGoogleSyncClick()">🔄 Sync Drive</button>
+          <button class="btn btn-sm" onclick="switchView('settings'); switchSettingsTab('sync');" title="Pengaturan Sync">⚙️</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main">
+      <header class="topbar" id="appTopbar">
+        <div class="topbar-left">
+          <button class="btn btn-icon mobile-menu-btn" id="mobileMenuBtn" onclick="toggleSidebar()" aria-label="Menu">☰</button>
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input type="text" id="searchInput" placeholder="Cari tugas, subtask, kategori, subkategori... (Ctrl+K)" oninput="onFilterOrSearchChange()" />
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-install btn-sm hidden" id="pwaInstallBtn" onclick="promptInstallApp()" title="Install Aplikasi ke PC / HP">📲 Install App</button>
+          <button class="btn btn-icon" onclick="openNotifModal()" title="Pusat Notifikasi">
+            🔔
+            <span class="notif-dot-badge" id="notifBadge">0</span>
+          </button>
+          <button class="btn btn-icon" onclick="toggleTheme()" id="themeBtn" title="Ganti Tema">🌙</button>
+          <button class="btn btn-primary" onclick="openTaskModal()">+ Tugas Baru</button>
+        </div>
+      </header>
+
+      <div class="content">
+        <!-- Stats Cards -->
+        <section class="stats-grid" id="statsSection">
+          <div class="stat-card" onclick="quickFilterStatus('active')">
+            <div><div class="stat-label">Tugas Aktif</div><div class="stat-val" id="statActive">0</div></div>
+            <div class="stat-icon" style="background:var(--primary-soft); color:var(--primary);">📌</div>
+          </div>
+          <div class="stat-card" onclick="quickFilterStatus('overdue')">
+            <div><div class="stat-label">Terlambat</div><div class="stat-val" id="statOverdue" style="color:var(--danger);">0</div></div>
+            <div class="stat-icon" style="background:var(--danger-soft); color:var(--danger);">⚠️</div>
+          </div>
+          <div class="stat-card" onclick="quickFilterStatus('upcoming')">
+            <div><div class="stat-label">7 Hari Kedepan</div><div class="stat-val" id="statUpcoming" style="color:var(--warning);">0</div></div>
+            <div class="stat-icon" style="background:var(--warning-soft); color:var(--warning);">⏳</div>
+          </div>
+          <div class="stat-card" onclick="switchView('history')">
+            <div><div class="stat-label">Total Selesai</div><div class="stat-val" id="statCompleted" style="color:var(--success);">0</div></div>
+            <div class="stat-icon" style="background:var(--success-soft); color:var(--success);">✅</div>
+          </div>
+        </section>
+
+        <!-- VIEW 1: TASK LIST -->
+        <section id="viewTasks">
+          <div class="filter-bar view-sticky-bar" id="tasksStickyBar">
+            <div class="filter-top-line">
+              <div class="chip-row" id="recurrenceChips">
+                <span style="font-size:11.5px; font-weight:700; color:var(--text-muted); margin-right:2px;">Periode:</span>
+                <button class="chip active" data-rec="all" onclick="clickRecFilter('all')">Semua</button>
+                <button class="chip" data-rec="none" onclick="clickRecFilter('none')">Sekali</button>
+                <button class="chip" data-rec="daily" onclick="clickRecFilter('daily')">Harian</button>
+                <button class="chip" data-rec="weekly" onclick="clickRecFilter('weekly')">Mingguan</button>
+                <button class="chip" data-rec="monthly" onclick="clickRecFilter('monthly')">Bulanan</button>
+                <button class="chip" data-rec="yearly" onclick="clickRecFilter('yearly')">Tahunan</button>
+                <button class="chip" data-rec="custom" onclick="clickRecFilter('custom')" title="Kombinasikan dengan Harian/Mingguan/Bulanan/Tahunan">⚡ Kustom</button>
+              </div>
+              <button class="btn btn-pin-icon" id="pinBtnTasks" onclick="toggleViewPin('tasks')" title="Sematkan / Lepas Header" aria-label="Pin Header"></button>
+            </div>
+
+            <div class="select-row">
+              <select class="select-control" id="filterStatus" onchange="onFilterOrSearchChange()">
+                <option value="active">Status: Aktif</option>
+                <option value="all">Status: Semua</option>
+                <option value="overdue">Status: Terlambat</option>
+                <option value="upcoming">Status: 7 Hari Mendatang</option>
+                <option value="no_deadline">Status: Tanpa Deadline</option>
+                <option value="completed">Status: Selesai</option>
+              </select>
+              <select class="select-control" id="filterPriority" onchange="onFilterOrSearchChange()">
+                <option value="all">Prioritas: Semua</option>
+                <option value="critical">Prioritas: Kritis</option>
+                <option value="high">Prioritas: Tinggi</option>
+                <option value="medium">Prioritas: Sedang</option>
+                <option value="low">Prioritas: Rendah</option>
+              </select>
+              <select class="select-control" id="filterCategory" onchange="onFilterCategoryChange()">
+                <option value="all">Kategori: Semua</option>
+              </select>
+              <select class="select-control" id="filterSubcategory" onchange="onFilterOrSearchChange()">
+                <option value="all">Subkategori: Semua</option>
+              </select>
+              <select class="select-control" id="sortBy" onchange="onFilterOrSearchChange()">
+                <option value="dueAsc">Urutkan: Deadline Terdekat</option>
+                <option value="dueDesc">Urutkan: Deadline Terjauh</option>
+                <option value="priorityDesc">Urutkan: Prioritas Tertinggi</option>
+                <option value="createdDesc">Urutkan: Terbaru Dibuat</option>
+                <option value="titleAsc">Urutkan: Judul (A-Z)</option>
+              </select>
+              <button class="btn btn-sm btn-reset-prominent" onclick="resetFilters()">🔄 Reset Filter</button>
+            </div>
+          </div>
+
+          <div class="task-list" id="taskListContainer" style="margin-top:11px;"></div>
+          <div id="tasksPaginationContainer"></div>
+        </section>
+
+        <!-- VIEW 2: CALENDAR -->
+        <section id="viewCalendar" class="hidden">
+          <div class="cal-header view-sticky-bar" id="calendarStickyBar">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <button class="btn btn-sm" onclick="changeCalMonth(-1)">◀</button>
+              <h2 id="calMonthTitle" style="font-size:15.5px; font-weight:800;">Bulan Tahun</h2>
+              <button class="btn btn-sm" onclick="changeCalMonth(1)">▶</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <button class="btn btn-sm btn-today-prominent" onclick="goToCalToday()">📅 Hari Ini</button>
+              <button class="btn btn-pin-icon" id="pinBtnCalendar" onclick="toggleViewPin('calendar')" title="Sematkan / Lepas Header" aria-label="Pin Header"></button>
+            </div>
+          </div>
+
+          <div class="calendar-layout">
+            <div class="calendar-card">
+              <div class="cal-grid" id="calWeekdays"></div>
+              <div class="cal-grid" id="calDaysGrid" style="margin-top:5px;"></div>
+              <div style="margin-top:10px; font-size:11.5px; color:var(--text-muted); display:flex; gap:12px; flex-wrap:wrap;">
+                <span>■ Solid = Jadwal Aktif</span>
+                <span>┄ Putus = Proyeksi (↻)</span>
+                <span style="color:#2563eb;">■ Biru = Sabtu</span>
+                <span style="color:#dc2626;">■ Merah = Minggu</span>
+              </div>
+            </div>
+
+            <div class="day-panel">
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+                <div>
+                  <div style="font-size:11px; color:var(--text-muted); font-weight:600;">Jadwal Tanggal</div>
+                  <h3 id="selectedDateLabel" style="font-size:14.5px; font-weight:800;">-</h3>
+                </div>
+                <button class="btn btn-sm btn-primary" onclick="openTaskModal(null, state.calSelectedDate)">+ Tambah</button>
+              </div>
+              <div id="dayPanelTasks" style="display:flex; flex-direction:column; gap:8px;"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: HISTORY & LOGS -->
+        <section id="viewHistory" class="hidden">
+          <div class="tabs-bar view-sticky-bar" id="historyStickyBar">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="chip active" id="tabCompletedBtn" onclick="switchHistoryTab('completed')">✅ Riwayat Tugas Selesai</button>
+              <button class="chip" id="tabLogsBtn" onclick="switchHistoryTab('logs')">📜 Log Aktivitas Sistem</button>
+            </div>
+            <button class="btn btn-pin-icon" id="pinBtnHistory" onclick="toggleViewPin('history')" title="Sematkan / Lepas Header" aria-label="Pin Header"></button>
+          </div>
+
+          <div id="historyCompletedPane" style="margin-top:11px;">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Waktu Selesai</th><th>Judul Tugas</th><th>Kategori & Prioritas</th><th>Deadline Asal</th>
+                    <th>Pengulangan</th><th>Subtask (Merah = Belum Dicentang)</th><th>Ketepatan</th><th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="historyTableBody"></tbody>
+              </table>
+            </div>
+            <div id="historyCompletedPagination"></div>
+          </div>
+
+          <div id="historyLogsPane" class="hidden" style="margin-top:11px;">
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Timestamp</th><th>Jenis Aksi</th><th>Deskripsi</th></tr></thead>
+                <tbody id="logsTableBody"></tbody>
+              </table>
+            </div>
+            <div id="historyLogsPagination"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: SETTINGS -->
+        <section id="viewSettings" class="hidden">
+          <div class="settings-shell">
+            <div class="settings-tabs view-sticky-bar no-stats" id="settingsStickyBar">
+              <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                <button class="settings-tab-btn active" data-stab="sync" onclick="switchSettingsTab('sync')">☁️ Sinkronisasi & Install</button>
+                <button class="settings-tab-btn" data-stab="categories" onclick="switchSettingsTab('categories')">🏷️ Grup Kategori & Sub</button>
+                <button class="settings-tab-btn" data-stab="notifications" onclick="switchSettingsTab('notifications')">🔔 Manajemen Notifikasi</button>
+                <button class="settings-tab-btn" data-stab="export" onclick="switchSettingsTab('export')">📊 Ekspor & Impor</button>
+                <button class="settings-tab-btn" data-stab="backup" onclick="switchSettingsTab('backup')">🛡️ Backup & Restore</button>
+              </div>
+              <button class="btn btn-pin-icon" id="pinBtnSettings" onclick="toggleViewPin('settings')" title="Sematkan / Lepas Header" aria-label="Pin Header"></button>
+            </div>
+
+            <!-- TAB 1: GOOGLE SYNC & INSTALL PWA -->
+            <div class="settings-pane" id="stabSync">
+              <div class="setting-section-card">
+                <div class="setting-section-title">
+                  <span>📲 Instalasi Aplikasi di PC & HP (PWA Cross-Device)</span>
+                  <button class="btn btn-sm btn-install" onclick="promptInstallApp()">📲 Install di Perangkat Ini</button>
+                </div>
+                <div style="font-size:12px; color:var(--text-muted); line-height:1.5;">
+                  Aplikasi ini mendukung instalasi sebagai aplikasi mandiri di <strong>Windows / Mac (Chrome/Edge)</strong> maupun <strong>Android / iPhone</strong>. Setelah di-install, masuk dengan akun Google yang sama di tiap perangkat agar data langsung tersinkron otomatis setiap kali aplikasi dibuka.
+                </div>
+                <div style="font-size:11.5px; padding:8px 11px; border-radius:8px; background:var(--surface); border:1px solid var(--border);" id="pwaStatusInfo">
+                  Mengecek kesiapan PWA...
+                </div>
+              </div>
+
+              <div class="setting-section-card">
+                <div class="setting-section-title">☁️ Sinkronisasi Otomatis via Google Drive</div>
+                <div style="background:var(--info-soft); border:1px solid var(--border); padding:10px 12px; border-radius:8px; font-size:12px;">
+                  <strong>Panduan Singkat:</strong> Buka <em>Google Cloud Console</em> → aktifkan <strong>Google Drive API</strong> → buat <em>OAuth Client ID (Web Application)</em> → masukkan URL origin aplikasi ini → tempel Client ID di bawah.
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Google OAuth Client ID</label>
+                  <input type="text" class="input-control" id="googleClientIdInput" placeholder="1234567890-abcdefg.apps.googleusercontent.com" />
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <button class="btn btn-primary" onclick="saveGoogleClientAndConnect()">🔗 Simpan & Hubungkan Google</button>
+                  <button class="btn" onclick="syncWithGoogleDrive(true)">🔄 Paksa Sync Sekarang</button>
+                  <button class="btn btn-danger" onclick="disconnectGoogle()">Putuskan Koneksi</button>
+                  <span style="font-size:12px; color:var(--text-muted);" id="settingsSyncAccountInfo">Status: Lokal</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 2: CATEGORIES -->
+            <div class="settings-pane hidden" id="stabCategories">
+              <div class="setting-section-card">
+                <div class="setting-section-title">🏷️ Manajemen Grup Kategori & Subkategori (Opsional)</div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <input type="text" class="input-control" id="newCatNameInput" placeholder="Nama kategori baru..." style="flex:1; min-width:180px;" />
+                  <input type="color" id="newCatColorInput" value="#4f46e5" style="width:40px; height:32px; border:1px solid var(--border); border-radius:7px; background:var(--surface); cursor:pointer;" />
+                  <button class="btn btn-primary" onclick="addCategoryGroup()">+ Tambah Kategori</button>
+                </div>
+                <div class="table-wrap" style="margin-top:6px;">
+                  <table>
+                    <thead><tr><th>Warna</th><th>Nama Kategori</th><th>Subkategori (Opsional)</th><th>Tugas Aktif</th><th>Aksi</th></tr></thead>
+                    <tbody id="categoriesTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 3: NOTIFICATIONS -->
+            <div class="settings-pane hidden" id="stabNotifications">
+              <div class="setting-section-card">
+                <div class="setting-section-title">
+                  <span>🔔 Manajemen Notifikasi yang Ditampilkan pada Tugas</span>
+                  <button class="btn btn-sm btn-primary" onclick="requestBrowserNotificationPermission()">Izin Notifikasi Browser</button>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:var(--surface); padding:10px; border-radius:8px; border:1px solid var(--border);">
+                  <span style="font-size:12px; font-weight:700;">Tambah Template:</span>
+                  <input type="number" class="input-control" id="newNotifTplVal" min="1" value="5" style="width:76px;" />
+                  <select class="select-control" id="newNotifTplUnit">
+                    <option value="days">Hari Sebelum</option><option value="hours">Jam Sebelum</option><option value="minutes">Menit Sebelum</option>
+                  </select>
+                  <button class="btn btn-sm btn-primary" onclick="addNotificationTemplate()">+ Tambah Template</button>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>Label Pengingat</th><th>Waktu</th><th>Tampilkan di Tugas</th><th>Centang Default</th><th>Aksi</th></tr></thead>
+                    <tbody id="notifTemplatesTableBody"></tbody>
+                  </table>
+                </div>
+                <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer;">
+                  <input type="checkbox" id="settingSoundEnabled" checked onchange="saveSoundSetting()" />
+                  Bunyikan nada lembut (chime) saat notifikasi reminder muncul
+                </label>
+              </div>
+            </div>
+
+            <!-- TAB 4: EXPORT & IMPORT -->
+            <div class="settings-pane hidden" id="stabExport">
+              <div class="form-grid">
+                <div class="setting-section-card">
+                  <div class="setting-section-title">📊 Ekspor Excel (.xlsx) & PDF Elegan</div>
+                  <div class="form-group"><label class="form-label">Judul Laporan</label><input type="text" class="input-control" id="exportTitleInput" value="Laporan Jadwal & Manajemen Tugas TaskFlow Pro" /></div>
+                  <div class="form-group">
+                    <label class="form-label">Cakupan Data</label>
+                    <select class="input-control" id="exportScopeInput">
+                      <option value="all_with_history">Semua Tugas + Riwayat Selesai</option>
+                      <option value="active_only">Hanya Tugas Aktif</option>
+                      <option value="filtered">Sesuai Filter Saat Ini</option>
+                      <option value="history_only">Hanya Riwayat Selesai</option>
+                    </select>
+                  </div>
+                  <div class="form-group"><label class="form-label">Pembuat (Header & Footer PDF)</label><input type="text" class="input-control" id="exportAuthorInput" /></div>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+                    <button class="btn btn-primary" onclick="openExportPreview('excel')">👁️ Preview & Ekspor Excel</button>
+                    <button class="btn btn-success" onclick="openExportPreview('pdf')">👁️ Preview & Ekspor PDF</button>
+                  </div>
+                </div>
+                <div class="setting-section-card">
+                  <div class="setting-section-title">📤 Impor Tugas dari Excel (.xlsx)</div>
+                  <div style="font-size:12px; color:var(--text-muted);">Impor massal dari file ekspor TaskFlow atau Template resmi.</div>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+                    <button class="btn" onclick="downloadExcelTemplate()">📥 Download Template</button>
+                    <button class="btn btn-primary" onclick="document.getElementById('excelImportInput').click()">📤 Pilih File Excel (.xlsx)</button>
+                    <input type="file" id="excelImportInput" accept=".xlsx" class="hidden" onchange="handleExcelImport(event)" />
+                  </div>
+                  <div style="font-size:11.5px; color:var(--text-muted);" id="importStatusNote">Siap mengimpor data.</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 5: BACKUP & RESTORE -->
+            <div class="settings-pane hidden" id="stabBackup">
+              <div class="setting-section-card">
+                <div class="setting-section-title">
+                  <span>⏰ Penjadwalan Backup Otomatis & Windows Explorer</span>
+                  <button class="btn btn-sm btn-primary" onclick="runFullBackup('Manual', true)">💾 Backup Sekarang (Internal + File)</button>
+                </div>
+                <div class="form-grid">
+                  <div class="form-group">
+                    <label class="form-label">Penjadwalan Otomatis</label>
+                    <select class="input-control" id="autoBackupEnabledInput" onchange="saveBackupScheduleSettings()"><option value="false">Nonaktif</option><option value="true">Aktif (Terjadwal)</option></select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Interval Jadwal</label>
+                    <select class="input-control" id="autoBackupIntervalInput" onchange="saveBackupScheduleSettings()">
+                      <option value="15">Setiap 15 Menit</option><option value="60">Setiap 1 Jam</option><option value="360">Setiap 6 Jam</option><option value="1440">Harian (24 Jam)</option><option value="10080">Mingguan (7 Hari)</option>
+                    </select>
+                  </div>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:var(--surface); padding:9px 11px; border-radius:8px; border:1px solid var(--border);">
+                  <div style="flex:1; min-width:200px;"><div style="font-size:12px; font-weight:700;">Folder Backup Lokal (Windows Explorer)</div><div style="font-size:11px; color:var(--text-muted);" id="backupFolderDisplay">-</div></div>
+                  <button class="btn btn-sm btn-primary" onclick="pickWindowsBackupFolder()">📁 Pilih Folder</button>
+                  <button class="btn btn-sm" onclick="clearWindowsBackupFolder()">Reset ke Downloads</button>
+                </div>
+                <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:12px;">
+                  <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-weight:600;"><input type="checkbox" id="autoBackupWriteLocalInput" checked onchange="saveBackupScheduleSettings()" /> Simpan file <code>.json</code> ke Windows Explorer saat jadwal otomatis berjalan</label>
+                  <span style="color:var(--text-muted);" id="backupNextRunLabel">Jadwal berikutnya: -</span>
+                </div>
+                <div>
+                  <button class="btn btn-sm" onclick="document.getElementById('jsonRestoreInput').click()">📂 Restore dari File JSON (Windows Explorer)</button>
+                  <input type="file" id="jsonRestoreInput" accept=".json" class="hidden" onchange="importJsonBackupFile(event)" />
+                </div>
+              </div>
+              <div class="setting-section-card">
+                <div class="setting-section-title">
+                  <span>🗄️ Snapshot Backup Internal (Maks. 10 Slot / Min. 5 Slot)</span>
+                  <button class="btn btn-sm" onclick="runFullBackup('Snapshot Cepat', false)">+ Buat Snapshot</button>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>#</th><th>Waktu Backup</th><th>Pemicu</th><th>Isi Data</th><th>Ukuran</th><th>Aksi</th></tr></thead>
+                    <tbody id="internalBackupsTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL: ADD/EDIT TASK -->
+  <div class="modal-backdrop" id="taskModalBackdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="taskModalTitle" style="font-size:15.5px; font-weight:800;">Tambah Tugas Baru</h2>
+        <button class="btn btn-sm" onclick="closeModal('taskModalBackdrop')">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="taskIdInput" />
+        <div class="form-grid">
+          <div class="form-group full"><label class="form-label">Judul Tugas / Kegiatan *</label><input type="text" class="input-control" id="taskTitleInput" placeholder="Contoh: Bayar Tagihan / Ide Proyek" /></div>
+          <div class="form-group full"><label class="form-label">Deskripsi / Catatan</label><textarea class="input-control" id="taskDescInput" placeholder="Detail pekerjaan..."></textarea></div>
+          <div class="form-group"><label class="form-label">Grup Kategori</label><select class="input-control" id="taskCategoryInput" onchange="populateTaskModalSubcategories(this.value, '')"></select></div>
+          <div class="form-group"><label class="form-label">Subkategori (Opsional)</label><select class="input-control" id="taskSubcategoryInput"><option value="">-- Tanpa Subkategori --</option></select></div>
+          <div class="form-group"><label class="form-label">Prioritas</label><select class="input-control" id="taskPriorityInput"><option value="low">Rendah</option><option value="medium" selected>Sedang</option><option value="high">Tinggi</option><option value="critical">Kritis</option></select></div>
+          <div class="form-group" style="justify-content:flex-end;">
+            <label style="display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border); cursor:pointer; font-size:12.5px; font-weight:700;">
+              <input type="checkbox" id="taskHasDeadlineInput" checked onchange="toggleDeadlineSection()" /> Memiliki Batas Waktu / Deadline
+            </label>
+          </div>
+          <div class="form-group full hidden" id="noDeadlineNotice"><div style="font-size:12px; color:var(--text-muted); background:var(--surface-2); border:1px dashed var(--border); padding:8px 11px; border-radius:8px;">♾️ Tugas <strong>Tanpa Deadline</strong> tidak memiliki tanggal pengulangan atau notifikasi waktu.</div></div>
+          <div class="form-group deadline-only-field"><label class="form-label">Tanggal Deadline *</label><input type="date" class="input-control" id="taskDueDateInput" /></div>
+          <div class="form-group deadline-only-field"><label class="form-label">Jam Deadline</label><input type="time" class="input-control" id="taskDueTimeInput" value="09:00" /></div>
+          <div class="form-group deadline-only-field">
+            <label class="form-label">Pengulangan</label>
+            <select class="input-control" id="taskRecurrenceInput" onchange="toggleRecurrenceOptions()">
+              <option value="none">Sekali</option><option value="daily">Harian</option><option value="weekly">Mingguan</option><option value="monthly">Bulanan</option><option value="yearly">Tahunan</option><option value="custom">Kustom</option>
+            </select>
+          </div>
+          <div class="form-group hidden deadline-only-field" id="customIntervalGroup">
+            <label class="form-label">Interval Kustom</label>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span style="font-size:12px; color:var(--text-muted);">Tiap</span>
+              <input type="number" class="input-control" id="taskCustomValInput" min="1" value="2" style="width:72px;" />
+              <select class="select-control" id="taskCustomUnitInput" style="flex:1;"><option value="days">Hari</option><option value="weeks">Minggu</option><option value="months">Bulan</option><option value="years">Tahun</option></select>
+            </div>
+          </div>
+          <div class="form-group full hidden deadline-only-field" id="autoRegenGroup">
+            <div style="display:flex; flex-direction:column; gap:5px; background:var(--primary-soft); padding:9px 11px; border-radius:8px;">
+              <label style="display:flex; align-items:center; gap:7px; font-size:12px; font-weight:700; cursor:pointer;"><input type="checkbox" id="taskAutoRegenInput" checked /> Generate ulang tugas & jadwal notifikasi otomatis saat selesai</label>
+              <label style="display:flex; align-items:center; gap:7px; font-size:11.5px; font-weight:600; cursor:pointer;"><input type="checkbox" id="taskResetSubtasksInput" checked /> Reset status & tanggal selesai subtask pada siklus berikutnya</label>
+            </div>
+          </div>
+          <div class="form-group full deadline-only-field">
+            <label class="form-label">Pengaturan Notifikasi</label>
+            <div class="notify-checkbox-grid" id="notifyPresetGrid"></div>
+            <div style="display:flex; align-items:center; gap:6px; margin-top:7px; flex-wrap:wrap;">
+              <span style="font-size:11.5px; font-weight:600; color:var(--text-muted);">Kustom:</span>
+              <input type="number" class="input-control" id="taskCustomNotifVal" min="1" placeholder="Angka" style="width:74px;" />
+              <select class="select-control" id="taskCustomNotifUnit"><option value="days">Hari Sebelum</option><option value="hours">Jam Sebelum</option></select>
+              <button type="button" class="btn btn-sm btn-primary" onclick="addTaskCustomNotif()">+ Tambah</button>
+            </div>
+            <div id="taskCustomNotifList" style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;"></div>
+          </div>
+          <div class="form-group full">
+            <label class="form-label">Subtask (Tanpa Batas)</label>
+            <div style="display:flex; gap:6px;">
+              <input type="text" class="input-control" id="modalSubtaskInput" placeholder="Ketik subtask lalu Enter..." style="flex:1;" onkeydown="if(event.key==='Enter'){event.preventDefault();addModalSubtask();}" />
+              <button type="button" class="btn btn-primary btn-sm" onclick="addModalSubtask()">+ Tambah</button>
+            </div>
+            <div id="modalSubtasksList" style="display:flex; flex-direction:column; gap:5px; margin-top:6px;"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer"><button class="btn" onclick="closeModal('taskModalBackdrop')">Batal</button><button class="btn btn-primary" onclick="saveTaskFromModal()">💾 Simpan Tugas</button></div>
+    </div>
+  </div>
+
+  <!-- MODAL: EXPORT PREVIEW -->
+  <div class="modal-backdrop" id="exportPreviewBackdrop">
+    <div class="modal modal-wide">
+      <div class="modal-header"><h2 id="exportPreviewTitle" style="font-size:15.5px; font-weight:800;">👁️ Pratinjau Output</h2><button class="btn btn-sm" onclick="closeModal('exportPreviewBackdrop')">✕</button></div>
+      <div class="modal-body" id="exportPreviewBody" style="background:var(--surface-2);"></div>
+      <div class="modal-footer"><button class="btn" onclick="closeModal('exportPreviewBackdrop')">Tutup</button><button class="btn btn-primary" id="confirmExportBtn" onclick="confirmDownloadExport()">⬇️ Konfirmasi & Unduh</button></div>
+    </div>
+  </div>
+
+  <!-- MODAL: NOTIFICATIONS -->
+  <div class="modal-backdrop" id="notifModalBackdrop">
+    <div class="modal" style="max-width:520px;">
+      <div class="modal-header"><h2 style="font-size:15.5px; font-weight:800;">🔔 Pusat Notifikasi</h2><button class="btn btn-sm" onclick="closeModal('notifModalBackdrop')">✕</button></div>
+      <div class="modal-body">
+        <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-sm btn-primary" onclick="requestBrowserNotificationPermission()">Aktifkan Notifikasi Browser</button>
+          <button class="btn btn-sm" onclick="clearInAppNotifications()">Bersihkan</button>
+        </div>
+        <div id="notifListContainer" style="display:flex; flex-direction:column; gap:7px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script>
+    const DB_NAME = 'TaskFlowProDB_v4', DB_VERSION = 3;
+    const STORE_APP = 'appData', STORE_BACKUPS = 'internalBackups', STORE_HANDLES = 'fsHandles';
+    const MAX_INTERNAL_BACKUPS = 10, DRIVE_FILENAME = 'TaskFlow_Reminder_Sync.json';
+    const DRIVE_SCOPES = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email';
+
+    const PIN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
+    const PIN_SVG_FILLED = `<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
+
+    const DEFAULT_CATEGORIES = [
+      { id: 'cat_kerja', name: 'Kerja', color: '#4f46e5', subcategories: ['Meeting', 'Laporan', 'Proyek'] },
+      { id: 'cat_pribadi', name: 'Pribadi', color: '#0ea5e9', subcategories: ['Rumah', 'Belanja'] },
+      { id: 'cat_keuangan', name: 'Keuangan', color: '#10b981', subcategories: ['Tagihan', 'Investasi', 'Pajak'] },
+      { id: 'cat_kesehatan', name: 'Kesehatan', color: '#ef4444', subcategories: ['Olahraga', 'Medis'] },
+      { id: 'cat_belajar', name: 'Belajar', color: '#f59e0b', subcategories: ['Kursus', 'Membaca'] },
+      { id: 'cat_umum', name: 'Umum', color: '#64748b', subcategories: [] }
+    ];
+
+    const DEFAULT_NOTIF_TEMPLATES = [
+      { id: 'nt_h7', key: 'H-7', label: 'H-7 (7 Hari Sebelum)', unit: 'days', value: 7, enabled: true, defaultChecked: false, system: true },
+      { id: 'nt_h3', key: 'H-3', label: 'H-3 (3 Hari Sebelum)', unit: 'days', value: 3, enabled: true, defaultChecked: false, system: true },
+      { id: 'nt_h2', key: 'H-2', label: 'H-2 (2 Hari Sebelum)', unit: 'days', value: 2, enabled: true, defaultChecked: false, system: true },
+      { id: 'nt_h1', key: 'H-1', label: 'H-1 (1 Hari Sebelum)', unit: 'days', value: 1, enabled: true, defaultChecked: true, system: true },
+      { id: 'nt_2h', key: '2h', label: '2 Jam Sebelum', unit: 'hours', value: 2, enabled: true, defaultChecked: false, system: true },
+      { id: 'nt_1h', key: '1h', label: '1 Jam Sebelum', unit: 'hours', value: 1, enabled: true, defaultChecked: false, system: true },
+      { id: 'nt_30m', key: '30m', label: '30 Menit Sebelum', unit: 'minutes', value: 30, enabled: true, defaultChecked: false, system: true },
+      { id: 'nt_0', key: 'on_time', label: 'Tepat Waktu (Hari-H)', unit: 'minutes', value: 0, enabled: true, defaultChecked: true, system: true }
+    ];
+
+    let state = {
+      tasks: [], completedHistory: [], activityLogs: [], deletedIds: {}, sentNotifications: {}, inAppNotifications: [],
+      settings: {
+        theme: 'light', soundEnabled: true, googleClientId: '', googleUserEmail: '', lastSyncAt: null,
+        categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
+        notificationTemplates: JSON.parse(JSON.stringify(DEFAULT_NOTIF_TEMPLATES)),
+        autoBackupEnabled: false, autoBackupIntervalMinutes: 60, autoBackupWriteLocal: true,
+        lastAutoBackupAt: null, backupFolderName: '',
+        pinnedHeaders: { tasks: false, calendar: false, history: false, settings: false }
+      },
+      currentView: 'tasks', settingsTab: 'sync', recPeriodFilter: 'all', recCustomOnly: false,
+      calYear: new Date().getFullYear(), calMonth: new Date().getMonth(), calSelectedDate: toDateStr(new Date()),
+      historyTab: 'completed', modalSubtasks: [], modalCustomNotifs: [], pendingExportType: null,
+      pagination: { tasks: { page: 1, size: 25 }, historyCompleted: { page: 1, size: 25 }, historyLogs: { page: 1, size: 25 } }
+    };
+
+    let internalBackups = [], backupDirHandle = null, dbInstance = null, googleAccessToken = null;
+    let tokenClient = null, driveFileId = null, syncDebounceTimer = null, deferredInstallPrompt = null;
+
+    function openDatabase() {
+      return new Promise((resolve) => {
+        if (!window.indexedDB) { resolve(null); return; }
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          [STORE_APP, STORE_BACKUPS, STORE_HANDLES].forEach(s => { if (!db.objectStoreNames.contains(s)) db.createObjectStore(s); });
+        };
+        req.onsuccess = (e) => resolve(e.target.result);
+        req.onerror = () => resolve(null);
+      });
+    }
+
+    async function idbGet(storeName, key) {
+      if (!dbInstance) return null;
+      return new Promise((resolve) => {
+        try {
+          const req = dbInstance.transaction(storeName, 'readonly').objectStore(storeName).get(key);
+          req.onsuccess = () => resolve(req.result ?? null);
+          req.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      });
+    }
+
+    async function idbPut(storeName, key, value) {
+      if (!dbInstance) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = dbInstance.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).put(value, key);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch (e) { resolve(false); }
+      });
+    }
+
+    async function loadPersistedState() {
+      dbInstance = await openDatabase();
+      let saved = await idbGet(STORE_APP, 'mainState');
+      if (!saved) { try { const r = localStorage.getItem('TaskFlowPro_Fallback_v4'); if (r) saved = JSON.parse(r); } catch (e) {} }
+      if (saved) applyStateSnapshot(saved); else seedInitialDemoTask();
+      const sb = await idbGet(STORE_BACKUPS, 'list');
+      if (Array.isArray(sb)) internalBackups = sb;
+      else { try { const rb = localStorage.getItem('TaskFlowPro_Backups_v4'); if (rb) internalBackups = JSON.parse(rb); } catch (e) {} }
+      backupDirHandle = await idbGet(STORE_HANDLES, 'backupDir');
+    }
+
+    function applyStateSnapshot(saved) {
+      state.tasks = (saved.tasks || []).map(t => ({ hasDeadline: t.hasDeadline !== undefined ? t.hasDeadline : Boolean(t.dueDate), subcategory: t.subcategory || '', ...t }));
+      state.completedHistory = saved.completedHistory || [];
+      state.activityLogs = saved.activityLogs || [];
+      state.deletedIds = saved.deletedIds || {};
+      state.sentNotifications = saved.sentNotifications || {};
+      state.inAppNotifications = saved.inAppNotifications || [];
+      state.settings = {
+        ...state.settings, ...(saved.settings || {}),
+        categories: (saved.settings?.categories?.length) ? saved.settings.categories.map(c => ({ subcategories: [], ...c })) : JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
+        notificationTemplates: (saved.settings?.notificationTemplates?.length) ? saved.settings.notificationTemplates : JSON.parse(JSON.stringify(DEFAULT_NOTIF_TEMPLATES)),
+        pinnedHeaders: { tasks: false, calendar: false, history: false, settings: false, ...(saved.settings?.pinnedHeaders || {}) }
+      };
+    }
+
+    function buildFullExportablePayload() {
+      return {
+        appVersion: '4.0', exportedAt: new Date().toISOString(),
+        tasks: state.tasks, completedHistory: state.completedHistory,
+        activityLogs: state.activityLogs.slice(0, 500), deletedIds: state.deletedIds,
+        sentNotifications: state.sentNotifications, inAppNotifications: state.inAppNotifications.slice(0, 80),
+        settings: state.settings
+      };
+    }
+
+    async function persistState(triggerCloudSync = true) {
+      const payload = buildFullExportablePayload();
+      await idbPut(STORE_APP, 'mainState', payload);
+      try { localStorage.setItem('TaskFlowPro_Fallback_v4', JSON.stringify(payload)); } catch (e) {}
+      if (triggerCloudSync && googleAccessToken) {
+        clearTimeout(syncDebounceTimer);
+        syncDebounceTimer = setTimeout(() => syncWithGoogleDrive(false), 2500);
+      }
+    }
+
+    function seedInitialDemoTask() {
+      const tomorrow = new Date(Date.now() + 86400000);
+      state.tasks = [
+        {
+          id: uid('tsk'), title: 'Contoh: Review Tagihan & Laporan Bulanan',
+          description: 'Deadline tampil mencolok di kanan kartu tugas dan otomatis tersorot bila masuk tanggal notifikasi.',
+          category: 'Keuangan', subcategory: 'Tagihan', priority: 'high',
+          hasDeadline: true, dueDate: toDateStr(tomorrow), dueTime: '09:00',
+          recurrence: 'custom', customIntervalValue: 1, customIntervalUnit: 'months',
+          autoRegenerate: true, resetSubtasksOnRepeat: true, notifyOffsets: ['H-2', 'H-1', 'on_time'], customNotifs: [],
+          subtasks: [
+            { id: uid('sub'), title: 'Cek mutasi rekening', done: true, completedAt: new Date().toISOString() },
+            { id: uid('sub'), title: 'Ekspor laporan', done: false, completedAt: null }
+          ],
+          status: 'active', cycleCount: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), completedAt: null
+        }
+      ];
+      addLog('Sistem', 'Aplikasi diinisialisasi.');
+    }
+
+    /* UTILITIES */
+    function uid(p = 'id') { return `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`; }
+    function toDateStr(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+    function hasValidDeadline(t) { return t && t.hasDeadline !== false && Boolean(t.dueDate); }
+    function parseDueTimestamp(t) { return hasValidDeadline(t) ? new Date(`${t.dueDate}T${t.dueTime || '09:00'}:00`).getTime() : null; }
+    function formatDisplayDate(dStr, tStr) {
+      if (!dStr) return 'Tanpa Deadline';
+      const f = new Date(`${dStr}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+      return tStr ? `${f} • ${tStr}` : f;
+    }
+    function formatShortDateTime(iso) { return iso ? new Date(iso).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; }
+    function escapeHtml(s) { return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+    function addLog(action, description) { state.activityLogs.unshift({ id: uid('log'), timestamp: new Date().toISOString(), action, description }); }
+    function showToast(title, msg = '', type = 'info') {
+      const c = document.getElementById('toastContainer'), el = document.createElement('div');
+      el.className = `toast ${type}`;
+      el.innerHTML = `<div style="font-weight:700;margin-bottom:2px;">${escapeHtml(title)}</div>${msg ? `<div style="color:var(--text-muted);font-size:11.5px;">${escapeHtml(msg)}</div>` : ''}`;
+      c.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateX(20px)'; el.style.transition = 'all 0.22s'; setTimeout(() => el.remove(), 230); }, 4000);
+    }
+
+    function getDeadlineCountdownLabel(task) {
+      if (task.status === 'completed') return '✅ SELESAI';
+      if (!hasValidDeadline(task)) return '♾️ TANPA DEADLINE';
+      const now = new Date();
+      const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const [y, m, d] = task.dueDate.split('-').map(Number);
+      const dueMidnight = new Date(y, m - 1, d).getTime();
+      const diffDays = Math.round((dueMidnight - todayMidnight) / 86400000);
+      const dueMs = parseDueTimestamp(task);
+      if (now.getTime() > dueMs) {
+        return diffDays < 0 ? `⚠️ TERLAMBAT ${Math.abs(diffDays)} HARI` : '⚠️ MELEWATI JAM DEADLINE';
+      }
+      if (diffDays === 0) return '🔥 DEADLINE HARI INI';
+      if (diffDays === 1) return '⏰ BESOK DEADLINE';
+      return `📅 ${diffDays} HARI LAGI`;
+    }
+
+    function computeNextDueDate(currentDateStr, recurrence, customVal = 1, customUnit = 'days') {
+      if (!currentDateStr) return null;
+      const [y, m, d] = currentDateStr.split('-').map(Number);
+      const dt = new Date(y, m - 1, d), n = Math.max(1, Number(customVal) || 1);
+      const addM = (mAdd) => { dt.setDate(1); dt.setMonth(dt.getMonth() + mAdd); dt.setDate(Math.min(d, new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate())); };
+      if (recurrence === 'daily') dt.setDate(dt.getDate() + 1);
+      else if (recurrence === 'weekly') dt.setDate(dt.getDate() + 7);
+      else if (recurrence === 'monthly') addM(1);
+      else if (recurrence === 'yearly') addM(12);
+      else if (recurrence === 'custom') {
+        if (customUnit === 'days') dt.setDate(dt.getDate() + n);
+        else if (customUnit === 'weeks') dt.setDate(dt.getDate() + (n * 7));
+        else if (customUnit === 'months') addM(n);
+        else if (customUnit === 'years') addM(n * 12);
+      }
+      return toDateStr(dt);
+    }
+
+    function getRecurrenceLabel(rec, customVal, customUnit = 'days') {
+      if (rec === 'custom') return `Tiap ${customVal || 1} ${({ days: 'Hari', weeks: 'Minggu', months: 'Bulan', years: 'Tahun' }[customUnit] || 'Hari')}`;
+      return ({ none: 'Sekali', daily: 'Harian', weekly: 'Mingguan', monthly: 'Bulanan', yearly: 'Tahunan' }[rec] || 'Sekali');
+    }
+
+    function getPriorityMeta(p) {
+      return ({ critical: { label: 'Kritis', weight: 4, pill: 'danger' }, high: { label: 'Tinggi', weight: 3, pill: 'warning' }, medium: { label: 'Sedang', weight: 2, pill: 'info' }, low: { label: 'Rendah', weight: 1, pill: '' } }[p] || { label: 'Sedang', weight: 2, pill: 'info' });
+    }
+
+    function getCategoryColor(catName) {
+      return ((state.settings.categories || []).find(c => c.name.toLowerCase() === (catName || '').toLowerCase())?.color) || '#64748b';
+    }
+
+    function resolveOffsetInfo(offsetKey) {
+      const tpl = (state.settings.notificationTemplates || []).find(t => t.key === offsetKey);
+      if (tpl) {
+        const mult = tpl.unit === 'days' ? 86400000 : tpl.unit === 'hours' ? 3600000 : 60000;
+        return { leadMs: tpl.value * mult, label: tpl.label, isDayUnit: tpl.unit === 'days', daysCount: tpl.unit === 'days' ? tpl.value : 0 };
+      }
+      if (offsetKey === 'on_time') return { leadMs: 0, label: 'Waktunya Sekarang!', isDayUnit: false, daysCount: 0 };
+      if (/^H-(\d+)$/.test(offsetKey)) { const d = Number(RegExp.$1); return { leadMs: d * 86400000, label: `H-${d}`, isDayUnit: true, daysCount: d }; }
+      if (/^(\d+)h$/.test(offsetKey)) { const h = Number(RegExp.$1); return { leadMs: h * 3600000, label: `${h} jam lagi`, isDayUnit: false, daysCount: 0 }; }
+      if (/^(\d+)m$/.test(offsetKey)) { const m = Number(RegExp.$1); return { leadMs: m * 60000, label: `${m} menit lagi`, isDayUnit: false, daysCount: 0 }; }
+      return null;
+    }
+
+    function getTaskTriggerList(task) {
+      const triggers = [];
+      (task.notifyOffsets || []).forEach(k => { const i = resolveOffsetInfo(k); if (i) triggers.push({ key: k, ...i }); });
+      (task.customNotifs || []).forEach(cn => {
+        const mult = cn.unit === 'days' ? 86400000 : 3600000;
+        triggers.push({ key: `custom_${cn.unit}_${cn.value}`, leadMs: cn.value * mult, label: `${cn.value} ${cn.unit === 'days' ? 'hari' : 'jam'} sebelum`, isDayUnit: cn.unit === 'days', daysCount: cn.unit === 'days' ? cn.value : 0 });
+      });
+      return triggers;
+    }
+
+    function getTaskDeadlineVisualState(task) {
+      if (task.status !== 'active' || !hasValidDeadline(task)) return 'normal';
+      const nowMs = Date.now(), dueMs = parseDueTimestamp(task);
+      if (nowMs > dueMs) return 'overdue';
+      const todayStr = toDateStr(new Date());
+      for (const tr of getTaskTriggerList(task)) {
+        if (tr.isDayUnit && tr.daysCount > 0) {
+          const [y, m, d] = task.dueDate.split('-').map(Number);
+          const td = new Date(y, m - 1, d); td.setDate(td.getDate() - tr.daysCount);
+          if (todayStr >= toDateStr(td)) return 'in_notif';
+        } else if (nowMs >= (dueMs - tr.leadMs)) return 'in_notif';
+      }
+      return 'normal';
+    }
+
+    /* PIN HEADER (ICON ONLY) */
+    function syncStickyOffsets() {
+      const top = document.getElementById('appTopbar'), stats = document.getElementById('statsSection');
+      document.documentElement.style.setProperty('--topbar-h', `${top ? top.offsetHeight : 55}px`);
+      document.documentElement.style.setProperty('--stats-h', `${(stats && !stats.classList.contains('hidden')) ? stats.offsetHeight : 0}px`);
+    }
+
+    function applyPinnedHeadersUI() {
+      const pins = state.settings.pinnedHeaders || {}, view = state.currentView, isCurPinned = Boolean(pins[view]);
+      const stats = document.getElementById('statsSection');
+      if (stats) stats.classList.toggle('is-pinned', isCurPinned && view !== 'settings');
+      [
+        { v: 'tasks', barId: 'tasksStickyBar', btnId: 'pinBtnTasks' },
+        { v: 'calendar', barId: 'calendarStickyBar', btnId: 'pinBtnCalendar' },
+        { v: 'history', barId: 'historyStickyBar', btnId: 'pinBtnHistory' },
+        { v: 'settings', barId: 'settingsStickyBar', btnId: 'pinBtnSettings' }
+      ].forEach(item => {
+        const p = Boolean(pins[item.v]), bar = document.getElementById(item.barId), btn = document.getElementById(item.btnId);
+        if (bar) bar.classList.toggle('is-pinned', p);
+        if (btn) { btn.classList.toggle('pinned', p); btn.innerHTML = p ? PIN_SVG_FILLED : PIN_SVG; }
+      });
+      requestAnimationFrame(syncStickyOffsets);
+    }
+
+    function toggleViewPin(v) {
+      state.settings.pinnedHeaders = state.settings.pinnedHeaders || {};
+      state.settings.pinnedHeaders[v] = !state.settings.pinnedHeaders[v];
+      persistState(false); applyPinnedHeadersUI();
+      showToast(state.settings.pinnedHeaders[v] ? 'Header Disematkan 📌' : 'Pin Header Dilepas', '', 'info');
+    }
+    window.addEventListener('resize', syncStickyOffsets);
+
+    /* PAGINATION (25, 50, 100) */
+    function renderPaginationBar(containerId, totalItems, key, fnName) {
+      const c = document.getElementById(containerId); if (!c) return;
+      const pag = state.pagination[key], totalPages = Math.max(1, Math.ceil(totalItems / pag.size));
+      if (pag.page > totalPages) pag.page = totalPages;
+      if (totalItems === 0) { c.innerHTML = ''; return; }
+      const start = (pag.page - 1) * pag.size + 1, end = Math.min(totalItems, pag.page * pag.size);
+      let sp = Math.max(1, pag.page - 2), ep = Math.min(totalPages, sp + 4);
+      if (ep - sp + 1 < 5) sp = Math.max(1, ep - 4);
+      let btns = '';
+      for (let p = sp; p <= ep; p++) btns += `<button class="btn btn-sm ${p === pag.page ? 'btn-primary' : ''}" onclick="setPage('${key}',${p},'${fnName}')">${p}</button>`;
+      c.innerHTML = `<div class="pagination-bar"><div style="font-size:12px;color:var(--text-muted);font-weight:600;">Menampilkan <strong>${start}–${end}</strong> dari <strong>${totalItems}</strong> data</div><div class="pagination-controls"><label style="font-size:12px;color:var(--text-muted);display:flex;align-items:center;gap:5px;">Tampilkan:<select class="select-control" style="padding:4px 8px;font-size:12px;" onchange="setPageSize('${key}',this.value,'${fnName}')"><option value="25" ${pag.size===25?'selected':''}>25</option><option value="50" ${pag.size===50?'selected':''}>50</option><option value="100" ${pag.size===100?'selected':''}>100</option></select></label><button class="btn btn-sm" ${pag.page<=1?'disabled style="opacity:0.45;"':''} onclick="setPage('${key}',${pag.page-1},'${fnName}')">◀ Prev</button>${btns}<button class="btn btn-sm" ${pag.page>=totalPages?'disabled style="opacity:0.45;"':''} onclick="setPage('${key}',${pag.page+1},'${fnName}')">Next ▶</button></div></div>`;
+    }
+    function setPage(k, p, fn) { state.pagination[k].page = Math.max(1, p); window[fn](); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    function setPageSize(k, sz, fn) { state.pagination[k].size = Number(sz) || 25; state.pagination[k].page = 1; window[fn](); }
+
+    /* SETTINGS: CATEGORIES, SUBCATEGORIES, NOTIFICATIONS, PWA STATUS */
+    function switchSettingsTab(tab) {
+      state.settingsTab = tab;
+      document.querySelectorAll('.settings-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.stab === tab));
+      ['sync', 'categories', 'notifications', 'export', 'backup'].forEach(t => {
+        document.getElementById('stab' + t.charAt(0).toUpperCase() + t.slice(1)).classList.toggle('hidden', tab !== t);
+      });
+      renderSettingsView();
+    }
+
+    function updatePwaStatusUI() {
+      const el = document.getElementById('pwaStatusInfo');
+      if (!el) return;
+      const isHttpsOrLocal = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+      const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
+      const hasSW = 'serviceWorker' in navigator;
+      el.innerHTML = isStandalone
+        ? '✅ <strong>Aplikasi sudah terinstall</strong> dan berjalan dalam mode mandiri (Standalone App).'
+        : (isHttpsOrLocal && hasSW
+          ? '🟢 <strong>Siap di-install!</strong> Klik tombol <strong>📲 Install di Perangkat Ini</strong> atau ikon Install di address bar Chrome/Edge (di iPhone: Share → Add to Home Screen).'
+          : '🟡 Untuk mengaktifkan fitur Install ke PC/HP & Google Drive Sync, jalankan file ini melalui server <code>http://localhost</code> atau hosting HTTPS (Vercel / GitHub Pages).');
+    }
+
+    function renderSettingsView() {
+      updatePwaStatusUI();
+      document.getElementById('googleClientIdInput').value = state.settings.googleClientId || '';
+      document.getElementById('settingsSyncAccountInfo').textContent = googleAccessToken
+        ? `Terhubung: ${state.settings.googleUserEmail || 'Akun Google'}`
+        : (state.settings.googleClientId ? 'Client ID tersimpan (Klik Sync Drive)' : 'Status: Lokal');
+
+      document.getElementById('categoriesTableBody').innerHTML = state.settings.categories.map(c => {
+        const count = state.tasks.filter(t => t.status === 'active' && t.category === c.name).length;
+        const subChips = (c.subcategories || []).map(sn => `<span class="pill" style="margin:2px;">${escapeHtml(sn)}<button type="button" onclick="deleteSubcategory('${c.id}','${escapeHtml(sn).replace(/'/g,"\\'")}')" style="border:none;background:transparent;color:var(--danger);cursor:pointer;font-weight:800;margin-left:2px;">✕</button></span>`).join('');
+        return `<tr><td><span style="display:inline-block;width:18px;height:18px;border-radius:5px;background:${c.color};"></span></td><td><strong>${escapeHtml(c.name)}</strong></td><td><div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:5px;">${subChips || '<span style="font-size:11px;color:var(--text-muted);">Opsional</span>'}</div><div style="display:flex;gap:5px;"><input type="text" class="input-control" id="addSubInput_${c.id}" placeholder="+ Subkategori..." style="padding:4px 8px;font-size:11.5px;width:140px;" onkeydown="if(event.key==='Enter'){addSubcategory('${c.id}');}" /><button class="btn btn-sm btn-primary" onclick="addSubcategory('${c.id}')">+ Sub</button></div></td><td>${count} tugas</td><td><div style="display:flex;gap:5px;"><button class="btn btn-sm" onclick="renameCategoryGroup('${c.id}')">✏️</button><button class="btn btn-sm btn-danger" onclick="deleteCategoryGroup('${c.id}')">🗑️</button></div></td></tr>`;
+      }).join('');
+
+      document.getElementById('notifTemplatesTableBody').innerHTML = state.settings.notificationTemplates.map(tpl => {
+        const u = tpl.unit === 'days' ? 'Hari' : tpl.unit === 'hours' ? 'Jam' : 'Menit';
+        return `<tr><td><strong>${escapeHtml(tpl.label)}</strong></td><td>${tpl.value === 0 ? 'Saat Deadline' : `${tpl.value} ${u} Sebelum`}</td><td><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" ${tpl.enabled?'checked':''} onchange="toggleNotifTemplateFlag('${tpl.id}','enabled',this.checked)" /><span>${tpl.enabled?'Ditampilkan':'Disembunyikan'}</span></label></td><td><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" ${tpl.defaultChecked?'checked':''} onchange="toggleNotifTemplateFlag('${tpl.id}','defaultChecked',this.checked)" /><span>${tpl.defaultChecked?'Ya':'Tidak'}</span></label></td><td>${tpl.system ? '<span style="font-size:11px;color:var(--text-muted);">Bawaan</span>' : `<button class="btn btn-sm btn-danger" onclick="deleteNotifTemplate('${tpl.id}')">Hapus</button>`}</td></tr>`;
+      }).join('');
+      document.getElementById('settingSoundEnabled').checked = state.settings.soundEnabled !== false;
+      if (!document.getElementById('exportAuthorInput').value) document.getElementById('exportAuthorInput').value = state.settings.googleUserEmail || 'Pengguna TaskFlow Pro';
+      renderBackupSettingsUI();
+    }
+
+    function addCategoryGroup() {
+      const inp = document.getElementById('newCatNameInput'), name = inp.value.trim(), color = document.getElementById('newCatColorInput').value;
+      if (!name) return showToast('Nama kategori kosong', '', 'warning');
+      if (state.settings.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) return showToast('Sudah ada', name, 'warning');
+      state.settings.categories.push({ id: uid('cat'), name, color, subcategories: [] });
+      inp.value = ''; addLog('Kategori', `Tambah "${name}"`); persistState(); refreshAllViews();
+    }
+    function addSubcategory(catId) {
+      const cat = state.settings.categories.find(c => c.id === catId), inp = document.getElementById(`addSubInput_${catId}`);
+      if (!cat || !inp) return; const val = inp.value.trim(); if (!val) return;
+      cat.subcategories = cat.subcategories || [];
+      if (cat.subcategories.some(s => s.toLowerCase() === val.toLowerCase())) return showToast('Sudah ada', val, 'warning');
+      cat.subcategories.push(val); inp.value = ''; persistState(); refreshAllViews();
+    }
+    function deleteSubcategory(catId, subName) {
+      const cat = state.settings.categories.find(c => c.id === catId); if (!cat) return;
+      cat.subcategories = (cat.subcategories || []).filter(s => s !== subName);
+      state.tasks.forEach(t => { if (t.category === cat.name && t.subcategory === subName) { t.subcategory = ''; t.updatedAt = new Date().toISOString(); } });
+      persistState(); refreshAllViews();
+    }
+    function renameCategoryGroup(catId) {
+      const cat = state.settings.categories.find(c => c.id === catId); if (!cat) return;
+      const n = prompt('Ubah nama kategori:', cat.name); if (!n || !n.trim() || n.trim() === cat.name) return;
+      const clean = n.trim(), old = cat.name; cat.name = clean;
+      state.tasks.forEach(t => { if (t.category === old) { t.category = clean; t.updatedAt = new Date().toISOString(); } });
+      state.completedHistory.forEach(h => { if (h.category === old) h.category = clean; });
+      persistState(); refreshAllViews();
+    }
+    function deleteCategoryGroup(catId) {
+      if (state.settings.categories.length <= 1) return showToast('Minimal 1 kategori', '', 'warning');
+      const cat = state.settings.categories.find(c => c.id === catId);
+      if (!cat || !confirm(`Hapus kategori "${cat.name}"?`)) return;
+      state.settings.categories = state.settings.categories.filter(c => c.id !== catId);
+      const fb = state.settings.categories[0].name;
+      state.tasks.forEach(t => { if (t.category === cat.name) { t.category = fb; t.subcategory = ''; t.updatedAt = new Date().toISOString(); } });
+      persistState(); refreshAllViews();
+    }
+    function toggleNotifTemplateFlag(id, f, v) { const t = state.settings.notificationTemplates.find(x => x.id === id); if (t) { t[f] = v; persistState(); renderSettingsView(); } }
+    function addNotificationTemplate() {
+      const val = Math.max(1, Number(document.getElementById('newNotifTplVal').value) || 1), unit = document.getElementById('newNotifTplUnit').value;
+      const key = `${unit === 'days' ? 'H-' : ''}${val}${unit === 'days' ? '' : (unit === 'hours' ? 'h' : 'm')}`;
+      const label = unit === 'days' ? `H-${val} (${val} Hari Sebelum)` : `${val} ${unit === 'hours' ? 'Jam' : 'Menit'} Sebelum`;
+      if (state.settings.notificationTemplates.some(t => t.key === key)) return showToast('Sudah ada', label, 'warning');
+      state.settings.notificationTemplates.push({ id: uid('nt'), key, label, unit, value: val, enabled: true, defaultChecked: false, system: false });
+      persistState(); renderSettingsView(); showToast('Template Ditambahkan', label, 'success');
+    }
+    function deleteNotifTemplate(id) { state.settings.notificationTemplates = state.settings.notificationTemplates.filter(t => t.id !== id); persistState(); renderSettingsView(); }
+    function saveSoundSetting() { state.settings.soundEnabled = document.getElementById('settingSoundEnabled').checked; persistState(); }
+
+    /* TASK MODAL & CRUD */
+    function populateTaskModalCategories(selCat, selSub) {
+      const sel = document.getElementById('taskCategoryInput'), cats = state.settings.categories.map(c => c.name);
+      if (selCat && !cats.includes(selCat)) cats.push(selCat);
+      sel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      if (selCat) sel.value = selCat;
+      populateTaskModalSubcategories(sel.value, selSub);
+    }
+    function populateTaskModalSubcategories(catName, selSub = '') {
+      const subSel = document.getElementById('taskSubcategoryInput'), catObj = state.settings.categories.find(c => c.name === catName);
+      const subs = [...(catObj?.subcategories || [])]; if (selSub && !subs.includes(selSub)) subs.push(selSub);
+      subSel.innerHTML = `<option value="">-- Tanpa Subkategori --</option>` + subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+      subSel.value = selSub || '';
+    }
+    function renderTaskModalNotifyCheckboxes(activeSet, isNew) {
+      const grid = document.getElementById('notifyPresetGrid'), tpls = state.settings.notificationTemplates.filter(t => t.enabled || activeSet.has(t.key));
+      grid.innerHTML = tpls.length ? tpls.map(t => `<label class="check-chip"><input type="checkbox" value="${escapeHtml(t.key)}" ${(isNew ? t.defaultChecked : activeSet.has(t.key)) ? 'checked' : ''} /><span>${escapeHtml(t.label)}</span></label>`).join('')
+        : `<div style="font-size:11.5px;color:var(--text-muted);grid-column:1/-1;">Gunakan pengingat kustom di bawah.</div>`;
+    }
+    function toggleDeadlineSection() {
+      const hasDl = document.getElementById('taskHasDeadlineInput').checked;
+      document.querySelectorAll('.deadline-only-field').forEach(el => el.classList.toggle('hidden', !hasDl));
+      document.getElementById('noDeadlineNotice').classList.toggle('hidden', hasDl);
+      if (hasDl) toggleRecurrenceOptions();
+    }
+    function openTaskModal(taskId = null, prefillDate = null) {
+      const modal = document.getElementById('taskModalBackdrop'), isEdit = Boolean(taskId);
+      document.getElementById('taskModalTitle').textContent = isEdit ? 'Edit Tugas' : 'Tambah Tugas Baru';
+      document.getElementById('taskIdInput').value = taskId || '';
+      if (isEdit) {
+        const t = state.tasks.find(x => x.id === taskId); if (!t) return;
+        const hasDl = hasValidDeadline(t);
+        document.getElementById('taskTitleInput').value = t.title;
+        document.getElementById('taskDescInput').value = t.description || '';
+        populateTaskModalCategories(t.category || 'Umum', t.subcategory || '');
+        document.getElementById('taskPriorityInput').value = t.priority || 'medium';
+        document.getElementById('taskHasDeadlineInput').checked = hasDl;
+        document.getElementById('taskDueDateInput').value = t.dueDate || toDateStr(new Date());
+        document.getElementById('taskDueTimeInput').value = t.dueTime || '09:00';
+        document.getElementById('taskRecurrenceInput').value = t.recurrence || 'none';
+        document.getElementById('taskCustomValInput').value = t.customIntervalValue || t.customIntervalDays || 2;
+        document.getElementById('taskCustomUnitInput').value = t.customIntervalUnit || 'days';
+        document.getElementById('taskAutoRegenInput').checked = t.autoRegenerate !== false;
+        document.getElementById('taskResetSubtasksInput').checked = t.resetSubtasksOnRepeat !== false;
+        renderTaskModalNotifyCheckboxes(new Set(t.notifyOffsets || []), false);
+        state.modalCustomNotifs = JSON.parse(JSON.stringify(t.customNotifs || []));
+        state.modalSubtasks = JSON.parse(JSON.stringify(t.subtasks || []));
+      } else {
+        document.getElementById('taskTitleInput').value = '';
+        document.getElementById('taskDescInput').value = '';
+        populateTaskModalCategories(state.settings.categories[0]?.name || 'Umum', '');
+        document.getElementById('taskPriorityInput').value = 'medium';
+        document.getElementById('taskHasDeadlineInput').checked = true;
+        document.getElementById('taskDueDateInput').value = prefillDate || toDateStr(new Date());
+        document.getElementById('taskDueTimeInput').value = '09:00';
+        document.getElementById('taskRecurrenceInput').value = 'none';
+        document.getElementById('taskCustomValInput').value = 2;
+        document.getElementById('taskCustomUnitInput').value = 'weeks';
+        document.getElementById('taskAutoRegenInput').checked = true;
+        document.getElementById('taskResetSubtasksInput').checked = true;
+        renderTaskModalNotifyCheckboxes(new Set(), true);
+        state.modalCustomNotifs = []; state.modalSubtasks = [];
+      }
+      document.getElementById('taskCustomNotifVal').value = '';
+      renderTaskCustomNotifList(); toggleDeadlineSection(); renderModalSubtasks();
+      modal.classList.add('open');
+      setTimeout(() => document.getElementById('taskTitleInput').focus(), 80);
+    }
+    function addTaskCustomNotif() {
+      const val = Number(document.getElementById('taskCustomNotifVal').value), unit = document.getElementById('taskCustomNotifUnit').value;
+      if (!val || val < 1) return showToast('Angka minimal 1', '', 'warning');
+      if (!state.modalCustomNotifs.some(c => c.value === val && c.unit === unit)) state.modalCustomNotifs.push({ value: val, unit });
+      document.getElementById('taskCustomNotifVal').value = ''; renderTaskCustomNotifList();
+    }
+    function removeTaskCustomNotif(i) { state.modalCustomNotifs.splice(i, 1); renderTaskCustomNotifList(); }
+    function renderTaskCustomNotifList() {
+      document.getElementById('taskCustomNotifList').innerHTML = state.modalCustomNotifs.map((c, i) => `<span class="pill info">🔔 ${c.value} ${c.unit==='days'?'Hari':'Jam'} Sebelum <button type="button" onclick="removeTaskCustomNotif(${i})" style="border:none;background:transparent;color:inherit;cursor:pointer;font-weight:800;">✕</button></span>`).join('');
+    }
+    function toggleRecurrenceOptions() {
+      if (!document.getElementById('taskHasDeadlineInput').checked) return;
+      const rec = document.getElementById('taskRecurrenceInput').value;
+      document.getElementById('customIntervalGroup').classList.toggle('hidden', rec !== 'custom');
+      document.getElementById('autoRegenGroup').classList.toggle('hidden', rec === 'none');
+    }
+    function addModalSubtask() {
+      const inp = document.getElementById('modalSubtaskInput'), txt = inp.value.trim(); if (!txt) return;
+      state.modalSubtasks.push({ id: uid('sub'), title: txt, done: false, completedAt: null });
+      inp.value = ''; renderModalSubtasks(); inp.focus();
+    }
+    function toggleModalSubtask(i) { const s = state.modalSubtasks[i]; if (s) { s.done = !s.done; s.completedAt = s.done ? new Date().toISOString() : null; renderModalSubtasks(); } }
+    function removeModalSubtask(id) { state.modalSubtasks = state.modalSubtasks.filter(s => s.id !== id); renderModalSubtasks(); }
+    function renderModalSubtasks() {
+      const list = document.getElementById('modalSubtasksList');
+      list.innerHTML = state.modalSubtasks.length ? state.modalSubtasks.map((s, i) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--surface-2);padding:5px 9px;border-radius:7px;border:1px solid var(--border);"><label style="display:flex;align-items:center;gap:7px;font-size:12.5px;flex:1;cursor:pointer;flex-wrap:wrap;"><input type="checkbox" ${s.done?'checked':''} onchange="toggleModalSubtask(${i})" /><span>${escapeHtml(s.title)}</span>${s.done && s.completedAt ? `<span class="sub-done-time">✓ ${formatShortDateTime(s.completedAt)}</span>` : ''}</label><button type="button" class="btn btn-sm btn-danger" onclick="removeModalSubtask('${s.id}')">✕</button></div>`).join('')
+        : `<div style="font-size:11.5px;color:var(--text-muted);">Belum ada subtask.</div>`;
+    }
+    function saveTaskFromModal() {
+      const title = document.getElementById('taskTitleInput').value.trim(), hasDeadline = document.getElementById('taskHasDeadlineInput').checked;
+      const dueDate = hasDeadline ? document.getElementById('taskDueDateInput').value : null;
+      if (!title) return showToast('Judul wajib diisi', '', 'warning');
+      if (hasDeadline && !dueDate) return showToast('Tanggal deadline wajib diisi', '', 'warning');
+      const notifyOffsets = hasDeadline ? [...document.querySelectorAll('#notifyPresetGrid input:checked')].map(c => c.value) : [];
+      const id = document.getElementById('taskIdInput').value, nowIso = new Date().toISOString();
+      const data = {
+        title, description: document.getElementById('taskDescInput').value.trim(),
+        category: document.getElementById('taskCategoryInput').value || 'Umum', subcategory: document.getElementById('taskSubcategoryInput').value || '',
+        priority: document.getElementById('taskPriorityInput').value, hasDeadline, dueDate,
+        dueTime: hasDeadline ? (document.getElementById('taskDueTimeInput').value || '09:00') : null,
+        recurrence: hasDeadline ? document.getElementById('taskRecurrenceInput').value : 'none',
+        customIntervalValue: Math.max(1, Number(document.getElementById('taskCustomValInput').value) || 1),
+        customIntervalUnit: document.getElementById('taskCustomUnitInput').value || 'days',
+        autoRegenerate: hasDeadline ? document.getElementById('taskAutoRegenInput').checked : false,
+        resetSubtasksOnRepeat: document.getElementById('taskResetSubtasksInput').checked,
+        notifyOffsets, customNotifs: hasDeadline ? JSON.parse(JSON.stringify(state.modalCustomNotifs)) : [],
+        subtasks: state.modalSubtasks, updatedAt: nowIso
+      };
+      if (id) {
+        const idx = state.tasks.findIndex(t => t.id === id);
+        if (idx !== -1) { state.tasks[idx] = { ...state.tasks[idx], ...data }; addLog('Edit Tugas', `Memperbarui "${title}"`); showToast('Tugas diperbarui', title, 'success'); }
+      } else {
+        state.tasks.unshift({ id: uid('tsk'), ...data, status: 'active', cycleCount: 1, createdAt: nowIso, completedAt: null });
+        addLog('Tugas Baru', `Menambahkan "${title}"`); showToast('Tugas ditambahkan', title, 'success');
+      }
+      closeModal('taskModalBackdrop'); persistState(); refreshAllViews();
+    }
+    function toggleTaskComplete(id) {
+      const t = state.tasks.find(x => x.id === id); if (!t) return;
+      const now = new Date(), nowIso = now.toISOString();
+      if (t.status === 'completed') { t.status = 'active'; t.completedAt = null; t.updatedAt = nowIso; addLog('Aktifkan Ulang', t.title); }
+      else {
+        const hasDl = hasValidDeadline(t), dueMs = parseDueTimestamp(t), wasOnTime = !hasDl || now.getTime() <= dueMs;
+        const doneCount = (t.subtasks || []).filter(s => s.done).length;
+        state.completedHistory.unshift({
+          id: uid('hist'), taskId: t.id, title: t.title, category: t.category, subcategory: t.subcategory || '', priority: t.priority,
+          hasDeadline: hasDl, dueDate: t.dueDate, dueTime: t.dueTime, recurrence: t.recurrence,
+          customIntervalValue: t.customIntervalValue || 1, customIntervalUnit: t.customIntervalUnit || 'days', cycleCount: t.cycleCount || 1,
+          subtasksSummary: `${doneCount}/${(t.subtasks || []).length}`, subtasksSnapshot: JSON.parse(JSON.stringify(t.subtasks || [])),
+          completedAt: nowIso, wasOnTime, updatedAt: nowIso
+        });
+        if (hasDl && t.recurrence !== 'none' && t.autoRegenerate) {
+          const nextDue = computeNextDueDate(t.dueDate, t.recurrence, t.customIntervalValue || 1, t.customIntervalUnit || 'days');
+          t.dueDate = nextDue; t.cycleCount = (t.cycleCount || 1) + 1; t.updatedAt = nowIso;
+          if (t.resetSubtasksOnRepeat && Array.isArray(t.subtasks)) t.subtasks = t.subtasks.map(s => ({ ...s, done: false, completedAt: null }));
+          addLog('Selesai & Regenerasi', `"${t.title}" → siklus berikutnya ${nextDue}`);
+          showToast('Selesai & Ter-generate Ulang! ↻', formatDisplayDate(nextDue, t.dueTime), 'success');
+        } else {
+          t.status = 'completed'; t.completedAt = nowIso; t.updatedAt = nowIso;
+          addLog('Tugas Selesai', t.title); showToast('Tugas Selesai!', t.title, 'success');
+        }
+      }
+      persistState(); refreshAllViews();
+    }
+    function deleteTask(id) {
+      const t = state.tasks.find(x => x.id === id); if (!t || !confirm(`Hapus tugas "${t.title}"?`)) return;
+      state.tasks = state.tasks.filter(x => x.id !== id); state.deletedIds[id] = new Date().toISOString();
+      addLog('Hapus Tugas', t.title); persistState(); refreshAllViews(); showToast('Tugas dihapus', t.title, 'warning');
+    }
+    function toggleSubtaskInline(tid, sid) {
+      const t = state.tasks.find(x => x.id === tid), s = t?.subtasks?.find(x => x.id === sid); if (!s) return;
+      s.done = !s.done; s.completedAt = s.done ? new Date().toISOString() : null; t.updatedAt = new Date().toISOString();
+      persistState(); refreshAllViews();
+    }
+    function addSubtaskInline(tid, inp) {
+      const txt = inp.value.trim(); if (!txt) return; const t = state.tasks.find(x => x.id === tid); if (!t) return;
+      t.subtasks = t.subtasks || []; t.subtasks.push({ id: uid('sub'), title: txt, done: false, completedAt: null });
+      t.updatedAt = new Date().toISOString(); inp.value = ''; persistState(); refreshAllViews();
+    }
+    function deleteSubtaskInline(tid, sid) {
+      const t = state.tasks.find(x => x.id === tid); if (!t) return;
+      t.subtasks = (t.subtasks || []).filter(x => x.id !== sid); t.updatedAt = new Date().toISOString(); persistState(); refreshAllViews();
+    }
+
+    /* NOTIFICATIONS */
+    function checkNotifications() {
+      const nowMs = Date.now(); let triggered = false;
+      state.tasks.filter(t => t.status === 'active' && hasValidDeadline(t)).forEach(task => {
+        const dueMs = parseDueTimestamp(task);
+        getTaskTriggerList(task).forEach(tr => {
+          const trigMs = dueMs - tr.leadMs;
+          if (nowMs >= trigMs && (nowMs - trigMs) <= 86400000) {
+            const key = `${task.id}__${task.dueDate}__${task.dueTime}__${tr.key}`;
+            if (!state.sentNotifications[key]) { state.sentNotifications[key] = new Date().toISOString(); fireNotificationAlert(task, tr.label); triggered = true; }
+          }
+        });
+      });
+      if (triggered) { persistState(false); updateNotificationBadge(); renderCurrentView(); }
+    }
+    function fireNotificationAlert(task, timingLabel) {
+      const title = `⏰ Reminder (${timingLabel}): ${task.title}`, body = `Deadline: ${formatDisplayDate(task.dueDate, task.dueTime)} • ${task.category}`;
+      state.inAppNotifications.unshift({ id: uid('ntf'), title, body, taskId: task.id, createdAt: new Date().toISOString(), read: false });
+      addLog('Notifikasi', title); showToast(title, body, 'warning'); playChime();
+      if ('Notification' in window && Notification.permission === 'granted') { try { new Notification(title, { body }); } catch (e) {} }
+    }
+    function playChime() {
+      if (!state.settings.soundEnabled) return;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+        const ctx = new AC(), osc = ctx.createOscillator(), g = ctx.createGain();
+        osc.type = 'sine'; osc.frequency.setValueAtTime(587.33, ctx.currentTime); osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
+        g.gain.setValueAtTime(0.07, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.42);
+        osc.connect(g); g.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.43);
+      } catch (e) {}
+    }
+    function requestBrowserNotificationPermission() {
+      if (!('Notification' in window)) return showToast('Tidak didukung', '', 'danger');
+      Notification.requestPermission().then(p => showToast(p === 'granted' ? 'Notifikasi Aktif' : 'Izin ditolak', '', p === 'granted' ? 'success' : 'warning'));
+    }
+    function updateNotificationBadge() {
+      const u = state.inAppNotifications.filter(n => !n.read).length, b = document.getElementById('notifBadge');
+      b.textContent = u; b.classList.toggle('show', u > 0);
+    }
+    function openNotifModal() {
+      state.inAppNotifications.forEach(n => n.read = true); updateNotificationBadge(); persistState(false);
+      document.getElementById('notifListContainer').innerHTML = state.inAppNotifications.length
+        ? state.inAppNotifications.map(n => `<div style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:9px 11px;"><div style="font-weight:700;font-size:12.5px;">${escapeHtml(n.title)}</div><div style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(n.body)}</div><div style="font-size:10.5px;color:var(--text-muted);margin-top:3px;">${new Date(n.createdAt).toLocaleString('id-ID')}</div></div>`).join('')
+        : `<div class="empty-state">Belum ada notifikasi.</div>`;
+      document.getElementById('notifModalBackdrop').classList.add('open');
+    }
+    function clearInAppNotifications() { state.inAppNotifications = []; persistState(false); openNotifModal(); }
+
+    /* FILTERS & RENDER TASKS (PROMINENT DEADLINE SPOTLIGHT) */
+    function clickRecFilter(val) {
+      if (val === 'all') { state.recPeriodFilter = 'all'; state.recCustomOnly = false; }
+      else if (val === 'none') { state.recCustomOnly = false; state.recPeriodFilter = state.recPeriodFilter === 'none' ? 'all' : 'none'; }
+      else if (val === 'custom') { state.recCustomOnly = !state.recCustomOnly; if (state.recPeriodFilter === 'none') state.recPeriodFilter = 'all'; }
+      else { state.recPeriodFilter = state.recPeriodFilter === val ? 'all' : val; }
+      updateRecFilterButtonsUI(); onFilterOrSearchChange();
+    }
+    function updateRecFilterButtonsUI() {
+      document.querySelectorAll('#recurrenceChips .chip').forEach(btn => {
+        const k = btn.dataset.rec; btn.classList.remove('active', 'custom-active');
+        if (k === 'all' && !state.recCustomOnly && state.recPeriodFilter === 'all') btn.classList.add('active');
+        else if (k === 'custom' && state.recCustomOnly) btn.classList.add('custom-active');
+        else if (k !== 'all' && k !== 'custom' && state.recPeriodFilter === k) btn.classList.add('active');
+      });
+    }
+    function onFilterOrSearchChange() { state.pagination.tasks.page = 1; state.pagination.historyCompleted.page = 1; state.pagination.historyLogs.page = 1; renderCurrentView(); }
+    function onFilterCategoryChange() { populateSubcategoryFilterDropdown(); onFilterOrSearchChange(); }
+
+    function getFilteredTasks() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const statusF = document.getElementById('filterStatus').value, prioF = document.getElementById('filterPriority').value;
+      const catF = document.getElementById('filterCategory').value, subCatF = document.getElementById('filterSubcategory').value;
+      const sortBy = document.getElementById('sortBy').value, nowMs = Date.now(), sevenDaysMs = nowMs + 7 * 86400000;
+      const unitMap = { daily: 'days', weekly: 'weeks', monthly: 'months', yearly: 'years' };
+
+      const list = state.tasks.filter(t => {
+        if (state.recCustomOnly) {
+          if (t.recurrence !== 'custom') return false;
+          if (state.recPeriodFilter !== 'all' && (t.customIntervalUnit || 'days') !== unitMap[state.recPeriodFilter]) return false;
+        } else if (state.recPeriodFilter !== 'all' && t.recurrence !== state.recPeriodFilter) return false;
+
+        if (prioF !== 'all' && t.priority !== prioF) return false;
+        if (catF !== 'all' && t.category !== catF) return false;
+        if (subCatF !== 'all' && (t.subcategory || '') !== subCatF) return false;
+
+        const hasDl = hasValidDeadline(t), dueMs = parseDueTimestamp(t);
+        if (statusF === 'active' && t.status !== 'active') return false;
+        if (statusF === 'completed' && t.status !== 'completed') return false;
+        if (statusF === 'no_deadline' && !(t.status === 'active' && !hasDl)) return false;
+        if (statusF === 'overdue' && !(t.status === 'active' && hasDl && dueMs < nowMs)) return false;
+        if (statusF === 'upcoming' && !(t.status === 'active' && hasDl && dueMs >= nowMs && dueMs <= sevenDaysMs)) return false;
+
+        if (q) {
+          const inSub = (t.subtasks || []).some(s => s.title.toLowerCase().includes(q));
+          if (!((t.title||'').toLowerCase().includes(q) || (t.description||'').toLowerCase().includes(q) || (t.category||'').toLowerCase().includes(q) || (t.subcategory||'').toLowerCase().includes(q) || inSub)) return false;
+        }
+        return true;
+      });
+
+      list.sort((a, b) => {
+        const da = parseDueTimestamp(a), db = parseDueTimestamp(b);
+        if (sortBy === 'dueAsc') return (da ?? Infinity) - (db ?? Infinity);
+        if (sortBy === 'dueDesc') return (da === null && db === null) ? 0 : (da === null ? 1 : (db === null ? -1 : db - da));
+        if (sortBy === 'priorityDesc') return getPriorityMeta(b.priority).weight - getPriorityMeta(a.priority).weight;
+        if (sortBy === 'createdDesc') return new Date(b.createdAt) - new Date(a.createdAt);
+        if (sortBy === 'titleAsc') return a.title.localeCompare(b.title);
+        return 0;
+      });
+      return list;
+    }
+
+    function quickFilterStatus(st) { switchView('tasks'); document.getElementById('filterStatus').value = st; onFilterOrSearchChange(); }
+    function resetFilters() {
+      document.getElementById('searchInput').value = ''; document.getElementById('filterStatus').value = 'active';
+      document.getElementById('filterPriority').value = 'all'; document.getElementById('filterCategory').value = 'all';
+      populateSubcategoryFilterDropdown(); document.getElementById('filterSubcategory').value = 'all';
+      document.getElementById('sortBy').value = 'dueAsc'; state.recPeriodFilter = 'all'; state.recCustomOnly = false;
+      updateRecFilterButtonsUI(); onFilterOrSearchChange(); showToast('Filter Direset', '', 'info');
+    }
+    function populateCategoryDropdown() {
+      const sel = document.getElementById('filterCategory'), cur = sel.value;
+      const allCats = [...new Set([...state.settings.categories.map(c => c.name), ...state.tasks.map(t => t.category).filter(Boolean)])].sort();
+      sel.innerHTML = `<option value="all">Kategori: Semua</option>` + allCats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      if (allCats.includes(cur)) sel.value = cur;
+      populateSubcategoryFilterDropdown();
+    }
+    function populateSubcategoryFilterDropdown() {
+      const catVal = document.getElementById('filterCategory').value, subSel = document.getElementById('filterSubcategory'), cur = subSel.value;
+      let subs = [];
+      if (catVal === 'all') { state.settings.categories.forEach(c => subs.push(...(c.subcategories || []))); state.tasks.forEach(t => { if (t.subcategory) subs.push(t.subcategory); }); }
+      else { const f = state.settings.categories.find(c => c.name === catVal); if (f) subs.push(...(f.subcategories || [])); state.tasks.forEach(t => { if (t.category === catVal && t.subcategory) subs.push(t.subcategory); }); }
+      const uniq = [...new Set(subs.filter(Boolean))].sort();
+      subSel.innerHTML = `<option value="all">Subkategori: Semua</option>` + uniq.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+      if (uniq.includes(cur)) subSel.value = cur;
+    }
+    function formatTaskNotifySummary(t) {
+      return [...(t.notifyOffsets || []), ...(t.customNotifs || []).map(c => `-${c.value} ${c.unit === 'days' ? 'Hari' : 'Jam'}`)].join(', ');
+    }
+
+    function renderTasks() {
+      populateCategoryDropdown();
+      const container = document.getElementById('taskListContainer'), allFiltered = getFilteredTasks();
+      const pag = state.pagination.tasks, totalPages = Math.max(1, Math.ceil(allFiltered.length / pag.size));
+      if (pag.page > totalPages) pag.page = totalPages;
+      const pagedList = allFiltered.slice((pag.page - 1) * pag.size, pag.page * pag.size);
+
+      if (allFiltered.length === 0) {
+        container.innerHTML = `<div class="empty-state"><div style="font-size:30px;margin-bottom:6px;">📭</div><div style="font-weight:700;font-size:14px;color:var(--text);">Tidak ada tugas ditemukan</div><div style="font-size:12px;">Ubah filter atau klik <strong>+ Tugas Baru</strong>.</div></div>`;
+        renderPaginationBar('tasksPaginationContainer', 0, 'tasks', 'renderTasks');
+        return;
+      }
+
+      container.innerHTML = pagedList.map(t => {
+        const prio = getPriorityMeta(t.priority), catColor = getCategoryColor(t.category), hasDl = hasValidDeadline(t);
+        const visualState = getTaskDeadlineVisualState(t), subs = t.subtasks || [], doneCount = subs.filter(s => s.done).length;
+        const pct = subs.length ? Math.round((doneCount / subs.length) * 100) : 0;
+        const notifySummary = formatTaskNotifySummary(t);
+        const recLabel = getRecurrenceLabel(t.recurrence, t.customIntervalValue || 1, t.customIntervalUnit);
+
+        const stateClass = t.status === 'completed' ? 'is-completed' : (visualState === 'overdue' ? 'is-overdue' : (visualState === 'in_notif' ? 'in-notif-window' : ''));
+        const dlBoxClass = t.status === 'completed' ? 'is-done' : (!hasDl ? 'is-none' : (visualState === 'overdue' ? 'is-overdue' : (visualState === 'in_notif' ? 'is-notif' : '')));
+
+        return `
+          <article class="task-card priority-${t.priority} ${stateClass}">
+            <div class="task-top">
+              <div class="task-check-wrap">
+                <button class="custom-check ${t.status === 'completed' ? 'checked' : ''}" onclick="toggleTaskComplete('${t.id}')" title="Tandai Selesai">${t.status === 'completed' ? '✓' : ''}</button>
+                <div style="flex:1; min-width:0;">
+                  <div class="task-title">${escapeHtml(t.title)}</div>
+                  ${t.description ? `<div class="task-desc">${escapeHtml(t.description)}</div>` : ''}
+                  <div class="task-meta">
+                    ${visualState === 'in_notif' ? `<span class="pill warning">⏰ Masuk Jadwal Notifikasi</span>` : ''}
+                    <span class="pill ${prio.pill}">${prio.label}</span>
+                    <span class="pill" style="border-color:${catColor}55;"><span style="width:7px;height:7px;border-radius:50%;background:${catColor};"></span>${escapeHtml(t.category || 'Umum')}${t.subcategory ? ` › ${escapeHtml(t.subcategory)}` : ''}</span>
+                    ${hasDl && t.recurrence !== 'none' ? `<span class="pill primary">↻ ${recLabel} (#${t.cycleCount || 1})</span>` : (hasDl ? '<span class="pill">Sekali</span>' : '')}
+                    ${hasDl && notifySummary ? `<span class="pill info">🔔 ${escapeHtml(notifySummary)}</span>` : ''}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Posisi Deadline Menonjol di Kanan Atas Kartu -->
+              <div class="task-right-area">
+                <div class="deadline-spotlight ${dlBoxClass}">
+                  <span class="dl-countdown">${getDeadlineCountdownLabel(t)}</span>
+                  <span class="dl-datetime">${hasDl ? formatDisplayDate(t.dueDate, t.dueTime) : 'Fleksibel'}</span>
+                </div>
+                <div style="display:flex; gap:5px;">
+                  <button class="btn btn-sm" onclick="openTaskModal('${t.id}')" title="Edit">✏️</button>
+                  <button class="btn btn-sm btn-danger" onclick="deleteTask('${t.id}')" title="Hapus">🗑️</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="subtask-section">
+              ${subs.length ? `
+                <div class="progress-bar-wrap"><span>Subtask ${doneCount}/${subs.length}</span><div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div><span>${pct}%</span></div>
+                <div class="subtask-items">
+                  ${subs.map(s => `<div class="subtask-item"><div class="subtask-left ${s.done?'done':''}" onclick="toggleSubtaskInline('${t.id}','${s.id}')"><input type="checkbox" ${s.done?'checked':''} onclick="event.stopPropagation();toggleSubtaskInline('${t.id}','${s.id}')" /><span class="sub-title">${escapeHtml(s.title)}</span>${s.done && s.completedAt ? `<span class="sub-done-time">✓ ${formatShortDateTime(s.completedAt)}</span>` : ''}</div><button class="btn btn-sm" style="padding:1px 5px;font-size:10.5px;border:none;background:transparent;color:var(--text-muted);" onclick="deleteSubtaskInline('${t.id}','${s.id}')">✕</button></div>`).join('')}
+                </div>
+              ` : ''}
+              <div class="inline-subtask-add"><input type="text" placeholder="+ Tambah subtask cepat lalu Enter..." onkeydown="if(event.key==='Enter'){addSubtaskInline('${t.id}',this);}" /></div>
+            </div>
+          </article>
+        `;
+      }).join('');
+      renderPaginationBar('tasksPaginationContainer', allFiltered.length, 'tasks', 'renderTasks');
+    }
+
+    /* CALENDAR */
+    function getCalendarEventsForMonth(year, month) {
+      const map = {}, startStr = toDateStr(new Date(year, month, 1)), endStr = toDateStr(new Date(year, month + 1, 0));
+      const push = (ds, task, isProjected) => { if (!map[ds]) map[ds] = []; map[ds].push({ task, isProjected }); };
+      state.tasks.filter(t => t.status === 'active' && hasValidDeadline(t)).forEach(t => {
+        if (t.dueDate >= startStr && t.dueDate <= endStr) push(t.dueDate, t, false);
+        if (t.recurrence !== 'none' && t.autoRegenerate) {
+          let cur = t.dueDate, g = 0;
+          while (cur <= endStr && g < 45) {
+            cur = computeNextDueDate(cur, t.recurrence, t.customIntervalValue || 1, t.customIntervalUnit || 'days');
+            if (cur && cur >= startStr && cur <= endStr && cur !== t.dueDate) push(cur, t, true);
+            g++;
+          }
+        }
+      });
+      return map;
+    }
+    function changeCalMonth(d) { state.calMonth += d; if (state.calMonth < 0) { state.calMonth = 11; state.calYear--; } if (state.calMonth > 11) { state.calMonth = 0; state.calYear++; } renderCalendar(); }
+    function goToCalToday() { const n = new Date(); state.calYear = n.getFullYear(); state.calMonth = n.getMonth(); state.calSelectedDate = toDateStr(n); renderCalendar(); }
+    function selectCalDate(ds) { state.calSelectedDate = ds; renderCalendar(); }
+    function renderCalendar() {
+      document.getElementById('calWeekdays').innerHTML = ['Sen','Sel','Rab','Kam','Jum','Sab','Min'].map((w, i) => `<div class="cal-weekday ${i===5?'is-sat':(i===6?'is-sun':'')}">${w}</div>`).join('');
+      document.getElementById('calMonthTitle').textContent = new Date(state.calYear, state.calMonth, 1).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+      const firstDay = new Date(state.calYear, state.calMonth, 1), startOff = (firstDay.getDay() + 6) % 7;
+      const daysInM = new Date(state.calYear, state.calMonth + 1, 0).getDate(), prevDays = new Date(state.calYear, state.calMonth, 0).getDate();
+      const eventsMap = getCalendarEventsForMonth(state.calYear, state.calMonth), todayStr = toDateStr(new Date());
+      let html = '';
+      for (let i = 0; i < 42; i++) {
+        let dn, cm = state.calMonth, cy = state.calYear, other = false;
+        if (i < startOff) { dn = prevDays - startOff + i + 1; cm--; if (cm < 0) { cm = 11; cy--; } other = true; }
+        else if (i >= startOff + daysInM) { dn = i - (startOff + daysInM) + 1; cm++; if (cm > 11) { cm = 0; cy++; } other = true; }
+        else dn = i - startOff + 1;
+        const wk = i % 7 === 5 ? 'is-sat' : (i % 7 === 6 ? 'is-sun' : ''), ds = `${cy}-${String(cm+1).padStart(2,'0')}-${String(dn).padStart(2,'0')}`;
+        const evts = eventsMap[ds] || [];
+        const dots = evts.slice(0, 3).map(e => `<div class="cal-event-dot ${e.task.priority} ${e.isProjected?'projected':''}">${e.isProjected?'↻ ':''}${escapeHtml(e.task.title)}</div>`).join('') + (evts.length > 3 ? `<div style="font-size:9.5px;color:var(--text-muted);font-weight:700;">+${evts.length-3}</div>` : '');
+        html += `<div class="cal-cell ${wk} ${other?'other-month':''} ${ds===todayStr?'today':''} ${ds===state.calSelectedDate?'selected':''}" onclick="selectCalDate('${ds}')"><div class="cal-date-num"><span>${dn}</span>${evts.length?`<span style="font-size:9.5px;color:var(--text-muted);">${evts.length}</span>`:''}</div>${dots}</div>`;
+      }
+      document.getElementById('calDaysGrid').innerHTML = html;
+      document.getElementById('selectedDateLabel').textContent = formatDisplayDate(state.calSelectedDate, null);
+      const dayEvts = eventsMap[state.calSelectedDate] || [];
+      document.getElementById('dayPanelTasks').innerHTML = dayEvts.length ? dayEvts.map(({ task, isProjected }) => {
+        const prio = getPriorityMeta(task.priority);
+        return `<div style="border:1px solid var(--border);border-radius:9px;padding:9px 10px;background:var(--surface-2);"><div style="display:flex;justify-content:space-between;gap:6px;"><div style="font-weight:700;font-size:12.5px;">${escapeHtml(task.title)}</div><span class="pill ${prio.pill}">${prio.label}</span></div><div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">🕒 ${task.dueTime} • ${escapeHtml(task.category)}${isProjected?' • (Proyeksi ↻)':''}</div>${!isProjected?`<div style="display:flex;gap:5px;margin-top:7px;"><button class="btn btn-sm btn-success" onclick="toggleTaskComplete('${task.id}')">✓ Selesai</button><button class="btn btn-sm" onclick="openTaskModal('${task.id}')">Edit</button></div>`:''}</div>`;
+      }).join('') : `<div class="empty-state" style="padding:20px 12px;">Tidak ada jadwal pada tanggal ini.</div>`;
+    }
+
+    /* HISTORY & LOGS */
+    function switchHistoryTab(tab) {
+      state.historyTab = tab;
+      document.getElementById('tabCompletedBtn').classList.toggle('active', tab === 'completed');
+      document.getElementById('tabLogsBtn').classList.toggle('active', tab === 'logs');
+      document.getElementById('historyCompletedPane').classList.toggle('hidden', tab !== 'completed');
+      document.getElementById('historyLogsPane').classList.toggle('hidden', tab !== 'logs');
+      renderHistory();
+    }
+    function renderHistory() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const histAll = state.completedHistory.filter(h => !q || h.title.toLowerCase().includes(q) || (h.category||'').toLowerCase().includes(q));
+      const pH = state.pagination.historyCompleted;
+      const histPaged = histAll.slice((pH.page - 1) * pH.size, pH.page * pH.size);
+      document.getElementById('historyTableBody').innerHTML = histAll.length ? histPaged.map(h => {
+        const prio = getPriorityMeta(h.priority);
+        const subs = (h.subtasksSnapshot || []).map(s => s.done
+          ? `<div class="hist-sub-done">✓ ${escapeHtml(s.title)} ${s.completedAt ? `<span style="color:var(--success);">(${formatShortDateTime(s.completedAt)})</span>` : ''}</div>`
+          : `<div><span class="hist-sub-undone">✗ Belum: ${escapeHtml(s.title)}</span></div>`
+        ).join('') || '-';
+        return `<tr><td>${new Date(h.completedAt).toLocaleString('id-ID')}</td><td><strong>${escapeHtml(h.title)}</strong></td><td><span class="pill">${escapeHtml(h.category||'Umum')}${h.subcategory?` › ${escapeHtml(h.subcategory)}`:''}</span> <span class="pill ${prio.pill}">${prio.label}</span></td><td>${h.dueDate ? formatDisplayDate(h.dueDate, h.dueTime) : '<span class="pill">Tanpa Deadline</span>'}</td><td>${h.dueDate ? `${getRecurrenceLabel(h.recurrence, h.customIntervalValue||1, h.customIntervalUnit)} (#${h.cycleCount||1})` : '-'}</td><td><div style="margin-bottom:3px;"><strong>${escapeHtml(h.subtasksSummary||'0/0')}</strong></div>${subs}</td><td><span class="pill ${h.wasOnTime?'success':'danger'}">${!h.dueDate?'Tanpa Deadline':(h.wasOnTime?'Tepat Waktu':'Terlambat')}</span></td><td><button class="btn btn-sm" onclick="duplicateFromHistory('${h.id}')">↻ Ulang</button></td></tr>`;
+      }).join('') : `<tr><td colspan="8" style="text-align:center;padding:26px;color:var(--text-muted);">Belum ada riwayat.</td></tr>`;
+      renderPaginationBar('historyCompletedPagination', histAll.length, 'historyCompleted', 'renderHistory');
+
+      const logsAll = state.activityLogs.filter(l => !q || l.description.toLowerCase().includes(q) || l.action.toLowerCase().includes(q));
+      const pL = state.pagination.historyLogs;
+      const logsPaged = logsAll.slice((pL.page - 1) * pL.size, pL.page * pL.size);
+      document.getElementById('logsTableBody').innerHTML = logsPaged.length ? logsPaged.map(l => `<tr><td style="white-space:nowrap;">${new Date(l.timestamp).toLocaleString('id-ID')}</td><td><span class="pill primary">${escapeHtml(l.action)}</span></td><td>${escapeHtml(l.description)}</td></tr>`).join('')
+        : `<tr><td colspan="3" style="text-align:center;padding:20px;color:var(--text-muted);">Belum ada log.</td></tr>`;
+      renderPaginationBar('historyLogsPagination', logsAll.length, 'historyLogs', 'renderHistory');
+    }
+    function duplicateFromHistory(hid) {
+      const h = state.completedHistory.find(x => x.id === hid); if (!h) return;
+      const nowIso = new Date().toISOString(), hasDl = h.hasDeadline !== false && Boolean(h.dueDate);
+      state.tasks.unshift({
+        id: uid('tsk'), title: h.title, description: 'Dibuat ulang dari riwayat.', category: h.category || 'Umum', subcategory: h.subcategory || '',
+        priority: h.priority || 'medium', hasDeadline: hasDl, dueDate: hasDl ? toDateStr(new Date(Date.now() + 86400000)) : null,
+        dueTime: hasDl ? (h.dueTime || '09:00') : null, recurrence: hasDl ? (h.recurrence || 'none') : 'none',
+        customIntervalValue: h.customIntervalValue || 1, customIntervalUnit: h.customIntervalUnit || 'days',
+        autoRegenerate: hasDl, resetSubtasksOnRepeat: true, notifyOffsets: hasDl ? ['H-1', 'on_time'] : [], customNotifs: [],
+        subtasks: (h.subtasksSnapshot || []).map(s => ({ id: uid('sub'), title: s.title, done: false, completedAt: null })),
+        status: 'active', cycleCount: 1, createdAt: nowIso, updatedAt: nowIso, completedAt: null
+      });
+      persistState(); switchView('tasks'); showToast('Tugas dibuat ulang', h.title, 'success');
+    }
+
+    /* EXPORT PREVIEW & EXCEL/PDF */
+    function getExportDataset() {
+      const title = document.getElementById('exportTitleInput').value.trim() || 'Laporan Manajemen Tugas';
+      const scope = document.getElementById('exportScopeInput').value;
+      const author = document.getElementById('exportAuthorInput').value.trim() || 'Pengguna TaskFlow Pro';
+      let tasksToPrint = scope === 'active_only' ? state.tasks.filter(t => t.status === 'active') : (scope === 'filtered' ? getFilteredTasks() : (scope === 'all_with_history' ? state.tasks : []));
+      return { title, scope, author, tasksToPrint, includeHistory: (scope === 'all_with_history' || scope === 'history_only') };
+    }
+    function openExportPreview(type) {
+      state.pendingExportType = type;
+      const { title, scope, author, tasksToPrint, includeHistory } = getExportDataset();
+      const body = document.getElementById('exportPreviewBody'), nowStr = new Date().toLocaleString('id-ID'), nowMs = Date.now();
+      document.getElementById('exportPreviewTitle').textContent = type === 'excel' ? '👁️ Pratinjau Output Excel (.xlsx)' : '👁️ Pratinjau Output PDF';
+      document.getElementById('confirmExportBtn').textContent = type === 'excel' ? '⬇️ Konfirmasi & Unduh Excel' : '⬇️ Konfirmasi & Unduh PDF';
+
+      const taskRows = (isPdf) => scope === 'history_only' ? '' : (tasksToPrint.length ? tasksToPrint.map((t, idx) => {
+        const prio = getPriorityMeta(t.priority), hasDl = hasValidDeadline(t), isOver = t.status === 'active' && hasDl && parseDueTimestamp(t) < nowMs;
+        const st = t.status === 'completed' ? 'SELESAI' : (isOver ? 'TERLAMBAT' : 'AKTIF');
+        const subs = (t.subtasks || []).map(s => s.done ? `[v] ${escapeHtml(s.title)}` : `<span style="color:#b91c1c;font-weight:600;">[✗] ${escapeHtml(s.title)}</span>`).join('<br>') || '-';
+        return `<tr style="background:${idx%2?'#f8fafc':'#fff'};"><td style="text-align:center;">${idx+1}</td><td><strong>${escapeHtml(t.title)}</strong><br><span style="color:#64748b;font-size:10px;">${escapeHtml(t.category)}${t.subcategory?` › ${escapeHtml(t.subcategory)}`:''}</span></td><td style="text-align:center;">${hasDl?`${t.dueDate}<br>${t.dueTime}`:'Tanpa Deadline'}</td><td style="text-align:center;font-weight:700;">${prio.label}</td><td style="text-align:center;">${hasDl?getRecurrenceLabel(t.recurrence,t.customIntervalValue||1,t.customIntervalUnit):'-'}</td>${isPdf?`<td style="text-align:center;font-weight:700;">${st}</td>`:`<td>${hasDl?(escapeHtml(formatTaskNotifySummary(t))||'-'):'-'}</td>`}<td style="font-size:10.5px;"><strong>[${st}]</strong><br>${subs}</td></tr>`;
+      }).join('') : `<tr><td colspan="7" style="text-align:center;padding:14px;">Tidak ada tugas.</td></tr>`);
+
+      const histRows = includeHistory ? (state.completedHistory.length ? state.completedHistory.slice(0, 30).map((h, i) => `<tr style="background:${i%2?'#f0fdf4':'#fff'};"><td style="text-align:center;">${i+1}</td><td>${new Date(h.completedAt).toLocaleString('id-ID')}</td><td><strong>${escapeHtml(h.title)}</strong></td><td>${escapeHtml(h.category||'Umum')}</td><td>${h.dueDate||'Tanpa DL'}</td><td style="font-weight:700;color:${!h.dueDate?'#475569':(h.wasOnTime?'#047857':'#b91c1c')};">${!h.dueDate?'Tanpa DL':(h.wasOnTime?'Tepat Waktu':'Terlambat')}</td></tr>`).join('') : `<tr><td colspan="6" style="text-align:center;padding:12px;">Belum ada riwayat.</td></tr>`) : '';
+
+      body.innerHTML = type === 'excel'
+        ? `<div class="preview-sheet-box"><div class="preview-excel-banner">📊 SHEET 1: DAFTAR TUGAS — ${escapeHtml(title.toUpperCase())}</div><div class="preview-excel-meta">Diekspor: ${nowStr} | Tugas: ${tasksToPrint.length}</div><div style="overflow-x:auto;max-height:290px;"><table style="font-size:11px;"><thead><tr><th style="background:#4338ca;color:#fff;">No</th><th style="background:#4338ca;color:#fff;">Tugas & Kategori</th><th style="background:#4338ca;color:#fff;">Deadline</th><th style="background:#4338ca;color:#fff;">Prioritas</th><th style="background:#4338ca;color:#fff;">Pengulangan</th><th style="background:#4338ca;color:#fff;">Notifikasi</th><th style="background:#4338ca;color:#fff;">Status & Subtask</th></tr></thead><tbody>${taskRows(false)}</tbody></table></div>${includeHistory?`<div class="preview-excel-banner" style="background:#065f46;margin-top:10px;">📗 SHEET 2: RIWAYAT SELESAI</div><div style="overflow-x:auto;max-height:190px;"><table style="font-size:11px;"><thead><tr><th style="background:#059669;color:#fff;">No</th><th style="background:#059669;color:#fff;">Selesai</th><th style="background:#059669;color:#fff;">Judul</th><th style="background:#059669;color:#fff;">Kategori</th><th style="background:#059669;color:#fff;">Deadline</th><th style="background:#059669;color:#fff;">Ketepatan</th></tr></thead><tbody>${histRows}</tbody></table></div>`:''}</div>`
+        : `<div class="preview-sheet-box"><div class="preview-pdf-header"><div style="font-size:15px;font-weight:800;">${escapeHtml(title)}</div><div style="font-size:11px;color:#c7d2fe;">TaskFlow Pro | Dicetak: ${nowStr}</div></div><div class="preview-pdf-summary"><strong>RINGKASAN EKSEKUTIF:</strong> Tugas: ${tasksToPrint.length} | Riwayat Selesai: ${state.completedHistory.length} | Pembuat: ${escapeHtml(author)}</div>${scope!=='history_only'?`<div style="padding:0 16px 10px;"><div style="font-weight:800;color:#312e81;font-size:12px;margin-bottom:5px;">Bagian 1: Daftar Tugas & Jadwal Terdaftar</div><div style="overflow-x:auto;max-height:240px;"><table style="font-size:11px;"><thead><tr><th style="background:#4338ca;color:#fff;">No</th><th style="background:#4338ca;color:#fff;">Tugas</th><th style="background:#4338ca;color:#fff;">Deadline</th><th style="background:#4338ca;color:#fff;">Prioritas</th><th style="background:#4338ca;color:#fff;">Ulang</th><th style="background:#4338ca;color:#fff;">Status</th><th style="background:#4338ca;color:#fff;">Subtask</th></tr></thead><tbody>${taskRows(true)}</tbody></table></div></div>`:''}${includeHistory?`<div style="padding:4px 16px 12px;"><div style="font-weight:800;color:#065f46;font-size:12px;margin-bottom:5px;">Bagian 2: Riwayat Tugas Selesai</div><div style="overflow-x:auto;max-height:180px;"><table style="font-size:11px;"><thead><tr><th style="background:#059669;color:#fff;">No</th><th style="background:#059669;color:#fff;">Selesai</th><th style="background:#059669;color:#fff;">Judul</th><th style="background:#059669;color:#fff;">Kategori</th><th style="background:#059669;color:#fff;">Deadline</th><th style="background:#059669;color:#fff;">Ketepatan</th></tr></thead><tbody>${histRows}</tbody></table></div></div>`:''}<div class="preview-pdf-footer"><span>Disusun oleh: ${escapeHtml(author)}</span><span>Halaman 1 dari N</span></div></div>`;
+      document.getElementById('exportPreviewBackdrop').classList.add('open');
+    }
+    function confirmDownloadExport() { if (state.pendingExportType === 'excel') exportToExcel(); else if (state.pendingExportType === 'pdf') generatePdfReport(); closeModal('exportPreviewBackdrop'); }
+
+    async function exportToExcel() {
+      if (!window.ExcelJS) return showToast('ExcelJS belum siap', '', 'danger');
+      const { title, scope, tasksToPrint, includeHistory } = getExportDataset();
+      const wb = new ExcelJS.Workbook(), thin = { top: {style:'thin',color:{argb:'FFD1D5DB'}}, left:{style:'thin',color:{argb:'FFD1D5DB'}}, bottom:{style:'thin',color:{argb:'FFD1D5DB'}}, right:{style:'thin',color:{argb:'FFD1D5DB'}} };
+      if (scope !== 'history_only') {
+        const ws = wb.addWorksheet('Daftar Tugas', { views: [{ state: 'frozen', ySplit: 4 }] });
+        ws.mergeCells('A1:J1'); const tc = ws.getCell('A1'); tc.value = title.toUpperCase(); tc.font = { size: 15, bold: true, color: { argb: 'FFFFFFFF' } }; tc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E1B4B' } }; tc.alignment = { vertical: 'middle', indent: 1 }; ws.getRow(1).height = 32;
+        ws.mergeCells('A2:J2'); const mc = ws.getCell('A2'); mc.value = `Diekspor: ${new Date().toLocaleString('id-ID')} | Tugas: ${tasksToPrint.length}`; mc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0E7FF' } }; ws.getRow(2).height = 20;
+        const hr = ws.getRow(4); hr.values = ['No','Judul Tugas','Deskripsi','Kategori & Sub','Prioritas','Deadline','Jam','Pengulangan','Notifikasi','Status & Subtask']; hr.height = 25;
+        hr.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4338CA' } }; c.alignment = { vertical: 'middle', horizontal: 'center' }; c.border = thin; });
+        const nowMs = Date.now();
+        tasksToPrint.forEach((t, i) => {
+          const prio = getPriorityMeta(t.priority), hasDl = hasValidDeadline(t);
+          const subT = (t.subtasks||[]).map(s => `[${s.done?'v':'BELUM'}] ${s.title}${s.done&&s.completedAt?` (${formatShortDateTime(s.completedAt)})`:''}`).join('\n') || '-';
+          const r = ws.addRow([i+1, t.title, t.description||'-', `${t.category||'Umum'}${t.subcategory?` > ${t.subcategory}`:''}`, prio.label, hasDl?t.dueDate:'Tanpa Deadline', hasDl?(t.dueTime||'09:00'):'-', hasDl?getRecurrenceLabel(t.recurrence,t.customIntervalValue||1,t.customIntervalUnit):'-', hasDl?(formatTaskNotifySummary(t)||'-'):'-', `${t.status==='completed'?'[SELESAI]':(hasDl&&parseDueTimestamp(t)<nowMs?'[TERLAMBAT]':'[AKTIF]')}\n${subT}`]);
+          r.eachCell((c, col) => { c.border = thin; c.alignment = { vertical: 'top', horizontal: (col===1||col===6||col===7)?'center':'left', wrapText: true }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: i%2?'FFF8FAFC':'FFFFFFFF' } }; });
+          const pc = ({ critical:{bg:'FFFEE2E2',fg:'FFB91C1C'}, high:{bg:'FFFEF3C7',fg:'FFB45309'}, medium:{bg:'FFE0F2FE',fg:'FF0369A1'}, low:{bg:'FFF1F5F9',fg:'FF475569'} })[t.priority];
+          if (pc) { r.getCell(5).fill = { type:'pattern', pattern:'solid', fgColor:{argb:pc.bg} }; r.getCell(5).font = { bold:true, color:{argb:pc.fg} }; }
+        });
+        ws.columns = [{width:6},{width:30},{width:26},{width:20},{width:12},{width:16},{width:9},{width:18},{width:22},{width:40}]; ws.autoFilter = 'A4:J4';
+      }
+      if (includeHistory) {
+        const wsH = wb.addWorksheet('Riwayat Selesai', { views: [{ state: 'frozen', ySplit: 3 }] });
+        wsH.mergeCells('A1:G1'); const ht = wsH.getCell('A1'); ht.value = 'RIWAYAT TUGAS SELESAI'; ht.font = { size: 14, bold: true, color: { argb: 'FFFFFFFF' } }; ht.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF065F46' } }; wsH.getRow(1).height = 28;
+        const hh = wsH.getRow(3); hh.values = ['No','Waktu Selesai','Judul Tugas','Kategori','Deadline','Siklus','Ketepatan']; hh.eachCell(c => { c.font={bold:true,color:{argb:'FFFFFFFF'}}; c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF059669'}}; c.border=thin; });
+        state.completedHistory.forEach((h, i) => {
+          const r = wsH.addRow([i+1, new Date(h.completedAt).toLocaleString('id-ID'), h.title, `${h.category||'Umum'}`, h.dueDate||'Tanpa Deadline', h.dueDate?`#${h.cycleCount||1}`:'-', !h.dueDate?'Tanpa Deadline':(h.wasOnTime?'Tepat Waktu':'Terlambat')]);
+          r.eachCell(c => { c.border = thin; c.fill = { type:'pattern', pattern:'solid', fgColor:{argb:i%2?'FFF0FDF4':'FFFFFFFF'} }; });
+        });
+        wsH.columns = [{width:6},{width:22},{width:34},{width:18},{width:18},{width:12},{width:15}];
+      }
+      downloadBlob(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `TaskFlow_Export_${toDateStr(new Date())}.xlsx`);
+      showToast('Ekspor Excel Berhasil', '', 'success');
+    }
+
+    function generatePdfReport() {
+      if (!window.jspdf?.jsPDF) return showToast('jsPDF belum siap', '', 'danger');
+      const { jsPDF } = window.jspdf, doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const { title, scope, author, tasksToPrint, includeHistory } = getExportDataset(), gen = new Date().toLocaleString('id-ID');
+      doc.setFillColor(248, 250, 252); doc.setDrawColor(203, 213, 225); doc.roundedRect(14, 32, 182, 22, 3, 3, 'FD');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(30, 41, 59); doc.text('RINGKASAN EKSEKUTIF', 19, 39);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(71, 85, 105);
+      doc.text(`Tugas: ${tasksToPrint.length}  |  Riwayat Selesai: ${state.completedHistory.length}  |  Pembuat: ${author}`, 19, 46);
+      let y = 61;
+      if (scope !== 'history_only') {
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(49, 46, 129); doc.text('Bagian 1: Daftar Tugas & Jadwal', 14, y);
+        doc.autoTable({
+          startY: y + 4, margin: { top: 30, bottom: 20, left: 14, right: 14 },
+          head: [['No', 'Tugas', 'Deadline', 'Prioritas', 'Ulang', 'Status', 'Subtask']],
+          body: tasksToPrint.length ? tasksToPrint.map((t, i) => {
+            const hasDl = hasValidDeadline(t), isOver = t.status === 'active' && hasDl && parseDueTimestamp(t) < Date.now();
+            return [i+1, `${t.title}\n(${t.category})`, hasDl?`${t.dueDate}\n${t.dueTime}`:'Tanpa DL', getPriorityMeta(t.priority).label, hasDl?getRecurrenceLabel(t.recurrence,t.customIntervalValue||1,t.customIntervalUnit):'-', t.status==='completed'?'Selesai':(isOver?'Terlambat':'Aktif'), (t.subtasks||[]).map(s=>`[${s.done?'v':'BELUM'}] ${s.title}`).join('\n')||'-'];
+          }) : [['-','Kosong','-','-','-','-','-']],
+          theme: 'grid', headStyles: { fillColor: [67, 56, 202], fontSize: 8 }, styles: { fontSize: 7.7, cellPadding: 2.3 }
+        });
+        y = doc.lastAutoTable.finalY + 10;
+      }
+      if (includeHistory) {
+        if (y > 235) { doc.addPage(); y = 34; }
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(6, 95, 70); doc.text('Bagian 2: Riwayat Tugas Selesai', 14, y);
+        doc.autoTable({
+          startY: y + 4, margin: { top: 30, bottom: 20, left: 14, right: 14 },
+          head: [['No', 'Selesai', 'Judul', 'Kategori', 'Deadline', 'Ketepatan']],
+          body: state.completedHistory.length ? state.completedHistory.slice(0,100).map((h, i) => [i+1, new Date(h.completedAt).toLocaleDateString('id-ID'), h.title, h.category||'Umum', h.dueDate||'Tanpa DL', !h.dueDate?'Tanpa DL':(h.wasOnTime?'Tepat Waktu':'Terlambat')]) : [['-','-','Kosong','-','-','-']],
+          theme: 'grid', headStyles: { fillColor: [5, 150, 105], fontSize: 8 }, styles: { fontSize: 7.7, cellPadding: 2.3 }
+        });
+      }
+      const totalP = doc.internal.getNumberOfPages();
+      for (let i = 1; i <= totalP; i++) {
+        doc.setPage(i); doc.setFillColor(30,27,75); doc.rect(0,0,210,23,'F'); doc.setFillColor(79,70,229); doc.rect(0,23,210,2,'F');
+        doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(255); doc.text(title, 14, 10.5);
+        doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(199,210,254); doc.text(`TaskFlow Pro | Dicetak: ${gen}`, 14, 17.5);
+        doc.setDrawColor(226,232,240); doc.line(14,283,196,283); doc.setTextColor(100,116,139);
+        doc.text(`Disusun oleh: ${author}`, 14, 289); doc.text(`Halaman ${i} dari ${totalP}`, 196, 289, { align: 'right' });
+      }
+      doc.save(`Laporan_TaskFlow_${toDateStr(new Date())}.pdf`);
+      showToast('PDF Berhasil Dibuat', '', 'success');
+    }
+
+    async function downloadExcelTemplate() {
+      if (!window.ExcelJS) return;
+      const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Template');
+      ws.addRow(['Judul Tugas', 'Deskripsi', 'Kategori (> Subkategori)', 'Prioritas', 'Deadline (YYYY-MM-DD / Tanpa Deadline)', 'Jam', 'Pengulangan', 'Notifikasi', 'Subtask (;)']);
+      ws.addRow(['Meeting Evaluasi', 'Progres Q4', 'Kerja > Meeting', 'Tinggi', toDateStr(new Date(Date.now()+86400000)), '10:00', 'Mingguan', 'H-1, on_time', 'Siapkan slide; Share link']);
+      downloadBlob(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Template_Impor_TaskFlow.xlsx');
+    }
+
+    function extractCellText(v) { if (v==null) return ''; if (v instanceof Date) return toDateStr(v); if (typeof v==='object') return v.richText ? v.richText.map(r=>r.text).join('') : (v.result!==undefined ? extractCellText(v.result) : String(v.text||'')); return String(v).trim(); }
+    async function handleExcelImport(e) {
+      const file = e.target.files[0]; e.target.value = ''; if (!file || !window.ExcelJS) return;
+      try {
+        const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer()); const ws = wb.worksheets[0];
+        let hIdx = 1, mode = 'template', count = 0, nowIso = new Date().toISOString();
+        ws.eachRow((r, rn) => { const f = extractCellText(r.getCell(1).value).toLowerCase(), s = extractCellText(r.getCell(2).value).toLowerCase(); if (f==='no'&&s.includes('judul')) {hIdx=rn;mode='export';} else if (f.includes('judul')) {hIdx=rn;mode='template';} });
+        ws.eachRow((r, rn) => {
+          if (rn <= hIdx) return; const o = mode === 'export' ? 1 : 0, title = extractCellText(r.getCell(1+o).value); if (!title) return;
+          const desc = extractCellText(r.getCell(2+o).value), [cat, sub] = (extractCellText(r.getCell(3+o).value)||'Umum').split('>').map(x=>x.trim());
+          const prioR = extractCellText(r.getCell(4+o).value).toLowerCase(), dateR = extractCellText(r.getCell(5+o).value), timeR = extractCellText(r.getCell(6+o).value)||'09:00';
+          const recR = extractCellText(r.getCell(7+o).value).toLowerCase(), notifR = extractCellText(r.getCell(8+o).value), subR = extractCellText(r.getCell(9+o).value);
+          const hasDl = !(!dateR || dateR==='-' || dateR.toLowerCase().includes('tanpa'));
+          const subs = []; if (subR && subR!=='-') (subR.includes('\n')?subR.split('\n'):subR.split(';')).forEach(l => { const c = l.trim().replace(/^\[(v|✓|BELUM|\s)\]\s*/i,'').trim(); if (c && !c.startsWith('[')) subs.push({id:uid('sub'),title:c,done:l.includes('[v]'),completedAt:l.includes('[v]')?nowIso:null}); });
+          state.tasks.unshift({
+            id: uid('tsk'), title, description: desc==='-'?'':desc, category: cat||'Umum', subcategory: sub||'',
+            priority: prioR.includes('kritis')?'critical':(prioR.includes('tinggi')?'high':(prioR.includes('rendah')?'low':'medium')),
+            hasDeadline: hasDl, dueDate: hasDl?(/^\d{4}-\d{2}-\d{2}$/.test(dateR)?dateR:toDateStr(new Date())):null,
+            dueTime: hasDl?(/^\d{2}:\d{2}/.test(timeR)?timeR.slice(0,5):'09:00'):null,
+            recurrence: hasDl?(recR.includes('hari')?'daily':(recR.includes('minggu')?'weekly':(recR.includes('bulan')?'monthly':(recR.includes('tahun')?'yearly':'none')))):'none',
+            customIntervalValue: 1, customIntervalUnit: 'days', autoRegenerate: hasDl, resetSubtasksOnRepeat: true,
+            notifyOffsets: hasDl?(notifR&&notifR!=='-'?notifR.split(',').map(x=>x.trim()).filter(Boolean):['H-1','on_time']):[], customNotifs: [],
+            subtasks: subs, status: 'active', cycleCount: 1, createdAt: nowIso, updatedAt: nowIso, completedAt: null
+          });
+          count++;
+        });
+        persistState(); refreshAllViews(); showToast('Impor Berhasil', `${count} tugas ditambahkan.`, 'success');
+      } catch (err) { showToast('Gagal Impor', err.message, 'danger'); }
+    }
+    function downloadBlob(blob, fn) { const u = URL.createObjectURL(blob), a = document.createElement('a'); a.href=u; a.download=fn; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),1000); }
+
+    /* BACKUP & RESTORE */
+    async function saveInternalBackupsList() { internalBackups = internalBackups.slice(0, MAX_INTERNAL_BACKUPS); await idbPut(STORE_BACKUPS, 'list', internalBackups); try { localStorage.setItem('TaskFlowPro_Backups_v4', JSON.stringify(internalBackups.slice(0,5))); } catch(e){} }
+    async function pickWindowsBackupFolder() {
+      if (!window.showDirectoryPicker) return showToast('Info', 'Browser ini otomatis mengunduh backup ke folder Downloads.', 'info');
+      try { const h = await window.showDirectoryPicker({ mode: 'readwrite' }); backupDirHandle = h; state.settings.backupFolderName = h.name || 'Folder Terpilih'; await idbPut(STORE_HANDLES, 'backupDir', h); await persistState(false); renderBackupSettingsUI(); } catch(e){}
+    }
+    async function clearWindowsBackupFolder() { backupDirHandle = null; state.settings.backupFolderName = ''; await idbPut(STORE_HANDLES, 'backupDir', null); await persistState(false); renderBackupSettingsUI(); }
+    async function writeBackupToWindowsExplorer(fn, json) {
+      if (backupDirHandle) {
+        try {
+          const p = await backupDirHandle.queryPermission({ mode: 'readwrite' });
+          if (p === 'granted' || (await backupDirHandle.requestPermission({ mode: 'readwrite' })) === 'granted') {
+            const fh = await backupDirHandle.getFileHandle(fn, { create: true }), w = await fh.createWritable();
+            await w.write(json); await w.close(); return 'folder';
+          }
+        } catch(e){}
+      }
+      downloadBlob(new Blob([json], { type: 'application/json' }), fn); return 'downloads';
+    }
+    async function runFullBackup(trigger = 'Manual', writeLocal = false) {
+      const snap = JSON.parse(JSON.stringify(buildFullExportablePayload())), json = JSON.stringify(snap, null, 2);
+      internalBackups.unshift({ id: uid('bkp'), createdAt: new Date().toISOString(), trigger, taskCount: state.tasks.length, historyCount: state.completedHistory.length, sizeLabel: `${(new Blob([json]).size/1024).toFixed(1)} KB`, snapshot: snap });
+      await saveInternalBackupsList();
+      if (writeLocal) await writeBackupToWindowsExplorer(`TaskFlow_Backup_${new Date().toISOString().replace(/[:.]/g,'-').slice(0,16)}.json`, json);
+      addLog('Backup', `Backup (${trigger}) tersimpan.`); await persistState(false); refreshAllViews();
+      showToast('Backup Berhasil', `Slot internal: ${internalBackups.length}/${MAX_INTERNAL_BACKUPS}`, 'success');
+    }
+    async function restoreFromInternalBackup(id) {
+      const b = internalBackups.find(x => x.id === id); if (!b || !confirm('Pulihkan seluruh data & pengaturan dari backup ini?')) return;
+      await runFullBackup('Sebelum Restore', false); applyStateSnapshot(JSON.parse(JSON.stringify(b.snapshot)));
+      await persistState(); applyTheme(); refreshAllViews(); showToast('Restore Berhasil!', '', 'success');
+    }
+    function downloadInternalBackupFile(id) { const b = internalBackups.find(x => x.id === id); if (b) downloadBlob(new Blob([JSON.stringify(b.snapshot,null,2)],{type:'application/json'}), `TaskFlow_Snapshot_${b.createdAt.slice(0,16).replace(/[:]/g,'-')}.json`); }
+    async function deleteInternalBackup(id) { if (!confirm('Hapus slot backup ini?')) return; internalBackups = internalBackups.filter(x => x.id !== id); await saveInternalBackupsList(); refreshAllViews(); }
+    async function importJsonBackupFile(e) {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      try {
+        const p = JSON.parse(await f.text()); if (!Array.isArray(p.tasks)) throw new Error('Format salah');
+        await runFullBackup('Sebelum Restore File', false); applyStateSnapshot(p); await persistState(); applyTheme(); refreshAllViews(); showToast('Restore File Berhasil!', '', 'success');
+      } catch(err) { showToast('Gagal Restore', err.message, 'danger'); }
+    }
+    function saveBackupScheduleSettings() {
+      state.settings.autoBackupEnabled = document.getElementById('autoBackupEnabledInput').value === 'true';
+      state.settings.autoBackupIntervalMinutes = Number(document.getElementById('autoBackupIntervalInput').value) || 60;
+      state.settings.autoBackupWriteLocal = document.getElementById('autoBackupWriteLocalInput').checked;
+      if (state.settings.autoBackupEnabled && !state.settings.lastAutoBackupAt) state.settings.lastAutoBackupAt = new Date().toISOString();
+      persistState(false); renderBackupSettingsUI(); updateDashboardStats();
+    }
+    function checkAutoBackupSchedule() {
+      if (!state.settings.autoBackupEnabled) return;
+      const ms = (Number(state.settings.autoBackupIntervalMinutes) || 60) * 60000, last = state.settings.lastAutoBackupAt ? new Date(state.settings.lastAutoBackupAt).getTime() : 0;
+      if (Date.now() - last >= ms) { state.settings.lastAutoBackupAt = new Date().toISOString(); runFullBackup('Otomatis Terjadwal', state.settings.autoBackupWriteLocal !== false); }
+    }
+    function renderBackupSettingsUI() {
+      document.getElementById('autoBackupEnabledInput').value = state.settings.autoBackupEnabled ? 'true' : 'false';
+      document.getElementById('autoBackupIntervalInput').value = String(state.settings.autoBackupIntervalMinutes || 60);
+      document.getElementById('autoBackupWriteLocalInput').checked = state.settings.autoBackupWriteLocal !== false;
+      document.getElementById('backupFolderDisplay').textContent = state.settings.backupFolderName ? `Folder: "${state.settings.backupFolderName}"` : 'Default: Folder Downloads Windows Explorer';
+      document.getElementById('backupNextRunLabel').textContent = state.settings.autoBackupEnabled ? `Berikutnya: ${new Date((state.settings.lastAutoBackupAt?new Date(state.settings.lastAutoBackupAt).getTime():Date.now()) + (Number(state.settings.autoBackupIntervalMinutes)||60)*60000).toLocaleString('id-ID')}` : 'Jadwal: Nonaktif';
+      document.getElementById('internalBackupsTableBody').innerHTML = internalBackups.length ? internalBackups.map((b, i) => `<tr><td><strong>#${i+1}</strong></td><td>${new Date(b.createdAt).toLocaleString('id-ID')}</td><td><span class="pill primary">${escapeHtml(b.trigger)}</span></td><td>${b.taskCount} Tugas, ${b.historyCount} Riwayat</td><td>${escapeHtml(b.sizeLabel||'-')}</td><td style="display:flex;gap:5px;"><button class="btn btn-sm btn-success" onclick="restoreFromInternalBackup('${b.id}')">↺ Restore</button><button class="btn btn-sm" onclick="downloadInternalBackupFile('${b.id}')">💾</button><button class="btn btn-sm btn-danger" onclick="deleteInternalBackup('${b.id}')">🗑️</button></td></tr>`).join('') : `<tr><td colspan="6" style="text-align:center;padding:16px;">Belum ada backup.</td></tr>`;
+    }
+
+    /* GOOGLE DRIVE SYNC & PWA INSTALL */
+    function updateSyncUI(st, txt) {
+      document.getElementById('syncDot').className = 'dot ' + (st==='online'?'online':st==='syncing'?'syncing':st==='error'?'error':'');
+      document.getElementById('syncStatusText').textContent = txt;
+      document.getElementById('syncLastTime').textContent = state.settings.lastSyncAt ? `Terakhir sync: ${new Date(state.settings.lastSyncAt).toLocaleTimeString('id-ID')}` : 'Terakhir sync: -';
+    }
+    function initGoogleTokenClient() {
+      const cid = state.settings.googleClientId?.trim(); if (!cid || !window.google?.accounts?.oauth2) return false;
+      tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: cid, scope: DRIVE_SCOPES,
+        callback: async (r) => {
+          if (r.error) { updateSyncUI('error', 'Auth gagal'); return showToast('Google Auth Error', r.error, 'danger'); }
+          googleAccessToken = r.access_token; await fetchGoogleUserEmail(); await syncWithGoogleDrive(true);
+        }
+      });
+      return true;
+    }
+    async function fetchGoogleUserEmail() { try { const r = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', { headers: { Authorization: `Bearer ${googleAccessToken}` } }); if (r.ok) state.settings.googleUserEmail = (await r.json()).email || ''; } catch(e){} }
+    function saveGoogleClientAndConnect() {
+      const cid = document.getElementById('googleClientIdInput').value.trim(); if (!cid) return showToast('Client ID kosong', '', 'warning');
+      state.settings.googleClientId = cid; persistState(false);
+      if (!initGoogleTokenClient()) return showToast('Jalankan via localhost / HTTPS agar Google Login aktif', '', 'danger');
+      tokenClient.requestAccessToken({ prompt: 'consent' });
+    }
+    function handleGoogleSyncClick() {
+      if (!state.settings.googleClientId) { switchView('settings'); switchSettingsTab('sync'); return showToast('Masukkan Google Client ID dulu', '', 'info'); }
+      if (!googleAccessToken) { if (!tokenClient && !initGoogleTokenClient()) return showToast('Gunakan localhost / HTTPS', '', 'warning'); tokenClient.requestAccessToken({ prompt: '' }); }
+      else syncWithGoogleDrive(true);
+    }
+    function disconnectGoogle() { googleAccessToken = null; driveFileId = null; state.settings.googleUserEmail = ''; persistState(false); updateSyncUI('offline', 'Lokal (Terputus)'); renderSettingsView(); }
+    async function syncWithGoogleDrive(manual = false) {
+      if (!googleAccessToken) return;
+      updateSyncUI('syncing', 'Menyinkronkan...');
+      try {
+        if (!driveFileId) {
+          const lr = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(`name='${DRIVE_FILENAME}' and trashed=false`)}&fields=files(id)`, { headers: { Authorization: `Bearer ${googleAccessToken}` } });
+          if (lr.status === 401) { googleAccessToken = null; updateSyncUI('error', 'Sesi habis, klik Sync'); return; }
+          const lj = await lr.json(); if (lj.files?.length) driveFileId = lj.files[0].id;
+        }
+        if (driveFileId) { const dr = await fetch(`https://www.googleapis.com/drive/v3/files/${driveFileId}?alt=media`, { headers: { Authorization: `Bearer ${googleAccessToken}` } }); if (dr.ok) mergeRemoteData(await dr.json()); }
+        const upPayload = { version: 4, exportedAt: new Date().toISOString(), tasks: state.tasks, completedHistory: state.completedHistory, activityLogs: state.activityLogs.slice(0,300), deletedIds: state.deletedIds, sentNotifications: state.sentNotifications, categories: state.settings.categories, notificationTemplates: state.settings.notificationTemplates };
+        const boundary = '-------taskflow_boundary_314159', body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({name:DRIVE_FILENAME,mimeType:'application/json'})}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(upPayload)}\r\n--${boundary}--`;
+        const ur = await fetch(driveFileId ? `https://www.googleapis.com/upload/drive/v3/files/${driveFileId}?uploadType=multipart` : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`, {
+          method: driveFileId ? 'PATCH' : 'POST', headers: { Authorization: `Bearer ${googleAccessToken}`, 'Content-Type': `multipart/related; boundary=${boundary}` }, body
+        });
+        if (!ur.ok) throw new Error('Gagal unggah Drive');
+        driveFileId = (await ur.json()).id; state.settings.lastSyncAt = new Date().toISOString(); await persistState(false); refreshAllViews();
+        updateSyncUI('online', `Tersinkron${state.settings.googleUserEmail?` (${state.settings.googleUserEmail.split('@')[0]})`:''}`);
+        if (manual) showToast('Sinkronisasi Drive Berhasil', '', 'success');
+      } catch (err) { updateSyncUI('error', 'Gagal Sync'); if (manual) showToast('Sync Gagal', err.message, 'danger'); }
+    }
+    function mergeRemoteData(remote) {
+      if (!remote) return;
+      state.deletedIds = { ...(remote.deletedIds || {}), ...(state.deletedIds || {}) };
+      const tMap = new Map();
+      [...(remote.tasks || []), ...state.tasks].forEach(t => {
+        const dt = state.deletedIds[t.id]; if (dt && new Date(dt) >= new Date(t.updatedAt || t.createdAt)) return;
+        const ex = tMap.get(t.id); if (!ex || new Date(t.updatedAt) > new Date(ex.updatedAt)) tMap.set(t.id, t);
+      });
+      state.tasks = Array.from(tMap.values()).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      const hMap = new Map(); [...(remote.completedHistory || []), ...state.completedHistory].forEach(h => hMap.set(h.id, h));
+      state.completedHistory = Array.from(hMap.values()).sort((a, b) => new Date(b.completedAt) - new Date(a.completedAt));
+      state.sentNotifications = { ...(remote.sentNotifications || {}), ...state.sentNotifications };
+      if (remote.categories?.length) {
+        const cMap = new Map();
+        [...remote.categories, ...state.settings.categories].forEach(c => { const k = c.name.toLowerCase(), p = cMap.get(k); cMap.set(k, { ...c, subcategories: [...new Set([...(p?.subcategories||[]), ...(c.subcategories||[])])] }); });
+        state.settings.categories = Array.from(cMap.values());
+      }
+      if (remote.notificationTemplates?.length) { const nMap = new Map(); [...remote.notificationTemplates, ...state.settings.notificationTemplates].forEach(n => nMap.set(n.key, n)); state.settings.notificationTemplates = Array.from(nMap.values()); }
+      const lMap = new Map(); [...(remote.activityLogs || []), ...state.activityLogs].forEach(l => lMap.set(l.id, l));
+      state.activityLogs = Array.from(lMap.values()).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)).slice(0, 400);
+    }
+
+    /* PWA INSTALL & APPLE ICON GENERATOR */
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault(); deferredInstallPrompt = e;
+      document.getElementById('pwaInstallBtn').classList.remove('hidden');
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      document.getElementById('pwaInstallBtn').classList.add('hidden');
+      updatePwaStatusUI(); showToast('Aplikasi Terinstall! 🎉', 'TaskFlow Pro siap digunakan di perangkat ini.', 'success');
+    });
+    async function promptInstallApp() {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const { outcome } = await deferredInstallPrompt.userChoice;
+        if (outcome === 'accepted') deferredInstallPrompt = null;
+        return;
+      }
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+      if (isIOS) showToast('Cara Install di iPhone/iPad', 'Ketuk ikon Share (kotak panah atas) di Safari lalu pilih "Add to Home Screen".', 'info');
+      else showToast('Cara Install PWA', 'Buka menu Chrome/Edge (⋮) → "Install TaskFlow Pro" (pastikan via HTTPS / localhost).', 'info');
+    }
+    function generatePngAppleTouchIcon() {
+      try {
+        const svgEl = document.querySelector('.brand-logo svg'); if (!svgEl) return;
+        const xml = new XMLSerializer().serializeToString(svgEl), img = new Image();
+        img.onload = () => {
+          const c = document.createElement('canvas'); c.width = 180; c.height = 180;
+          c.getContext('2d').drawImage(img, 0, 0, 180, 180);
+          document.getElementById('appleTouchIcon').href = c.toDataURL('image/png');
+        };
+        img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(xml)));
+      } catch (e) {}
+    }
+
+    /* NAVIGATION, MOBILE POPUP CLOSE & INIT */
+    function closeModal(id) { document.getElementById(id)?.classList.remove('open'); }
+    function toggleTheme() { state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark'; applyTheme(); persistState(false); }
+    function applyTheme() { document.documentElement.setAttribute('data-theme', state.settings.theme); document.getElementById('themeBtn').textContent = state.settings.theme === 'dark' ? '☀️' : '🌙'; }
+    function toggleSidebar() { const o = document.getElementById('sidebar').classList.toggle('open'); document.getElementById('sidebarBackdrop').classList.toggle('open', o); }
+    function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebarBackdrop').classList.remove('open'); }
+    function goHome() { switchView('tasks'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    function switchView(view) {
+      state.currentView = view;
+      ['tasks', 'calendar', 'history', 'settings'].forEach(v => document.getElementById('view' + v.charAt(0).toUpperCase() + v.slice(1)).classList.toggle('hidden', view !== v));
+      document.getElementById('statsSection').classList.toggle('hidden', view === 'settings');
+      document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+      closeSidebar(); applyPinnedHeadersUI(); renderCurrentView();
+    }
+    function renderCurrentView() {
+      if (state.currentView === 'tasks') renderTasks();
+      else if (state.currentView === 'calendar') renderCalendar();
+      else if (state.currentView === 'history') renderHistory();
+      else if (state.currentView === 'settings') renderSettingsView();
+    }
+    function updateDashboardStats() {
+      const nowMs = Date.now(), sevenMs = nowMs + 7 * 86400000, active = state.tasks.filter(t => t.status === 'active');
+      document.getElementById('statActive').textContent = active.length;
+      document.getElementById('statOverdue').textContent = active.filter(t => hasValidDeadline(t) && parseDueTimestamp(t) < nowMs).length;
+      document.getElementById('statUpcoming').textContent = active.filter(t => hasValidDeadline(t) && parseDueTimestamp(t) >= nowMs && parseDueTimestamp(t) <= sevenMs).length;
+      document.getElementById('statCompleted').textContent = state.completedHistory.length;
+      document.getElementById('navCountTasks').textContent = active.length;
+      document.getElementById('navCountHistory').textContent = state.completedHistory.length;
+      const mPref = `${state.calYear}-${String(state.calMonth + 1).padStart(2, '0')}`;
+      document.getElementById('navCountMonth').textContent = active.filter(t => hasValidDeadline(t) && t.dueDate.startsWith(mPref)).length;
+      document.getElementById('sidebarBackupCount').textContent = `${internalBackups.length}/${MAX_INTERNAL_BACKUPS}`;
+      document.getElementById('sidebarAutoBackupStatus').textContent = state.settings.autoBackupEnabled ? `Auto-backup: Aktif (${state.settings.autoBackupIntervalMinutes}m)` : 'Auto-backup: Nonaktif';
+    }
+    function refreshAllViews() { updateDashboardStats(); updateNotificationBadge(); applyPinnedHeadersUI(); renderCurrentView(); }
+
+    document.querySelectorAll('.modal-backdrop').forEach(bd => bd.addEventListener('click', (e) => { if (e.target === bd) closeModal(bd.id); }));
+    document.addEventListener('click', (e) => {
+      const sb = document.getElementById('sidebar'), mb = document.getElementById('mobileMenuBtn');
+      if (sb.classList.contains('open') && !sb.contains(e.target) && !mb?.contains(e.target)) closeSidebar();
+    });
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); document.getElementById('searchInput').focus(); }
+      if (e.key === 'Escape') { document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open')); closeSidebar(); }
+    });
+
+    // Auto-sync saat installed app dibuka kembali atau perangkat online
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && googleAccessToken) syncWithGoogleDrive(false); });
+    window.addEventListener('online', () => { if (googleAccessToken) syncWithGoogleDrive(false); });
+
+    (async function initApp() {
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      }
+      generatePngAppleTouchIcon();
+      await loadPersistedState();
+      applyTheme();
+      if (internalBackups.length === 0) await runFullBackup('Inisialisasi Awal', false);
+      refreshAllViews();
+      if (state.settings.googleClientId) { updateSyncUI('offline', 'Siap Sync Google Drive'); setTimeout(() => initGoogleTokenClient(), 1200); }
+      checkNotifications();
+      setInterval(checkNotifications, 15000);
+      setInterval(checkAutoBackupSchedule, 30000);
+      setInterval(() => { if (googleAccessToken) syncWithGoogleDrive(false); }, 120000);
+    })();
+  </script>
+</body>
+</html>

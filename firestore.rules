@@ -1,0 +1,229 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function parentWorkspaceOwned(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll(['ownerId', 'theme', 'soundEnabled', 'categories', 'notificationTemplates', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'theme', 'soundEnabled', 'pushEnabled', 'categories',
+          'notificationTemplates', 'selectedCalendarIds', 'targetCalendarId',
+          'pinnedHeaders', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.theme is string && data.theme in ['light', 'dark'] &&
+        data.soundEnabled is bool &&
+        (!('pushEnabled' in data) || data.pushEnabled is bool) &&
+        data.categories is list && data.categories.size() <= 50 &&
+        (data.categories.size() == 0 || data.categories[0] is map) &&
+        data.notificationTemplates is list && data.notificationTemplates.size() <= 40 &&
+        (data.notificationTemplates.size() == 0 || data.notificationTemplates[0] is map) &&
+        (!('selectedCalendarIds' in data) || (data.selectedCalendarIds is list && data.selectedCalendarIds.size() <= 30 && (data.selectedCalendarIds.size() == 0 || data.selectedCalendarIds[0] is string))) &&
+        (!('targetCalendarId' in data) || (data.targetCalendarId is string && data.targetCalendarId.size() <= 256)) &&
+        (!('pinnedHeaders' in data) || data.pinnedHeaders is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data, userId, taskId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'category', 'priority',
+          'hasDeadline', 'recurrence', 'status', 'cycleCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'description', 'category', 'subcategory', 'priority',
+          'hasDeadline', 'dueDate', 'dueTime', 'recurrence', 'customIntervalValue',
+          'customIntervalUnit', 'autoRegenerate', 'resetSubtasksOnRepeat',
+          'notifyOffsets', 'customNotifs', 'subtasks', 'status', 'cycleCount',
+          'googleCalendarEventId', 'googleCalendarId', 'completedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) && data.id == taskId &&
+        isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 4000)) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        (!('subcategory' in data) || (data.subcategory is string && data.subcategory.size() <= 80)) &&
+        data.priority is string && data.priority in ['low', 'medium', 'high', 'critical'] &&
+        data.hasDeadline is bool &&
+        (!('dueDate' in data) || data.dueDate == null || (data.dueDate is string && data.dueDate.size() <= 20)) &&
+        (!('dueTime' in data) || data.dueTime == null || (data.dueTime is string && data.dueTime.size() <= 10)) &&
+        data.recurrence is string && data.recurrence in ['none', 'daily', 'weekly', 'monthly', 'yearly', 'custom'] &&
+        (!('customIntervalValue' in data) || (data.customIntervalValue is int && data.customIntervalValue >= 1 && data.customIntervalValue <= 3650)) &&
+        (!('customIntervalUnit' in data) || (data.customIntervalUnit is string && data.customIntervalUnit in ['days', 'weeks', 'months', 'years'])) &&
+        (!('autoRegenerate' in data) || data.autoRegenerate is bool) &&
+        (!('resetSubtasksOnRepeat' in data) || data.resetSubtasksOnRepeat is bool) &&
+        (!('notifyOffsets' in data) || (data.notifyOffsets is list && data.notifyOffsets.size() <= 20 && (data.notifyOffsets.size() == 0 || data.notifyOffsets[0] is string))) &&
+        (!('customNotifs' in data) || (data.customNotifs is list && data.customNotifs.size() <= 15 && (data.customNotifs.size() == 0 || data.customNotifs[0] is map))) &&
+        (!('subtasks' in data) || (data.subtasks is list && data.subtasks.size() <= 100 && (data.subtasks.size() == 0 || data.subtasks[0] is map))) &&
+        data.status is string && data.status in ['active', 'completed'] &&
+        data.cycleCount is int && data.cycleCount >= 1 && data.cycleCount <= 100000 &&
+        (!('googleCalendarEventId' in data) || (data.googleCalendarEventId is string && data.googleCalendarEventId.size() <= 256)) &&
+        (!('googleCalendarId' in data) || (data.googleCalendarId is string && data.googleCalendarId.size() <= 256)) &&
+        (!('completedAt' in data) || data.completedAt == null || (data.completedAt is string && data.completedAt.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCompletedHistory(data, userId, historyId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'taskId', 'title', 'priority',
+          'hasDeadline', 'completedAt', 'wasOnTime', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'taskId', 'title', 'category', 'subcategory', 'priority',
+          'hasDeadline', 'dueDate', 'dueTime', 'recurrence', 'customIntervalValue',
+          'customIntervalUnit', 'cycleCount', 'subtasksSummary', 'subtasksSnapshot',
+          'completedAt', 'wasOnTime', 'createdAt'
+        ]) &&
+        isValidId(data.id) && data.id == historyId &&
+        isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        isValidId(data.taskId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 80)) &&
+        (!('subcategory' in data) || (data.subcategory is string && data.subcategory.size() <= 80)) &&
+        data.priority is string && data.priority in ['low', 'medium', 'high', 'critical'] &&
+        data.hasDeadline is bool &&
+        (!('dueDate' in data) || data.dueDate == null || (data.dueDate is string && data.dueDate.size() <= 20)) &&
+        (!('dueTime' in data) || data.dueTime == null || (data.dueTime is string && data.dueTime.size() <= 10)) &&
+        (!('recurrence' in data) || (data.recurrence is string && data.recurrence.size() <= 20)) &&
+        (!('customIntervalValue' in data) || (data.customIntervalValue is int && data.customIntervalValue >= 1 && data.customIntervalValue <= 3650)) &&
+        (!('customIntervalUnit' in data) || (data.customIntervalUnit is string && data.customIntervalUnit.size() <= 20)) &&
+        (!('cycleCount' in data) || (data.cycleCount is int && data.cycleCount >= 1 && data.cycleCount <= 100000)) &&
+        (!('subtasksSummary' in data) || (data.subtasksSummary is string && data.subtasksSummary.size() <= 40)) &&
+        (!('subtasksSnapshot' in data) || (data.subtasksSnapshot is list && data.subtasksSnapshot.size() <= 100 && (data.subtasksSnapshot.size() == 0 || data.subtasksSnapshot[0] is map))) &&
+        data.completedAt is string && data.completedAt.size() <= 40 &&
+        data.wasOnTime is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data, userId, logId) {
+      return data.keys().hasAll(['id', 'ownerId', 'timestamp', 'action', 'description', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'timestamp', 'action', 'description', 'createdAt']) &&
+        isValidId(data.id) && data.id == logId &&
+        isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.timestamp is string && data.timestamp.size() <= 40 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.description is string && data.description.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'theme', 'soundEnabled', 'pushEnabled', 'categories',
+          'notificationTemplates', 'selectedCalendarIds', 'targetCalendarId',
+          'pinnedHeaders', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /tasks/{taskId} {
+        allow get: if isValidId(userId) && isValidId(taskId) && isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(taskId) && isOwner(userId) &&
+          isValidTask(incoming(), userId, taskId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceOwned(userId);
+        allow update: if isValidId(userId) && isValidId(taskId) && isOwner(userId) &&
+          isValidTask(incoming(), userId, taskId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceOwned(userId) && (
+            // Action 1: Edit active task details or subtasks
+            (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'category', 'subcategory', 'priority',
+              'hasDeadline', 'dueDate', 'dueTime', 'recurrence', 'customIntervalValue',
+              'customIntervalUnit', 'autoRegenerate', 'resetSubtasksOnRepeat',
+              'notifyOffsets', 'customNotifs', 'subtasks', 'updatedAt'
+            ])) ||
+            // Action 2: Complete or regenerate active task cycle
+            (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'completedAt', 'dueDate', 'cycleCount', 'subtasks', 'updatedAt'
+            ])) ||
+            // Action 3: Link or unlink Google Calendar event on active task
+            (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([
+              'googleCalendarEventId', 'googleCalendarId', 'updatedAt'
+            ])) ||
+            // Action 4: Reopen completed task back to active
+            (existing().status == 'completed' && incoming().status == 'active' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'completedAt', 'updatedAt'
+              ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(taskId) && isOwner(userId) &&
+          existing().ownerId == request.auth.uid &&
+          parentWorkspaceOwned(userId);
+      }
+
+      match /completedHistory/{historyId} {
+        allow get: if isValidId(userId) && isValidId(historyId) && isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(historyId) && isOwner(userId) &&
+          isValidCompletedHistory(incoming(), userId, historyId) &&
+          incoming().createdAt == request.time &&
+          parentWorkspaceOwned(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(historyId) && isOwner(userId) &&
+          existing().ownerId == request.auth.uid &&
+          parentWorkspaceOwned(userId);
+      }
+
+      match /activityLogs/{logId} {
+        allow get: if isValidId(userId) && isValidId(logId) && isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(logId) && isOwner(userId) &&
+          isValidActivityLog(incoming(), userId, logId) &&
+          incoming().createdAt == request.time &&
+          parentWorkspaceOwned(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(logId) && isOwner(userId) &&
+          existing().ownerId == request.auth.uid &&
+          parentWorkspaceOwned(userId);
+      }
+    }
+  }
+}

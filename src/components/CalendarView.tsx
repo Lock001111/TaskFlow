@@ -1,0 +1,635 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CalendarPlus,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Pin,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
+import type {
+  GoogleCalendarEvent,
+  GoogleCalendarInfo,
+  TaskItem,
+} from '../types/taskflow';
+import {
+  computeNextDueDate,
+  formatDisplayDate,
+  getPriorityMeta,
+  hasValidDeadline,
+  toDateStr,
+} from '../lib/utils';
+import { GoogleSignInButton } from './GoogleSignInButton';
+
+interface CalendarViewProps {
+  tasks: TaskItem[];
+  calYear: number;
+  calMonth: number;
+  selectedDate: string;
+  pinned: boolean;
+  hasStatsAbove: boolean;
+  isCalendarConnected: boolean;
+  isLoadingCalendar: boolean;
+  calendars: GoogleCalendarInfo[];
+  targetCalendarId: string;
+  googleEvents: GoogleCalendarEvent[];
+  onChangeMonth: (delta: number) => void;
+  onGoToday: () => void;
+  onSelectDate: (dateStr: string) => void;
+  onTogglePin: () => void;
+  onAddTaskForDate: (dateStr: string) => void;
+  onEditTask: (taskId: string) => void;
+  onToggleComplete: (taskId: string) => void;
+  onSyncTaskToCalendar: (task: TaskItem) => void;
+  onConnectGoogleCalendar: () => void;
+  onRefreshGoogleCalendar: () => void;
+  onRequestCreateGoogleEvent: (payload: {
+    calendarId: string;
+    summary: string;
+    description: string;
+    date: string;
+    startTime: string;
+    durationMinutes: number;
+  }) => void;
+  onRequestDeleteGoogleEvent: (event: GoogleCalendarEvent) => void;
+  onImportGoogleEventAsTask: (event: GoogleCalendarEvent) => void;
+}
+
+interface DayTaskEntry {
+  task: TaskItem;
+  isProjected: boolean;
+}
+
+export const CalendarView: React.FC<CalendarViewProps> = ({
+  tasks,
+  calYear,
+  calMonth,
+  selectedDate,
+  pinned,
+  isCalendarConnected,
+  isLoadingCalendar,
+  calendars,
+  targetCalendarId,
+  googleEvents,
+  onChangeMonth,
+  onGoToday,
+  onSelectDate,
+  onTogglePin,
+  onAddTaskForDate,
+  onEditTask,
+  onToggleComplete,
+  onSyncTaskToCalendar,
+  onConnectGoogleCalendar,
+  onRefreshGoogleCalendar,
+  onRequestCreateGoogleEvent,
+  onRequestDeleteGoogleEvent,
+  onImportGoogleEventAsTask,
+}) => {
+  const [showAddEventForm, setShowAddEventForm] = useState(false);
+  const [evSummary, setEvSummary] = useState('');
+  const [evDesc, setEvDesc] = useState('');
+  const [evTime, setEvTime] = useState('09:00');
+  const [evDuration, setEvDuration] = useState(60);
+  const [evCalendarId, setEvCalendarId] = useState(targetCalendarId || 'primary');
+
+  useEffect(() => {
+    setEvCalendarId(targetCalendarId || 'primary');
+  }, [targetCalendarId]);
+
+  const todayStr = toDateStr(new Date());
+
+  const taskEventsMap = useMemo(() => {
+    const map: Record<string, DayTaskEntry[]> = {};
+    const startStr = toDateStr(new Date(calYear, calMonth, 1));
+    const endStr = toDateStr(new Date(calYear, calMonth + 1, 0));
+    const push = (ds: string, task: TaskItem, isProjected: boolean) => {
+      if (!map[ds]) map[ds] = [];
+      map[ds].push({ task, isProjected });
+    };
+
+    tasks
+      .filter((t) => t.status === 'active' && hasValidDeadline(t) && t.dueDate)
+      .forEach((t) => {
+        if (t.dueDate! >= startStr && t.dueDate! <= endStr) {
+          push(t.dueDate!, t, false);
+        }
+        if (t.recurrence !== 'none' && t.autoRegenerate) {
+          let cur: string | null = t.dueDate;
+          let g = 0;
+          while (cur && cur <= endStr && g < 45) {
+            cur = computeNextDueDate(
+              cur,
+              t.recurrence,
+              t.customIntervalValue || 1,
+              t.customIntervalUnit || 'days'
+            );
+            if (cur && cur >= startStr && cur <= endStr && cur !== t.dueDate) {
+              push(cur, t, true);
+            }
+            g++;
+          }
+        }
+      });
+
+    return map;
+  }, [tasks, calYear, calMonth]);
+
+  const googleEventsMap = useMemo(() => {
+    const map: Record<string, GoogleCalendarEvent[]> = {};
+    googleEvents.forEach((ev) => {
+      if (!map[ev.startDate]) map[ev.startDate] = [];
+      map[ev.startDate].push(ev);
+    });
+    return map;
+  }, [googleEvents]);
+
+  const cells = useMemo(() => {
+    const firstDay = new Date(calYear, calMonth, 1);
+    const startOff = (firstDay.getDay() + 6) % 7;
+    const daysInM = new Date(calYear, calMonth + 1, 0).getDate();
+    const prevDays = new Date(calYear, calMonth, 0).getDate();
+
+    const list: {
+      dayNum: number;
+      dateStr: string;
+      isOtherMonth: boolean;
+      isSat: boolean;
+      isSun: boolean;
+    }[] = [];
+
+    for (let i = 0; i < 42; i++) {
+      let dn: number;
+      let cm = calMonth;
+      let cy = calYear;
+      let other = false;
+      if (i < startOff) {
+        dn = prevDays - startOff + i + 1;
+        cm--;
+        if (cm < 0) {
+          cm = 11;
+          cy--;
+        }
+        other = true;
+      } else if (i >= startOff + daysInM) {
+        dn = i - (startOff + daysInM) + 1;
+        cm++;
+        if (cm > 11) {
+          cm = 0;
+          cy++;
+        }
+        other = true;
+      } else {
+        dn = i - startOff + 1;
+      }
+      const ds = `${cy}-${String(cm + 1).padStart(2, '0')}-${String(dn).padStart(2, '0')}`;
+      list.push({
+        dayNum: dn,
+        dateStr: ds,
+        isOtherMonth: other,
+        isSat: i % 7 === 5,
+        isSun: i % 7 === 6,
+      });
+    }
+    return list;
+  }, [calYear, calMonth]);
+
+  const monthTitle = new Date(calYear, calMonth, 1).toLocaleDateString('id-ID', {
+    month: 'long',
+    year: 'numeric',
+  });
+
+  const dayTasks = taskEventsMap[selectedDate] || [];
+  const dayGoogleEvents = googleEventsMap[selectedDate] || [];
+
+  const handleSubmitNewEvent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!evSummary.trim()) return;
+    onRequestCreateGoogleEvent({
+      calendarId: evCalendarId || targetCalendarId || 'primary',
+      summary: evSummary.trim(),
+      description: evDesc.trim(),
+      date: selectedDate,
+      startTime: evTime,
+      durationMinutes: evDuration,
+    });
+    setEvSummary('');
+    setEvDesc('');
+    setShowAddEventForm(false);
+  };
+
+  return (
+    <div className="space-y-3.5">
+      {/* Header bar */}
+      <div
+        className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 ${
+          pinned ? 'sticky top-16 z-20 shadow-md' : 'shadow-xs'
+        }`}
+      >
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onChangeMonth(-1)}
+            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+            aria-label="Bulan sebelumnya"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 min-w-[140px] text-center capitalize">
+            {monthTitle}
+          </h2>
+          <button
+            type="button"
+            onClick={() => onChangeMonth(1)}
+            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+            aria-label="Bulan berikutnya"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          {isCalendarConnected ? (
+            <button
+              type="button"
+              onClick={onRefreshGoogleCalendar}
+              disabled={isLoadingCalendar}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingCalendar ? 'animate-spin' : ''}`} />
+              <span>Sync Google Calendar</span>
+            </button>
+          ) : (
+            <GoogleSignInButton
+              compact
+              label="Hubungkan Google Calendar"
+              onClick={onConnectGoogleCalendar}
+            />
+          )}
+
+          <button
+            type="button"
+            onClick={onGoToday}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+          >
+            Hari Ini
+          </button>
+
+          <button
+            type="button"
+            onClick={onTogglePin}
+            title={pinned ? 'Lepas sematan header' : 'Sematkan header'}
+            className={`p-2 rounded-lg border cursor-pointer transition-colors ${
+              pinned
+                ? 'bg-indigo-600 border-indigo-600 text-white'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <Pin className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Calendar Grid + Side Day Panel */}
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-4 items-start">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-xs">
+          <div className="grid grid-cols-7 gap-1.5">
+            {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((w, i) => (
+              <div
+                key={w}
+                className={`text-center text-[11px] font-bold py-1.5 rounded-md uppercase ${
+                  i === 5
+                    ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400'
+                    : i === 6
+                    ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {w}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-1.5 mt-1.5">
+            {cells.map((c) => {
+              const tEvts = taskEventsMap[c.dateStr] || [];
+              const gEvts = googleEventsMap[c.dateStr] || [];
+              const totalCount = tEvts.length + gEvts.length;
+              const isToday = c.dateStr === todayStr;
+              const isSel = c.dateStr === selectedDate;
+
+              return (
+                <button
+                  type="button"
+                  key={c.dateStr}
+                  onClick={() => onSelectDate(c.dateStr)}
+                  className={`min-h-[76px] sm:min-h-[88px] rounded-lg border p-1.5 flex flex-col gap-1 text-left transition-colors overflow-hidden cursor-pointer ${
+                    isSel
+                      ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-500'
+                      : c.isSat
+                      ? 'bg-blue-50/40 dark:bg-blue-950/20 border-blue-200/60 dark:border-blue-900/40 hover:border-indigo-400'
+                      : c.isSun
+                      ? 'bg-rose-50/40 dark:bg-rose-950/20 border-rose-200/60 dark:border-rose-900/40 hover:border-indigo-400'
+                      : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+                  } ${c.isOtherMonth ? 'opacity-45' : ''} ${
+                    isToday ? 'ring-1 ring-indigo-600' : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between w-full text-[11px] font-bold tabular-nums">
+                    <span
+                      className={
+                        isToday
+                          ? 'w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center'
+                          : c.isSat
+                          ? 'text-blue-600 dark:text-blue-400'
+                          : c.isSun
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-700 dark:text-slate-200'
+                      }
+                    >
+                      {c.dayNum}
+                    </span>
+                    {totalCount > 0 && (
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                        {totalCount}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="w-full space-y-0.5">
+                    {tEvts.slice(0, 2).map((e, idx) => (
+                      <div
+                        key={`${e.task.id}_${idx}`}
+                        className={`text-[10px] font-semibold px-1 py-0.5 rounded truncate ${
+                          e.isProjected
+                            ? 'border border-dashed border-indigo-400 text-indigo-700 dark:text-indigo-300'
+                            : e.task.priority === 'critical'
+                            ? 'bg-rose-100 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300'
+                            : e.task.priority === 'high'
+                            ? 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300'
+                            : 'bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300'
+                        }`}
+                      >
+                        {e.isProjected ? '↻ ' : ''}
+                        {e.task.title}
+                      </div>
+                    ))}
+                    {gEvts.slice(0, Math.max(1, 3 - tEvts.slice(0, 2).length)).map((ge) => (
+                      <div
+                        key={ge.id}
+                        className="text-[10px] font-semibold px-1 py-0.5 rounded truncate bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300"
+                      >
+                        GCal: {ge.summary}
+                      </div>
+                    ))}
+                    {totalCount > 3 && (
+                      <div className="text-[9.5px] font-bold text-slate-500 dark:text-slate-400">
+                        +{totalCount - 3} lainnya
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+            <span>Indigo/Merah: Tugas Aktif</span>
+            <span>Garis Putus: Proyeksi Berulang</span>
+            <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+              Hijau: Acara Google Calendar
+            </span>
+          </div>
+        </div>
+
+        {/* Side Day Panel */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Jadwal Tanggal
+              </div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {formatDisplayDate(selectedDate, null)}
+              </h3>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onAddTaskForDate(selectedDate)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tugas
+              </button>
+              {isCalendarConnected && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddEventForm((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer"
+                >
+                  <CalendarPlus className="w-3.5 h-3.5" />
+                  GCal
+                </button>
+              )}
+            </div>
+          </div>
+
+          {showAddEventForm && isCalendarConnected && (
+            <form
+              onSubmit={handleSubmitNewEvent}
+              className="p-3 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 space-y-2"
+            >
+              <div className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                Buat Acara Google Calendar Baru
+              </div>
+              <input
+                type="text"
+                required
+                value={evSummary}
+                onChange={(e) => setEvSummary(e.target.value)}
+                placeholder="Nama acara..."
+                className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+              />
+              <textarea
+                rows={2}
+                value={evDesc}
+                onChange={(e) => setEvDesc(e.target.value)}
+                placeholder="Catatan (opsional)"
+                className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="time"
+                  value={evTime}
+                  onChange={(e) => setEvTime(e.target.value)}
+                  className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <select
+                  value={evDuration}
+                  onChange={(e) => setEvDuration(Number(e.target.value))}
+                  className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  <option value={30}>30 Menit</option>
+                  <option value={60}>1 Jam</option>
+                  <option value={120}>2 Jam</option>
+                </select>
+              </div>
+              {calendars.length > 0 && (
+                <select
+                  value={evCalendarId}
+                  onChange={(e) => setEvCalendarId(e.target.value)}
+                  className="w-full px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  {calendars
+                    .filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer')
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.summary} {c.primary ? '(Utama)' : ''}
+                      </option>
+                    ))}
+                </select>
+              )}
+              <div className="flex justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAddEventForm(false)}
+                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-2.5 py-1 rounded-md bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Simpan Acara
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* TaskFlow Tasks on Selected Date */}
+          <div className="space-y-2">
+            {dayTasks.length === 0 && dayGoogleEvents.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
+                Tidak ada jadwal pada tanggal ini.
+              </div>
+            ) : (
+              <>
+                {dayTasks.map(({ task, isProjected }, idx) => {
+                  const prio = getPriorityMeta(task.priority);
+                  return (
+                    <div
+                      key={`${task.id}_${idx}`}
+                      className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          {task.title}
+                        </div>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${prio.badgeClass}`}
+                        >
+                          {prio.label}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        {task.dueTime || '09:00'} · {task.category}
+                        {isProjected ? ' · Proyeksi Berulang' : ''}
+                      </div>
+                      {!isProjected && (
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onToggleComplete(task.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" />
+                            Selesai
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onEditTask(task.id)}
+                            className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          {isCalendarConnected && (
+                            <button
+                              type="button"
+                              onClick={() => onSyncTaskToCalendar(task)}
+                              className="px-2 py-1 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                            >
+                              {task.googleCalendarEventId ? 'Update GCal' : 'Kirim ke GCal'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* Google Calendar Events on Selected Date */}
+                {dayGoogleEvents.map((ev) => (
+                  <div
+                    key={`${ev.calendarId}_${ev.id}`}
+                    className="p-3 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/50 dark:bg-emerald-950/25 space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        {ev.summary}
+                      </div>
+                      <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
+                        Google Calendar
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                      {ev.isAllDay ? 'Sepanjang Hari' : `${ev.startTime || ''}`}
+                      {ev.calendarSummary ? ` · ${ev.calendarSummary}` : ''}
+                      {ev.location ? ` · ${ev.location}` : ''}
+                    </div>
+                    {ev.description && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                        {ev.description}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => onImportGoogleEventAsTask(ev)}
+                        className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                      >
+                        Jadikan Tugas
+                      </button>
+                      {ev.htmlLink && (
+                        <a
+                          href={ev.htmlLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                        >
+                          <span>Buka</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onRequestDeleteGoogleEvent(ev)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-[11px] font-semibold hover:bg-rose-100 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Hapus
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
