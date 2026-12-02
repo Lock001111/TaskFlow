@@ -25,10 +25,11 @@ export async function dispatchSystemPushNotification(
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
 
+  const baseUrl = import.meta.env.BASE_URL || '/';
   const options: NotificationOptions = {
     body,
-    icon: '/pwa-192x192.png',
-    badge: '/pwa-192x192.png',
+    icon: `${baseUrl}pwa-192x192.png`,
+    badge: `${baseUrl}pwa-192x192.png`,
     tag,
     requireInteraction: urgent,
   };

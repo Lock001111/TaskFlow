@@ -1242,7 +1242,7 @@ export default function App() {
             className="flex items-center gap-3 p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors text-left cursor-pointer"
           >
             <img
-              src="/icon.svg"
+              src={`${import.meta.env.BASE_URL}icon.svg`}
               alt="TaskFlow Pro"
               className="w-9.5 h-9.5 rounded-xl shrink-0 shadow-xs"
             />
