@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
   Bell,
+  BookMarked,
   Calendar as CalendarIcon,
   CheckCircle2,
   ClipboardList,
@@ -19,8 +20,10 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
   Sun,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   type ActivityLogItem,
@@ -35,6 +38,7 @@ import {
   type RecurrenceType,
   type SettingsTab,
   type TaskItem,
+  type TaskTemplate,
   type WorkspaceSettings,
 } from './types/taskflow';
 import {
@@ -50,6 +54,7 @@ import {
   createTaskInCloud,
   deleteTaskFromCloud,
   migrateLocalDataToCloud,
+  registerPushDeviceInCloud,
   reopenTaskInCloud,
   subscribeToUserCloudData,
   syncWorkspaceSettingsToCloud,
@@ -68,7 +73,9 @@ import {
 import {
   dispatchSystemPushNotification,
   evaluateDueAndUrgentNotifications,
+  registerBackgroundPushAndFcm,
   requestPushNotificationPermission,
+  subscribeForegroundFcm,
 } from './lib/notifications';
 import {
   createDefaultSettings,
@@ -80,6 +87,7 @@ import {
   saveLocalState,
 } from './lib/storage';
 import {
+  addDays,
   computeNextDueDate,
   downloadBlob,
   getPriorityMeta,
@@ -101,12 +109,15 @@ import { ConfirmModal, type ConfirmDialogState } from './components/ConfirmModal
 import { ExportPreviewModal } from './components/ExportPreviewModal';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { HistoryView, PaginationFooter } from './components/HistoryView';
+import { MyDayView } from './components/MyDayView';
 import { NotificationCenterModal } from './components/NotificationCenterModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { QuickAddBar, type QuickAddSubmitPayload } from './components/QuickAddBar';
 import { SettingsView } from './components/SettingsView';
 import { TaskCard } from './components/TaskCard';
 import { TaskModal } from './components/TaskModal';
+import { TemplateModal } from './components/TemplateModal';
 
 interface ToastItem {
   id: string;
@@ -163,6 +174,11 @@ export default function App() {
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [prefillDate, setPrefillDate] = useState<string | null>(null);
+  const [taskPrefillDraft, setTaskPrefillDraft] = useState<Partial<TaskItem> | null>(null);
+  const [quickSheetOpen, setQuickSheetOpen] = useState(false);
+  const [quickSheetInitial, setQuickSheetInitial] = useState({ title: '', description: '' });
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [filterNeedsDetails, setFilterNeedsDetails] = useState(false);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -185,9 +201,16 @@ export default function App() {
       ? Notification.permission
       : 'unsupported'
   );
+  const [bgPushStatus, setBgPushStatus] = useState<{
+    periodicSyncRegistered: boolean;
+    fcmSupported: boolean;
+    fcmToken: string | null;
+    error?: string;
+  } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const migratedUidRef = useRef<string | null>(null);
+  const handledUrlParamsRef = useRef(false);
 
   const showToast = useCallback(
     (title: string, msg = '', type: ToastItem['type'] = 'info') => {
@@ -510,6 +533,8 @@ export default function App() {
       }
       if (e.key === 'Escape') {
         setTaskModalOpen(false);
+        setQuickSheetOpen(false);
+        setTemplateModalOpen(false);
         setNotifModalOpen(false);
         setExportPreview((p) => ({ ...p, open: false }));
         setConfirmDialog(null);
@@ -1032,7 +1057,7 @@ export default function App() {
     showToast(`Ditunda ${minutes} menit`, notif.title, 'info');
     setTimeout(() => {
       playChime(settings.soundEnabled !== false);
-      dispatchSystemPushNotification(`Pengingat Tunda: ${notif.title}`, notif.body, uid('snooze'), true);
+      dispatchSystemPushNotification(`Pengingat Tunda: ${notif.title}`, notif.body, uid('snooze'), true, notif.taskId);
       setInAppNotifications((prev) => [
         { ...notif, id: uid('ntf'), createdAt: new Date().toISOString(), read: false },
         ...prev,
@@ -1040,6 +1065,390 @@ export default function App() {
       showToast(`Pengingat Tunda`, notif.title, 'warning');
     }, minutes * 60000);
   };
+
+  const handleActivateBackgroundPush = async () => {
+    const res = await registerBackgroundPushAndFcm(settings.fcmVapidKey);
+    setPushPermission(res.permission);
+    setBgPushStatus({
+      periodicSyncRegistered: res.periodicSyncRegistered,
+      fcmSupported: res.fcmSupported,
+      fcmToken: res.fcmToken,
+      error: res.error,
+    });
+
+    if (res.permission === 'granted') {
+      const deviceId = settings.fcmDeviceId || uid('dev');
+      const updates: Partial<WorkspaceSettings> = {
+        fcmEnabled: true,
+        fcmDeviceId: deviceId,
+      };
+      if (res.fcmToken) {
+        updates.fcmToken = res.fcmToken;
+      }
+      handleUpdateSettings(updates);
+
+      if (res.fcmToken && user) {
+        registerPushDeviceInCloud(user.uid, deviceId, res.fcmToken, navigator.userAgent.slice(0, 32)).catch(
+          console.error
+        );
+      }
+      showToast(
+        res.fcmToken ? 'Background Push & FCM Aktif' : 'Service Worker Push Aktif',
+        res.fcmToken
+          ? 'Perangkat terdaftar ke FCM dan siap menerima notifikasi background.'
+          : 'Izin notifikasi & SW aktif. Isi VAPID key jika ingin menerima FCM server push.',
+        'success'
+      );
+    } else {
+      showToast(
+        'Aktivasi Push Tertunda',
+        res.error || 'Izinkan notifikasi browser untuk mengaktifkan pengingat background.',
+        'warning'
+      );
+    }
+  };
+
+  // Quick Add, My Day, & Template Handlers
+  const handleQuickCreate = (payload: QuickAddSubmitPayload) => {
+    const nowIso = new Date().toISOString();
+    const defaultNotify = payload.hasDeadline
+      ? settings.notificationTemplates
+          .filter((t) => t.enabled && t.defaultChecked)
+          .map((t) => t.key)
+      : [];
+
+    const newTask: TaskItem = {
+      id: uid('tsk'),
+      title: payload.title,
+      description: payload.description || '',
+      category: payload.category || settings.categories[0]?.name || 'Umum',
+      subcategory: payload.subcategory || '',
+      priority: payload.priority || 'medium',
+      hasDeadline: payload.hasDeadline,
+      dueDate: payload.hasDeadline ? payload.dueDate : null,
+      dueTime: payload.hasDeadline ? payload.dueTime || '09:00' : null,
+      recurrence: 'none',
+      customIntervalValue: 1,
+      customIntervalUnit: 'days',
+      autoRegenerate: false,
+      resetSubtasksOnRepeat: true,
+      notifyOffsets: defaultNotify,
+      customNotifs: [],
+      subtasks: [],
+      status: 'active',
+      cycleCount: 1,
+      needsDetails: payload.needsDetails,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      completedAt: null,
+    };
+    setTasks((prev) => [newTask, ...prev]);
+    if (user) {
+      createTaskInCloud(user.uid, newTask).catch(console.error);
+    }
+    addLog('Catat Cepat', `Menambahkan "${newTask.title}"`);
+    showToast(
+      payload.needsDetails ? 'Disimpan ke Inbox Cepat' : 'Tugas Cepat Ditambahkan',
+      newTask.title,
+      'success'
+    );
+  };
+
+  const handleOpenFullModalFromQuick = (prefill: QuickAddSubmitPayload) => {
+    setEditingTaskId(null);
+    setPrefillDate(prefill.dueDate);
+    setTaskPrefillDraft({
+      title: prefill.title,
+      description: prefill.description,
+      category: prefill.category,
+      subcategory: prefill.subcategory,
+      priority: prefill.priority,
+      hasDeadline: prefill.hasDeadline,
+      dueDate: prefill.dueDate,
+      dueTime: prefill.dueTime,
+    });
+    setTaskModalOpen(true);
+  };
+
+  const handleMoveToTomorrow = (taskId: string) => {
+    const tomorrowStr = toDateStr(addDays(new Date(), 1));
+    const nowIso = new Date().toISOString();
+    let updated: TaskItem | null = null;
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== taskId) return t;
+        updated = {
+          ...t,
+          hasDeadline: true,
+          dueDate: tomorrowStr,
+          dueTime: t.dueTime || '09:00',
+          updatedAt: nowIso,
+        };
+        return updated;
+      })
+    );
+    if (updated && user) {
+      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+    }
+    if (updated) {
+      addLog('Geser Jadwal', `"${(updated as TaskItem).title}" digeser ke ${tomorrowStr}`);
+      showToast('Digeser ke Besok', (updated as TaskItem).title, 'info');
+    }
+  };
+
+  const handleMarkDetailsReady = (taskId: string) => {
+    const nowIso = new Date().toISOString();
+    let updated: TaskItem | null = null;
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== taskId) return t;
+        updated = { ...t, needsDetails: false, updatedAt: nowIso };
+        return updated;
+      })
+    );
+    if (updated && user) {
+      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+    }
+    showToast('Detail Tugas Siap', 'Dikeluarkan dari antrean Inbox Cepat.', 'success');
+  };
+
+  const handleSaveAsTemplate = (task: TaskItem) => {
+    const newTpl: TaskTemplate = {
+      id: uid('tpl'),
+      name: task.title.slice(0, 160),
+      description: task.description || '',
+      category: task.category || 'Umum',
+      subcategory: task.subcategory || '',
+      priority: task.priority || 'medium',
+      hasDeadline: task.hasDeadline !== false,
+      defaultTime: task.dueTime || '09:00',
+      recurrence: task.recurrence || 'none',
+      customIntervalValue: task.customIntervalValue || 1,
+      customIntervalUnit: task.customIntervalUnit || 'days',
+      autoRegenerate: task.autoRegenerate !== false,
+      notifyOffsets: [...(task.notifyOffsets || ['H-1', 'on_time'])],
+      subtasks: (task.subtasks || []).map((s) => s.title),
+    };
+    handleUpdateSettings({
+      taskTemplates: [newTpl, ...(settings.taskTemplates || [])].slice(0, 50),
+    });
+    addLog('Template Tugas', `Menyimpan template "${newTpl.name}"`);
+    showToast('Disimpan sebagai Template', newTpl.name, 'success');
+  };
+
+  const handleUseTemplateInstant = (tpl: TaskTemplate) => {
+    const nowIso = new Date().toISOString();
+    const todayStr = toDateStr(new Date());
+    const newTask: TaskItem = {
+      id: uid('tsk'),
+      title: tpl.name,
+      description: tpl.description || '',
+      category: tpl.category || settings.categories[0]?.name || 'Umum',
+      subcategory: tpl.subcategory || '',
+      priority: tpl.priority || 'medium',
+      hasDeadline: tpl.hasDeadline !== false,
+      dueDate: tpl.hasDeadline !== false ? todayStr : null,
+      dueTime: tpl.hasDeadline !== false ? tpl.defaultTime || '09:00' : null,
+      recurrence: tpl.hasDeadline !== false ? tpl.recurrence || 'none' : 'none',
+      customIntervalValue: tpl.customIntervalValue || 1,
+      customIntervalUnit: tpl.customIntervalUnit || 'days',
+      autoRegenerate: Boolean(tpl.autoRegenerate),
+      resetSubtasksOnRepeat: true,
+      notifyOffsets: tpl.notifyOffsets?.length ? [...tpl.notifyOffsets] : ['H-1', 'on_time'],
+      customNotifs: [],
+      subtasks: (tpl.subtasks || []).map((st) => ({
+        id: uid('sub'),
+        title: st,
+        done: false,
+        completedAt: null,
+      })),
+      status: 'active',
+      cycleCount: 1,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      completedAt: null,
+    };
+    setTasks((prev) => [newTask, ...prev]);
+    if (user) {
+      createTaskInCloud(user.uid, newTask).catch(console.error);
+    }
+    addLog('Pakai Template', `Membuat "${newTask.title}" dari template`);
+    showToast('Tugas Dibuat dari Template', newTask.title, 'success');
+  };
+
+  const handleUseTemplateInEditor = (tpl: TaskTemplate) => {
+    const todayStr = toDateStr(new Date());
+    setEditingTaskId(null);
+    setPrefillDate(todayStr);
+    setTaskPrefillDraft({
+      title: tpl.name,
+      description: tpl.description || '',
+      category: tpl.category,
+      subcategory: tpl.subcategory || '',
+      priority: tpl.priority,
+      hasDeadline: tpl.hasDeadline !== false,
+      dueDate: tpl.hasDeadline !== false ? todayStr : null,
+      dueTime: tpl.hasDeadline !== false ? tpl.defaultTime || '09:00' : null,
+      recurrence: tpl.recurrence || 'none',
+      customIntervalValue: tpl.customIntervalValue || 1,
+      customIntervalUnit: tpl.customIntervalUnit || 'days',
+      autoRegenerate: Boolean(tpl.autoRegenerate),
+      notifyOffsets: tpl.notifyOffsets?.length ? [...tpl.notifyOffsets] : ['H-1', 'on_time'],
+      subtasks: (tpl.subtasks || []).map((st) => ({
+        id: uid('sub'),
+        title: st,
+        done: false,
+        completedAt: null,
+      })),
+    });
+    setTaskModalOpen(true);
+  };
+
+  // Refs for SW & URL deep-link handlers
+  const runtimeHandlersRef = useRef({
+    handleToggleTaskComplete,
+    tasks,
+    soundEnabled: settings.soundEnabled !== false,
+    showToast,
+    setInAppNotifications,
+  });
+  runtimeHandlersRef.current = {
+    handleToggleTaskComplete,
+    tasks,
+    soundEnabled: settings.soundEnabled !== false,
+    showToast,
+    setInAppNotifications,
+  };
+
+  // 9. Handle PWA Shortcuts, Web Share Target, & Notification Action Query Params
+  useEffect(() => {
+    if (!hydrated || handledUrlParamsRef.current) return;
+    handledUrlParamsRef.current = true;
+
+    const params = new URLSearchParams(window.location.search);
+    const viewParam = params.get('view') as AppView | null;
+    const actionParam = params.get('action');
+    const completeTaskId = params.get('completeTaskId');
+    const snoozeTaskId = params.get('snoozeTaskId');
+    let touched = false;
+
+    if (
+      viewParam &&
+      ['myday', 'tasks', 'calendar', 'history', 'settings'].includes(viewParam)
+    ) {
+      setCurrentView(viewParam);
+      touched = true;
+    }
+
+    if (actionParam === 'quick-add') {
+      setQuickSheetInitial({ title: '', description: '' });
+      setQuickSheetOpen(true);
+      touched = true;
+    } else if (actionParam === 'share') {
+      const sTitle = params.get('title') || '';
+      const sText = params.get('text') || '';
+      const sUrl = params.get('url') || '';
+      const inferredTitle = (sTitle || sText.split('\n')[0] || 'Tugas dari Share').slice(0, 180);
+      const combinedDesc = [sText !== inferredTitle ? sText : '', sUrl].filter(Boolean).join('\n');
+      setQuickSheetInitial({ title: inferredTitle, description: combinedDesc });
+      setQuickSheetOpen(true);
+      touched = true;
+    }
+
+    if (completeTaskId) {
+      const target = tasks.find((t) => t.id === completeTaskId && t.status === 'active');
+      if (target) {
+        handleToggleTaskComplete(completeTaskId);
+      }
+      touched = true;
+    }
+
+    if (snoozeTaskId) {
+      const target = tasks.find((t) => t.id === snoozeTaskId);
+      if (target) {
+        showToast('Pengingat Ditunda 15 Menit', target.title, 'info');
+        setTimeout(() => {
+          playChime(runtimeHandlersRef.current.soundEnabled);
+          dispatchSystemPushNotification(
+            `Pengingat Tunda: ${target.title}`,
+            `Jadwal: ${target.dueDate || 'Fleksibel'} ${target.dueTime || ''}`,
+            uid('snooze'),
+            true,
+            target.id
+          );
+        }, 15 * 60000);
+      }
+      touched = true;
+    }
+
+    if (touched) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated]);
+
+  // 10. Service Worker Action Messages & Foreground FCM Subscription
+  useEffect(() => {
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; action?: string; taskId?: string } | null;
+      if (!data || data.type !== 'TASKFLOW_NOTIF_ACTION' || !data.taskId) return;
+      const { handleToggleTaskComplete: toggleFn, tasks: currentTasks, soundEnabled, showToast: toastFn } =
+        runtimeHandlersRef.current;
+
+      if (data.action === 'complete') {
+        const target = currentTasks.find((t) => t.id === data.taskId && t.status === 'active');
+        if (target) toggleFn(data.taskId);
+      } else if (data.action === 'snooze') {
+        const target = currentTasks.find((t) => t.id === data.taskId);
+        if (target) {
+          toastFn('Pengingat Ditunda 15 Menit', target.title, 'info');
+          setTimeout(() => {
+            playChime(soundEnabled);
+            dispatchSystemPushNotification(
+              `Pengingat Tunda: ${target.title}`,
+              `Jadwal: ${target.dueDate || 'Fleksibel'} ${target.dueTime || ''}`,
+              uid('snooze'),
+              true,
+              target.id
+            );
+          }, 15 * 60000);
+        }
+      }
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
+    let unsubFcm: (() => void) | null = null;
+    subscribeForegroundFcm((title, body, taskId) => {
+      const { soundEnabled, showToast: toastFn, setInAppNotifications: setNotifs } =
+        runtimeHandlersRef.current;
+      playChime(soundEnabled);
+      setNotifs((prev) => [
+        {
+          id: uid('ntf'),
+          title,
+          body,
+          taskId: taskId || 'fcm',
+          urgent: true,
+          createdAt: new Date().toISOString(),
+          read: false,
+        },
+        ...prev,
+      ]);
+      toastFn(title, body, 'warning');
+    }).then((unsub) => {
+      unsubFcm = unsub;
+    });
+
+    return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+      if (unsubFcm) unsubFcm();
+    };
+  }, []);
 
   // Filtered & Sorted Tasks
   const filteredTasks = useMemo(() => {
@@ -1062,6 +1471,8 @@ export default function App() {
       } else if (recPeriodFilter !== 'all' && t.recurrence !== recPeriodFilter) {
         return false;
       }
+
+      if (filterNeedsDetails && !(t.needsDetails && t.status === 'active')) return false;
 
       if (filterPriority !== 'all' && t.priority !== filterPriority) return false;
       if (filterCategory !== 'all' && t.category !== filterCategory) return false;
@@ -1129,6 +1540,7 @@ export default function App() {
     filterPriority,
     filterCategory,
     filterSubcategory,
+    filterNeedsDetails,
     sortBy,
   ]);
 
@@ -1136,6 +1548,7 @@ export default function App() {
   const stats = useMemo(() => {
     const nowMs = Date.now();
     const sevenMs = nowMs + 7 * 86400000;
+    const todayStr = toDateStr(new Date());
     const active = tasks.filter((t) => t.status === 'active');
     const mPref = `${calYear}-${String(calMonth + 1).padStart(2, '0')}`;
     return {
@@ -1150,6 +1563,14 @@ export default function App() {
       }).length,
       completed: completedHistory.length,
       monthTasks: active.filter((t) => hasValidDeadline(t) && t.dueDate?.startsWith(mPref)).length,
+      todayFocus: active.filter((t) => {
+        const ms = parseDueTimestamp(t);
+        const isOverdue = hasValidDeadline(t) && ms !== null && ms < nowMs;
+        const isToday = hasValidDeadline(t) && t.dueDate === todayStr;
+        const isCriticalNow = t.priority === 'critical' && (!hasValidDeadline(t) || (t.dueDate || '') <= todayStr);
+        return isOverdue || isToday || isCriticalNow;
+      }).length,
+      inboxCount: active.filter((t) => t.needsDetails).length,
     };
   }, [tasks, completedHistory.length, calYear, calMonth]);
 
@@ -1197,6 +1618,7 @@ export default function App() {
     setFilterPriority('all');
     setFilterCategory('all');
     setFilterSubcategory('all');
+    setFilterNeedsDetails(false);
     setSortBy('dueAsc');
     setRecPeriodFilter('all');
     setRecCustomOnly(false);
@@ -1263,6 +1685,12 @@ export default function App() {
             </div>
             {[
               {
+                id: 'myday' as AppView,
+                label: 'Fokus Hari Ini',
+                icon: <Sun className="w-4 h-4" />,
+                count: stats.todayFocus,
+              },
+              {
                 id: 'tasks' as AppView,
                 label: 'Daftar Tugas',
                 icon: <ClipboardList className="w-4 h-4" />,
@@ -1276,7 +1704,7 @@ export default function App() {
               },
               {
                 id: 'history' as AppView,
-                label: 'Riwayat & Log',
+                label: 'Riwayat & Analitik',
                 icon: <History className="w-4 h-4" />,
                 count: stats.completed,
               },
@@ -1467,9 +1895,20 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => setTemplateModalOpen(true)}
+                title="Template Tugas & Checklist"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+              >
+                <BookMarked className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <span className="hidden md:inline">Template</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   setEditingTaskId(null);
                   setPrefillDate(null);
+                  setTaskPrefillDraft(null);
                   setTaskModalOpen(true);
                 }}
                 className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
@@ -1594,9 +2033,41 @@ export default function App() {
               </section>
             )}
 
+            {/* VIEW 0: MY DAY / FOKUS HARI INI */}
+            {currentView === 'myday' && (
+              <MyDayView
+                tasks={tasks}
+                completedHistory={completedHistory}
+                categories={settings.categories}
+                templates={settings.notificationTemplates}
+                pinned={Boolean(settings.pinnedHeaders.myday)}
+                onTogglePin={() => toggleViewPin('myday')}
+                onQuickCreate={handleQuickCreate}
+                onOpenFullModal={handleOpenFullModalFromQuick}
+                onToggleComplete={handleToggleTaskComplete}
+                onEditTask={(id) => {
+                  setEditingTaskId(id);
+                  setPrefillDate(null);
+                  setTaskPrefillDraft(null);
+                  setTaskModalOpen(true);
+                }}
+                onMoveToTomorrow={handleMoveToTomorrow}
+                onMarkDetailsReady={handleMarkDetailsReady}
+              />
+            )}
+
             {/* VIEW 1: TASK LIST */}
             {currentView === 'tasks' && (
               <section className="space-y-3">
+                {/* Inline Quick Add Bar */}
+                <QuickAddBar
+                  variant="inline"
+                  defaultDatePreset="today"
+                  categories={settings.categories}
+                  onQuickCreate={handleQuickCreate}
+                  onOpenFullModal={handleOpenFullModalFromQuick}
+                />
+
                 {/* Filter Bar */}
                 <div
                   className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2.5 ${
@@ -1662,6 +2133,22 @@ export default function App() {
                         }`}
                       >
                         Kustom
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterNeedsDetails((v) => !v);
+                          setTaskPage(1);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          filterNeedsDetails
+                            ? 'bg-amber-600 border-amber-600 text-white'
+                            : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'
+                        }`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        Input Cepat ({stats.inboxCount})
                       </button>
                     </div>
 
@@ -1816,6 +2303,7 @@ export default function App() {
                         onEdit={(id) => {
                           setEditingTaskId(id);
                           setPrefillDate(null);
+                          setTaskPrefillDraft(null);
                           setTaskModalOpen(true);
                         }}
                         onDelete={handleDeleteTask}
@@ -1823,6 +2311,7 @@ export default function App() {
                         onAddSubtask={handleAddSubtask}
                         onDeleteSubtask={handleDeleteSubtask}
                         onSyncCalendar={handleSyncTaskToCalendar}
+                        onSaveAsTemplate={handleSaveAsTemplate}
                       />
                     ))}
                   </div>
@@ -1882,11 +2371,13 @@ export default function App() {
                 onAddTaskForDate={(ds) => {
                   setEditingTaskId(null);
                   setPrefillDate(ds);
+                  setTaskPrefillDraft(null);
                   setTaskModalOpen(true);
                 }}
                 onEditTask={(id) => {
                   setEditingTaskId(id);
                   setPrefillDate(null);
+                  setTaskPrefillDraft(null);
                   setTaskModalOpen(true);
                 }}
                 onToggleComplete={handleToggleTaskComplete}
@@ -1904,6 +2395,7 @@ export default function App() {
               <HistoryView
                 completedHistory={completedHistory}
                 activityLogs={activityLogs}
+                categories={settings.categories}
                 searchQuery={searchQuery}
                 pinned={settings.pinnedHeaders.history}
                 onTogglePin={() => toggleViewPin('history')}
@@ -2140,6 +2632,9 @@ export default function App() {
                 onUpdateSettings={handleUpdateSettings}
                 onRequestPushPermission={handleRequestPushPermission}
                 onTestUrgentPush={handleTestUrgentPush}
+                bgPushStatus={bgPushStatus}
+                onActivateBackgroundPush={handleActivateBackgroundPush}
+                onOpenTemplateModal={() => setTemplateModalOpen(true)}
                 onOpenExportPreview={(type, title, scope, author) =>
                   setExportPreview({ open: true, type, title, scope, author })
                 }
@@ -2252,10 +2747,47 @@ export default function App() {
         open={taskModalOpen}
         editingTask={editingTask}
         prefillDate={prefillDate}
+        prefillDraft={taskPrefillDraft}
         categories={settings.categories}
         templates={settings.notificationTemplates}
-        onClose={() => setTaskModalOpen(false)}
+        onClose={() => {
+          setTaskModalOpen(false);
+          setTaskPrefillDraft(null);
+        }}
         onSave={handleSaveTask}
+      />
+
+      <QuickAddBar
+        variant="sheet"
+        open={quickSheetOpen}
+        onClose={() => setQuickSheetOpen(false)}
+        initialText={quickSheetInitial.title}
+        initialDescription={quickSheetInitial.description}
+        defaultDatePreset="today"
+        categories={settings.categories}
+        onQuickCreate={handleQuickCreate}
+        onOpenFullModal={handleOpenFullModalFromQuick}
+      />
+
+      <TemplateModal
+        open={templateModalOpen}
+        templates={settings.taskTemplates || []}
+        categories={settings.categories}
+        onClose={() => setTemplateModalOpen(false)}
+        onUseTemplateInstant={handleUseTemplateInstant}
+        onUseTemplateInEditor={handleUseTemplateInEditor}
+        onSaveTemplate={(tpl) => {
+          handleUpdateSettings({
+            taskTemplates: [tpl, ...(settings.taskTemplates || [])].slice(0, 50),
+          });
+          showToast('Template Disimpan', tpl.name, 'success');
+        }}
+        onDeleteTemplate={(tplId) => {
+          handleUpdateSettings({
+            taskTemplates: (settings.taskTemplates || []).filter((t) => t.id !== tplId),
+          });
+          showToast('Template Dihapus', '', 'info');
+        }}
       />
 
       <NotificationCenterModal
@@ -2313,8 +2845,22 @@ export default function App() {
 
       <OfflineIndicator />
 
+      {/* Mobile Floating Action Button (Thumb Zone Quick Capture) */}
+      <button
+        type="button"
+        onClick={() => {
+          setQuickSheetInitial({ title: '', description: '' });
+          setQuickSheetOpen(true);
+        }}
+        aria-label="Catat Tugas Cepat"
+        className="fixed bottom-5 right-5 z-40 lg:hidden inline-flex items-center gap-2 px-4 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold shadow-xl transition-all cursor-pointer"
+      >
+        <Zap className="w-4.5 h-4.5" />
+        <span>Catat Cepat</span>
+      </button>
+
       {/* Toasts */}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
+      <div className="fixed bottom-20 lg:bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
         {toasts.map((t) => (
           <div
             key={t.id}

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Bell,
+  BookMarked,
   Calendar,
   Cloud,
   Database,
@@ -14,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Smartphone,
   Tag,
   Trash2,
   Upload,
@@ -67,6 +69,14 @@ interface SettingsViewProps {
   onUpdateSettings: (partial: Partial<WorkspaceSettings>) => void;
   onRequestPushPermission: () => void;
   onTestUrgentPush: () => void;
+  bgPushStatus?: {
+    periodicSyncRegistered: boolean;
+    fcmSupported: boolean;
+    fcmToken: string | null;
+    error?: string;
+  } | null;
+  onActivateBackgroundPush: () => void;
+  onOpenTemplateModal: () => void;
   onOpenExportPreview: (
     type: 'excel' | 'pdf',
     title: string,
@@ -115,6 +125,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateSettings,
   onRequestPushPermission,
   onTestUrgentPush,
+  bgPushStatus,
+  onActivateBackgroundPush,
+  onOpenTemplateModal,
   onOpenExportPreview,
   onDownloadExcelTemplate,
   onImportExcelFile,
@@ -359,6 +372,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* TAB 3: CATEGORIES */}
         {activeTab === 'categories' && (
           <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <BookMarked className="w-4 h-4 text-indigo-600" />
+                  Template Tugas & Checklist Berulang ({settings.taskTemplates?.length || 0})
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Kelola daftar checklist siap pakai agar tugas rutin dapat dibuat dalam 1 klik.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenTemplateModal}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                <BookMarked className="w-3.5 h-3.5" />
+                Kelola Template
+              </button>
+            </div>
+
             <div className="flex flex-wrap items-center gap-2.5">
               <input
                 type="text"
@@ -576,6 +609,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
                 <span>Bunyikan nada lembut (chime) saat notifikasi muncul</span>
               </label>
+            </div>
+
+            {/* Background Push & FCM Registration */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <Smartphone className="w-4 h-4 text-indigo-600" />
+                    Background Push Notifikasi (Service Worker & FCM)
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Daftarkan Service Worker Periodic Sync & perangkat Firebase Cloud Messaging (FCM) agar pengingat tetap aktif dengan tombol aksi <strong>Tandai Selesai</strong> & <strong>Tunda 15m</strong>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onActivateBackgroundPush}
+                  className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shrink-0"
+                >
+                  Aktifkan Background Push & FCM
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Izin OS / Browser</div>
+                  <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                    {pushPermission === 'granted'
+                      ? 'Diizinkan'
+                      : pushPermission === 'denied'
+                      ? 'Diblokir'
+                      : 'Belum Diminta'}
+                  </div>
+                </div>
+                <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Periodic Sync SW</div>
+                  <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                    {bgPushStatus?.periodicSyncRegistered
+                      ? 'Terdaftar (15m)'
+                      : 'Mode Fallback Aktif'}
+                  </div>
+                </div>
+                <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Token Perangkat FCM</div>
+                  <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5 truncate">
+                    {settings.fcmToken || bgPushStatus?.fcmToken
+                      ? `Aktif (${(settings.fcmToken || bgPushStatus?.fcmToken || '').slice(0, 12)}...)`
+                      : 'Belum terdaftar'}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  Web Push VAPID Public Key Firebase (Opsional untuk FCM Server Push)
+                </label>
+                <input
+                  type="text"
+                  value={settings.fcmVapidKey || ''}
+                  onChange={(e) => onUpdateSettings({ fcmVapidKey: e.target.value.trim() })}
+                  placeholder="Tempel public VAPID key dari Firebase Console → Cloud Messaging → Web Push certificates..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 font-mono"
+                />
+                {bgPushStatus?.error && (
+                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
+                    {bgPushStatus.error}
+                  </p>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">

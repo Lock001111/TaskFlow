@@ -52,8 +52,41 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Tambah Tugas Cepat',
+              short_name: 'Tugas Cepat',
+              description: 'Catat tugas baru atau pengingat secara instan',
+              url: `${basePath}?action=quick-add`,
+              icons: [{src: `${basePath}pwa-192x192.png`, sizes: '192x192', type: 'image/png'}],
+            },
+            {
+              name: 'Fokus Hari Ini',
+              short_name: 'Hari Ini',
+              description: 'Lihat daftar fokus tugas hari ini',
+              url: `${basePath}?view=myday`,
+              icons: [{src: `${basePath}pwa-192x192.png`, sizes: '192x192', type: 'image/png'}],
+            },
+            {
+              name: 'Kalender Jadwal',
+              short_name: 'Kalender',
+              description: 'Buka kalender bulanan dan Google Calendar',
+              url: `${basePath}?view=calendar`,
+              icons: [{src: `${basePath}pwa-192x192.png`, sizes: '192x192', type: 'image/png'}],
+            },
+          ],
+          share_target: {
+            action: `${basePath}?action=share`,
+            method: 'GET',
+            params: {
+              title: 'title',
+              text: 'text',
+              url: 'url',
+            },
+          },
         },
         workbox: {
+          importScripts: [`${basePath}sw-push.js`],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [

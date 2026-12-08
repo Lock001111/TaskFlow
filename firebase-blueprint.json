@@ -36,6 +36,16 @@
         "pinnedHeaders": {
           "type": "object"
         },
+        "taskTemplates": {
+          "type": "array"
+        },
+        "fcmEnabled": {
+          "type": "boolean"
+        },
+        "fcmVapidKey": {
+          "type": "string",
+          "maxLength": 256
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -138,6 +148,9 @@
         "completedAt": {
           "type": "string",
           "maxLength": 40
+        },
+        "needsDetails": {
+          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
@@ -265,6 +278,44 @@
         }
       },
       "required": ["id", "ownerId", "timestamp", "action", "description", "createdAt"]
+    },
+    "PushDevice": {
+      "title": "PushDevice",
+      "description": "Registered browser/device FCM push notification token for background alerts",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "token": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 512
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "token", "platform", "enabled", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -283,6 +334,10 @@
     "/users/{userId}/activityLogs/{logId}": {
       "schema": { "$ref": "#/entities/ActivityLogItem" },
       "description": "User activity log stream"
+    },
+    "/users/{userId}/pushDevices/{deviceId}": {
+      "schema": { "$ref": "#/entities/PushDevice" },
+      "description": "User registered FCM push notification devices"
     }
   }
 }

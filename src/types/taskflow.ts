@@ -3,7 +3,7 @@ export type RecurrenceType = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly' 
 export type CustomIntervalUnit = 'days' | 'weeks' | 'months' | 'years';
 export type TaskStatus = 'active' | 'completed';
 export type ThemeMode = 'light' | 'dark';
-export type AppView = 'tasks' | 'calendar' | 'history' | 'settings';
+export type AppView = 'myday' | 'tasks' | 'calendar' | 'history' | 'settings';
 export type SettingsTab = 'sync' | 'calendar' | 'categories' | 'notifications' | 'export' | 'backup';
 
 export const MAX_TITLE_LEN = 300;
@@ -46,9 +46,27 @@ export interface TaskItem {
   cycleCount: number;
   googleCalendarEventId?: string;
   googleCalendarId?: string;
+  needsDetails?: boolean;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+}
+
+export interface TaskTemplate {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  subcategory: string;
+  priority: Priority;
+  hasDeadline: boolean;
+  defaultTime: string;
+  recurrence: RecurrenceType;
+  customIntervalValue: number;
+  customIntervalUnit: CustomIntervalUnit;
+  autoRegenerate: boolean;
+  notifyOffsets: string[];
+  subtasks: string[];
 }
 
 export interface CategoryGroup {
@@ -110,6 +128,7 @@ export interface InAppNotification {
 }
 
 export interface PinnedHeaders {
+  myday: boolean;
   tasks: boolean;
   calendar: boolean;
   history: boolean;
@@ -120,9 +139,14 @@ export interface WorkspaceSettings {
   theme: ThemeMode;
   soundEnabled: boolean;
   pushEnabled: boolean;
+  fcmEnabled: boolean;
+  fcmVapidKey?: string;
+  fcmToken?: string;
+  fcmDeviceId?: string;
   lastSyncAt: string | null;
   categories: CategoryGroup[];
   notificationTemplates: NotificationTemplate[];
+  taskTemplates: TaskTemplate[];
   selectedCalendarIds: string[];
   targetCalendarId: string;
   autoBackupEnabled: boolean;
@@ -197,4 +221,55 @@ export const DEFAULT_NOTIF_TEMPLATES: NotificationTemplate[] = [
   { id: 'nt_1h', key: '1h', label: '1 Jam Sebelum', unit: 'hours', value: 1, enabled: true, defaultChecked: false, system: true },
   { id: 'nt_30m', key: '30m', label: '30 Menit Sebelum', unit: 'minutes', value: 30, enabled: true, defaultChecked: false, system: true },
   { id: 'nt_0', key: 'on_time', label: 'Tepat Waktu (Hari-H)', unit: 'minutes', value: 0, enabled: true, defaultChecked: true, system: true },
+];
+
+export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [
+  {
+    id: 'tpl_monthly_bills',
+    name: 'Review Tagihan & Keuangan Bulanan',
+    description: 'Checklist rutin pembayaran dan rekonsiliasi tagihan bulanan.',
+    category: 'Keuangan',
+    subcategory: 'Tagihan',
+    priority: 'high',
+    hasDeadline: true,
+    defaultTime: '09:00',
+    recurrence: 'monthly',
+    customIntervalValue: 1,
+    customIntervalUnit: 'months',
+    autoRegenerate: true,
+    notifyOffsets: ['H-2', 'H-1', 'on_time'],
+    subtasks: ['Cek mutasi rekening', 'Bayar listrik, air & internet', 'Arsip bukti pembayaran'],
+  },
+  {
+    id: 'tpl_meeting_prep',
+    name: 'Checklist Persiapan Rapat Klien',
+    description: 'Persiapan materi presentasi, konfirmasi jadwal, dan rangkuman hasil rapat.',
+    category: 'Kerja',
+    subcategory: 'Meeting',
+    priority: 'high',
+    hasDeadline: true,
+    defaultTime: '10:00',
+    recurrence: 'none',
+    customIntervalValue: 1,
+    customIntervalUnit: 'days',
+    autoRegenerate: false,
+    notifyOffsets: ['H-1', '1h', 'on_time'],
+    subtasks: ['Siapkan agenda & slide materi', 'Kirim pengingat peserta', 'Catat & kirim notulen rapat'],
+  },
+  {
+    id: 'tpl_trip_prep',
+    name: 'Persiapan Perjalanan / Dinas',
+    description: 'Pastikan seluruh dokumen, perlengkapan, dan keamanan rumah siap sebelum berangkat.',
+    category: 'Pribadi',
+    subcategory: 'Rumah',
+    priority: 'medium',
+    hasDeadline: true,
+    defaultTime: '07:00',
+    recurrence: 'none',
+    customIntervalValue: 1,
+    customIntervalUnit: 'days',
+    autoRegenerate: false,
+    notifyOffsets: ['H-2', 'H-1', 'on_time'],
+    subtasks: ['Cek tiket, hotel & KTP/paspor', 'Siapkan laptop & charger', 'Matikan keran air & cabut listrik'],
+  },
 ];

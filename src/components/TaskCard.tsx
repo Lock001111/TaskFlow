@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  BookmarkPlus,
   CalendarCheck,
   CalendarPlus,
   Check,
   Clock,
   Pencil,
   Repeat,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -35,6 +37,7 @@ interface TaskCardProps {
   onAddSubtask: (taskId: string, title: string) => void;
   onDeleteSubtask: (taskId: string, subId: string) => void;
   onSyncCalendar: (task: TaskItem) => void;
+  onSaveAsTemplate?: (task: TaskItem) => void;
 }
 
 export const TaskCard: React.FC<TaskCardProps> = ({
@@ -49,6 +52,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   onAddSubtask,
   onDeleteSubtask,
   onSyncCalendar,
+  onSaveAsTemplate,
 }) => {
   const [quickSub, setQuickSub] = useState('');
   const prio = getPriorityMeta(task.priority);
@@ -132,6 +136,16 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   <AlertTriangle className="w-3 h-3" />
                   Mendesak / Terlambat
                 </span>
+              )}
+              {task.needsDetails && task.status === 'active' && (
+                <button
+                  type="button"
+                  onClick={() => onEdit(task.id)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  Input Cepat · Lengkapi
+                </button>
               )}
             </div>
 
@@ -230,6 +244,16 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
               >
                 <Pencil className="w-4 h-4" />
+              </button>
+            )}
+            {onSaveAsTemplate && (
+              <button
+                type="button"
+                onClick={() => onSaveAsTemplate(task)}
+                title="Jadikan template tugas"
+                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              >
+                <BookmarkPlus className="w-4 h-4" />
               </button>
             )}
             <button

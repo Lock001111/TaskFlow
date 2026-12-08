@@ -19,6 +19,7 @@ interface TaskModalProps {
   open: boolean;
   editingTask: TaskItem | null;
   prefillDate: string | null;
+  prefillDraft?: Partial<TaskItem> | null;
   categories: CategoryGroup[];
   templates: NotificationTemplate[];
   onClose: () => void;
@@ -29,6 +30,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   open,
   editingTask,
   prefillDate,
+  prefillDraft,
   categories,
   templates,
   onClose,
@@ -79,6 +81,32 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setNotifyOffsets([...(editingTask.notifyOffsets || [])]);
       setCustomNotifs([...(editingTask.customNotifs || [])]);
       setSubtasks(JSON.parse(JSON.stringify(editingTask.subtasks || [])));
+    } else if (prefillDraft) {
+      setTitle(prefillDraft.title || '');
+      setDescription(prefillDraft.description || '');
+      setCategory(prefillDraft.category || categories[0]?.name || 'Umum');
+      setSubcategory(prefillDraft.subcategory || '');
+      setPriority(prefillDraft.priority || 'medium');
+      const hasDl = prefillDraft.hasDeadline !== false;
+      setHasDeadline(hasDl);
+      setDueDate(prefillDraft.dueDate || prefillDate || toDateStr(new Date()));
+      setDueTime(prefillDraft.dueTime || '09:00');
+      setRecurrence(prefillDraft.recurrence || 'none');
+      setCustomVal(prefillDraft.customIntervalValue || 2);
+      setCustomUnit(prefillDraft.customIntervalUnit || 'weeks');
+      setAutoRegenerate(prefillDraft.autoRegenerate !== false);
+      setResetSubtasksOnRepeat(prefillDraft.resetSubtasksOnRepeat !== false);
+      setNotifyOffsets(
+        prefillDraft.notifyOffsets && prefillDraft.notifyOffsets.length > 0
+          ? [...prefillDraft.notifyOffsets]
+          : templates.filter((t) => t.enabled && t.defaultChecked).map((t) => t.key)
+      );
+      setCustomNotifs([...(prefillDraft.customNotifs || [])]);
+      setSubtasks(
+        prefillDraft.subtasks
+          ? JSON.parse(JSON.stringify(prefillDraft.subtasks))
+          : []
+      );
     } else {
       setTitle('');
       setDescription('');
@@ -97,7 +125,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setCustomNotifs([]);
       setSubtasks([]);
     }
-  }, [open, editingTask, prefillDate, categories, templates]);
+  }, [open, editingTask, prefillDate, prefillDraft, categories, templates]);
 
   if (!open) return null;
 
@@ -178,6 +206,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         notifyOffsets: hasDeadline ? notifyOffsets : [],
         customNotifs: hasDeadline ? customNotifs : [],
         subtasks: subtasks.slice(0, MAX_SUBTASKS),
+        needsDetails: false,
         googleCalendarEventId: editingTask?.googleCalendarEventId,
         googleCalendarId: editingTask?.googleCalendarId,
       },

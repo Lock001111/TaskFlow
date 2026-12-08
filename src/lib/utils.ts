@@ -15,6 +15,12 @@ export function toDateStr(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+export function addDays(date: Date, days: number): Date {
+  const next = new Date(date.getTime());
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
 export function hasValidDeadline(t: Pick<TaskItem, 'hasDeadline' | 'dueDate'> | null | undefined): boolean {
   return Boolean(t && t.hasDeadline !== false && t.dueDate);
 }

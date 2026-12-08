@@ -1,6 +1,7 @@
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_NOTIF_TEMPLATES,
+  DEFAULT_TASK_TEMPLATES,
   type InternalBackupEntry,
   type PersistedAppPayload,
   type WorkspaceSettings,
@@ -75,9 +76,14 @@ export function createDefaultSettings(): WorkspaceSettings {
     theme: prefersDark ? 'dark' : 'light',
     soundEnabled: true,
     pushEnabled: true,
+    fcmEnabled: false,
+    fcmVapidKey: '',
+    fcmToken: '',
+    fcmDeviceId: '',
     lastSyncAt: null,
     categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
     notificationTemplates: JSON.parse(JSON.stringify(DEFAULT_NOTIF_TEMPLATES)),
+    taskTemplates: JSON.parse(JSON.stringify(DEFAULT_TASK_TEMPLATES)),
     selectedCalendarIds: ['primary'],
     targetCalendarId: 'primary',
     autoBackupEnabled: false,
@@ -85,7 +91,7 @@ export function createDefaultSettings(): WorkspaceSettings {
     autoBackupWriteLocal: true,
     lastAutoBackupAt: null,
     backupFolderName: '',
-    pinnedHeaders: { tasks: false, calendar: false, history: false, settings: false },
+    pinnedHeaders: { myday: false, tasks: false, calendar: false, history: false, settings: false },
   };
 }
 
@@ -181,6 +187,9 @@ export async function loadLocalState(): Promise<{
       notificationTemplates: saved.settings?.notificationTemplates?.length
         ? saved.settings.notificationTemplates
         : defSettings.notificationTemplates,
+      taskTemplates: saved.settings?.taskTemplates?.length
+        ? saved.settings.taskTemplates
+        : defSettings.taskTemplates,
       pinnedHeaders: { ...defSettings.pinnedHeaders, ...(saved.settings?.pinnedHeaders || {}) },
     };
   }

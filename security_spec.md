@@ -1,8 +1,8 @@
 # Security Specification: TaskFlow Pro Firestore Rules
 
 ## 1. Data Invariants
-1. Every document under `/users/{userId}` and its subcollections (`tasks`, `completedHistory`, `activityLogs`) belongs strictly to the authenticated, email-verified user matching `userId == request.auth.uid` and `ownerId == request.auth.uid`.
-2. A subcollection document (`tasks`, `completedHistory`, `activityLogs`) cannot be created or updated unless the parent `/users/{userId}` workspace document exists and is owned by `request.auth.uid`.
+1. Every document under `/users/{userId}` and its subcollections (`tasks`, `completedHistory`, `activityLogs`, `pushDevices`) belongs strictly to the authenticated, email-verified user matching `userId == request.auth.uid` and `ownerId == request.auth.uid`.
+2. A subcollection document (`tasks`, `completedHistory`, `activityLogs`, `pushDevices`) cannot be created or updated unless the parent `/users/{userId}` workspace document exists and is owned by `request.auth.uid`.
 3. `createdAt` and `ownerId` are immutable once created, and timestamps (`createdAt`, `updatedAt`) must strictly equal `request.time`.
 4. All document IDs (`userId`, `taskId`, `historyId`, `logId`) must match `^[a-zA-Z0-9_\-]+$` and be at most 128 characters.
 5. No shadow/ghost keys are permitted on create (`hasOnly`) or update (`affectedKeys().hasOnly()`).

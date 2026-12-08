@@ -59,6 +59,7 @@ function sanitizeTaskForCreate(task: TaskItem, userId: string) {
     googleCalendarEventId: (task.googleCalendarEventId || '').slice(0, 256),
     googleCalendarId: (task.googleCalendarId || '').slice(0, 256),
     completedAt: task.completedAt ? task.completedAt.slice(0, 40) : null,
+    needsDetails: Boolean(task.needsDetails),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -84,11 +85,15 @@ export async function ensureWorkspaceDoc(
         theme: settings.theme === 'dark' ? 'dark' : 'light',
         soundEnabled: settings.soundEnabled !== false,
         pushEnabled: settings.pushEnabled !== false,
+        fcmEnabled: Boolean(settings.fcmEnabled),
+        fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
         categories: (settings.categories || []).slice(0, 50),
         notificationTemplates: (settings.notificationTemplates || []).slice(0, 40),
+        taskTemplates: (settings.taskTemplates || []).slice(0, 30),
         selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
         targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
         pinnedHeaders: settings.pinnedHeaders || {
+          myday: false,
           tasks: false,
           calendar: false,
           history: false,
@@ -115,11 +120,15 @@ export async function syncWorkspaceSettingsToCloud(
       theme: settings.theme === 'dark' ? 'dark' : 'light',
       soundEnabled: settings.soundEnabled !== false,
       pushEnabled: settings.pushEnabled !== false,
+      fcmEnabled: Boolean(settings.fcmEnabled),
+      fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
       categories: (settings.categories || []).slice(0, 50),
       notificationTemplates: (settings.notificationTemplates || []).slice(0, 40),
+      taskTemplates: (settings.taskTemplates || []).slice(0, 30),
       selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
       targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
       pinnedHeaders: settings.pinnedHeaders || {
+        myday: false,
         tasks: false,
         calendar: false,
         history: false,
@@ -169,6 +178,7 @@ export async function updateTaskDetailsInCloud(userId: string, task: TaskItem): 
         done: Boolean(s.done),
         completedAt: s.completedAt || null,
       })),
+      needsDetails: Boolean(task.needsDetails),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -193,6 +203,7 @@ export async function updateTaskCycleOrCompleteInCloud(
         done: Boolean(s.done),
         completedAt: s.completedAt || null,
       })),
+      needsDetails: Boolean(task.needsDetails),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -291,6 +302,40 @@ export async function addActivityLogToCloud(
   }
 }
 
+export async function registerPushDeviceInCloud(
+  userId: string,
+  deviceId: string,
+  token: string,
+  platform: string
+): Promise<void> {
+  const safeDeviceId = deviceId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128) || 'web_device';
+  const path = `users/${userId}/pushDevices/${safeDeviceId}`;
+  const ref = doc(db, 'users', userId, 'pushDevices', safeDeviceId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        id: safeDeviceId,
+        ownerId: userId,
+        token: token.slice(0, 512),
+        platform: platform.slice(0, 40) || 'web',
+        enabled: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        token: token.slice(0, 512),
+        platform: platform.slice(0, 40) || 'web',
+        enabled: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 export async function migrateLocalDataToCloud(
   userId: string,
   localTasks: TaskItem[],
@@ -354,10 +399,13 @@ export function subscribeToUserCloudData(
           theme: d.theme === 'dark' ? 'dark' : 'light',
           soundEnabled: d.soundEnabled !== false,
           pushEnabled: d.pushEnabled !== false,
+          fcmEnabled: Boolean(d.fcmEnabled),
+          fcmVapidKey: typeof d.fcmVapidKey === 'string' ? d.fcmVapidKey : undefined,
           categories: Array.isArray(d.categories) ? d.categories : undefined,
           notificationTemplates: Array.isArray(d.notificationTemplates)
             ? d.notificationTemplates
             : undefined,
+          taskTemplates: Array.isArray(d.taskTemplates) ? d.taskTemplates : undefined,
           selectedCalendarIds: Array.isArray(d.selectedCalendarIds)
             ? d.selectedCalendarIds
             : undefined,
@@ -404,6 +452,7 @@ export function subscribeToUserCloudData(
             cycleCount: d.cycleCount || 1,
             googleCalendarEventId: d.googleCalendarEventId || undefined,
             googleCalendarId: d.googleCalendarId || undefined,
+            needsDetails: Boolean(d.needsDetails),
             completedAt: d.completedAt ?? null,
             createdAt: fromFirestoreTime(d.createdAt, nowIso),
             updatedAt: fromFirestoreTime(d.updatedAt, nowIso),

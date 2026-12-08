@@ -33,9 +33,9 @@ service cloud.firestore {
     function isValidUserWorkspace(data, userId) {
       return data.keys().hasAll(['ownerId', 'theme', 'soundEnabled', 'categories', 'notificationTemplates', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
-          'ownerId', 'theme', 'soundEnabled', 'pushEnabled', 'categories',
-          'notificationTemplates', 'selectedCalendarIds', 'targetCalendarId',
-          'pinnedHeaders', 'createdAt', 'updatedAt'
+          'ownerId', 'theme', 'soundEnabled', 'pushEnabled', 'fcmEnabled', 'fcmVapidKey',
+          'categories', 'notificationTemplates', 'taskTemplates', 'selectedCalendarIds',
+          'targetCalendarId', 'pinnedHeaders', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
         data.ownerId == userId &&
@@ -43,10 +43,13 @@ service cloud.firestore {
         data.theme is string && data.theme in ['light', 'dark'] &&
         data.soundEnabled is bool &&
         (!('pushEnabled' in data) || data.pushEnabled is bool) &&
+        (!('fcmEnabled' in data) || data.fcmEnabled is bool) &&
+        (!('fcmVapidKey' in data) || (data.fcmVapidKey is string && data.fcmVapidKey.size() <= 256)) &&
         data.categories is list && data.categories.size() <= 50 &&
         (data.categories.size() == 0 || data.categories[0] is map) &&
         data.notificationTemplates is list && data.notificationTemplates.size() <= 40 &&
         (data.notificationTemplates.size() == 0 || data.notificationTemplates[0] is map) &&
+        (!('taskTemplates' in data) || (data.taskTemplates is list && data.taskTemplates.size() <= 30 && (data.taskTemplates.size() == 0 || data.taskTemplates[0] is map))) &&
         (!('selectedCalendarIds' in data) || (data.selectedCalendarIds is list && data.selectedCalendarIds.size() <= 30 && (data.selectedCalendarIds.size() == 0 || data.selectedCalendarIds[0] is string))) &&
         (!('targetCalendarId' in data) || (data.targetCalendarId is string && data.targetCalendarId.size() <= 256)) &&
         (!('pinnedHeaders' in data) || data.pinnedHeaders is map) &&
@@ -64,7 +67,8 @@ service cloud.firestore {
           'hasDeadline', 'dueDate', 'dueTime', 'recurrence', 'customIntervalValue',
           'customIntervalUnit', 'autoRegenerate', 'resetSubtasksOnRepeat',
           'notifyOffsets', 'customNotifs', 'subtasks', 'status', 'cycleCount',
-          'googleCalendarEventId', 'googleCalendarId', 'completedAt', 'createdAt', 'updatedAt'
+          'googleCalendarEventId', 'googleCalendarId', 'completedAt', 'needsDetails',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) && data.id == taskId &&
         isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
@@ -89,6 +93,7 @@ service cloud.firestore {
         (!('googleCalendarEventId' in data) || (data.googleCalendarEventId is string && data.googleCalendarEventId.size() <= 256)) &&
         (!('googleCalendarId' in data) || (data.googleCalendarId is string && data.googleCalendarId.size() <= 256)) &&
         (!('completedAt' in data) || data.completedAt == null || (data.completedAt is string && data.completedAt.size() <= 40)) &&
+        (!('needsDetails' in data) || data.needsDetails is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -136,6 +141,18 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidPushDevice(data, userId, deviceId) {
+      return data.keys().hasAll(['id', 'ownerId', 'token', 'platform', 'enabled', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'token', 'platform', 'enabled', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) && data.id == deviceId &&
+        isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.token is string && data.token.size() >= 10 && data.token.size() <= 512 &&
+        data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 40 &&
+        data.enabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -149,9 +166,9 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'theme', 'soundEnabled', 'pushEnabled', 'categories',
-          'notificationTemplates', 'selectedCalendarIds', 'targetCalendarId',
-          'pinnedHeaders', 'updatedAt'
+          'theme', 'soundEnabled', 'pushEnabled', 'fcmEnabled', 'fcmVapidKey',
+          'categories', 'notificationTemplates', 'taskTemplates',
+          'selectedCalendarIds', 'targetCalendarId', 'pinnedHeaders', 'updatedAt'
         ]);
       allow delete: if false;
 
@@ -171,16 +188,16 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           parentWorkspaceOwned(userId) && (
-            // Action 1: Edit active task details or subtasks
+            // Action 1: Edit active task details, subtasks, or needsDetails flag
             (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'category', 'subcategory', 'priority',
               'hasDeadline', 'dueDate', 'dueTime', 'recurrence', 'customIntervalValue',
               'customIntervalUnit', 'autoRegenerate', 'resetSubtasksOnRepeat',
-              'notifyOffsets', 'customNotifs', 'subtasks', 'updatedAt'
+              'notifyOffsets', 'customNotifs', 'subtasks', 'needsDetails', 'updatedAt'
             ])) ||
             // Action 2: Complete or regenerate active task cycle
             (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'completedAt', 'dueDate', 'cycleCount', 'subtasks', 'updatedAt'
+              'status', 'completedAt', 'dueDate', 'cycleCount', 'subtasks', 'needsDetails', 'updatedAt'
             ])) ||
             // Action 3: Link or unlink Google Calendar event on active task
             (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -221,6 +238,28 @@ service cloud.firestore {
           parentWorkspaceOwned(userId);
         allow update: if false;
         allow delete: if isValidId(userId) && isValidId(logId) && isOwner(userId) &&
+          existing().ownerId == request.auth.uid &&
+          parentWorkspaceOwned(userId);
+      }
+
+      match /pushDevices/{deviceId} {
+        allow get: if isValidId(userId) && isValidId(deviceId) && isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(deviceId) && isOwner(userId) &&
+          isValidPushDevice(incoming(), userId, deviceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceOwned(userId);
+        allow update: if isValidId(userId) && isValidId(deviceId) && isOwner(userId) &&
+          isValidPushDevice(incoming(), userId, deviceId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceOwned(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['token', 'platform', 'enabled', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(deviceId) && isOwner(userId) &&
           existing().ownerId == request.auth.uid &&
           parentWorkspaceOwned(userId);
       }

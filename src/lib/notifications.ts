@@ -1,4 +1,6 @@
+import { getMessaging, getToken, isSupported as isMessagingSupported, onMessage } from 'firebase/messaging';
 import type { InAppNotification, NotificationTemplate, TaskItem } from '../types/taskflow';
+import { app } from './firebase';
 import {
   formatDisplayDate,
   getTaskTriggerList,
@@ -20,18 +22,29 @@ export async function dispatchSystemPushNotification(
   title: string,
   body: string,
   tag: string,
-  urgent = false
+  urgent = false,
+  taskId?: string
 ): Promise<boolean> {
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
 
   const baseUrl = import.meta.env.BASE_URL || '/';
-  const options: NotificationOptions = {
+  const options: NotificationOptions & {
+    actions?: { action: string; title: string }[];
+    data?: Record<string, unknown>;
+  } = {
     body,
     icon: `${baseUrl}pwa-192x192.png`,
     badge: `${baseUrl}pwa-192x192.png`,
     tag,
     requireInteraction: urgent,
+    data: { taskId: taskId || '', urgent },
+    actions: taskId
+      ? [
+          { action: 'complete', title: 'Tandai Selesai' },
+          { action: 'snooze', title: 'Tunda 15m' },
+        ]
+      : undefined,
   };
 
   try {
@@ -46,11 +59,115 @@ export async function dispatchSystemPushNotification(
     return true;
   } catch {
     try {
-      new Notification(title, options);
+      new Notification(title, { body, icon: options.icon, tag, requireInteraction: urgent });
       return true;
     } catch {
       return false;
     }
+  }
+}
+
+export interface BackgroundPushRegistrationResult {
+  permission: NotificationPermission | 'unsupported';
+  periodicSyncRegistered: boolean;
+  fcmSupported: boolean;
+  fcmToken: string | null;
+  error?: string;
+}
+
+export async function registerBackgroundPushAndFcm(
+  vapidKey?: string
+): Promise<BackgroundPushRegistrationResult> {
+  const permission = await requestPushNotificationPermission();
+  if (permission !== 'granted') {
+    return {
+      permission,
+      periodicSyncRegistered: false,
+      fcmSupported: false,
+      fcmToken: null,
+      error: permission === 'denied' ? 'Izin notifikasi ditolak di browser.' : undefined,
+    };
+  }
+
+  let periodicSyncRegistered = false;
+  let swReg: ServiceWorkerRegistration | undefined;
+  if ('serviceWorker' in navigator) {
+    try {
+      swReg = await navigator.serviceWorker.ready;
+      const periodicSync = (
+        swReg as ServiceWorkerRegistration & {
+          periodicSync?: { register: (tag: string, opts: { minInterval: number }) => Promise<void> };
+        }
+      ).periodicSync;
+      if (periodicSync && typeof periodicSync.register === 'function') {
+        await periodicSync.register('taskflow-deadline-check', {
+          minInterval: 15 * 60 * 1000,
+        });
+        periodicSyncRegistered = true;
+      }
+    } catch {
+      periodicSyncRegistered = false;
+    }
+  }
+
+  const fcmSupported = await isMessagingSupported().catch(() => false);
+  if (!fcmSupported) {
+    return {
+      permission,
+      periodicSyncRegistered,
+      fcmSupported: false,
+      fcmToken: null,
+    };
+  }
+
+  const effectiveVapidKey = (vapidKey || import.meta.env.VITE_FIREBASE_VAPID_KEY || '').trim();
+  if (!effectiveVapidKey) {
+    return {
+      permission,
+      periodicSyncRegistered,
+      fcmSupported: true,
+      fcmToken: null,
+    };
+  }
+
+  try {
+    const messaging = getMessaging(app);
+    const token = await getToken(messaging, {
+      vapidKey: effectiveVapidKey,
+      serviceWorkerRegistration: swReg,
+    });
+    return {
+      permission,
+      periodicSyncRegistered,
+      fcmSupported: true,
+      fcmToken: token || null,
+    };
+  } catch (err) {
+    return {
+      permission,
+      periodicSyncRegistered,
+      fcmSupported: true,
+      fcmToken: null,
+      error: err instanceof Error ? err.message : 'Gagal mendaftarkan token FCM.',
+    };
+  }
+}
+
+export async function subscribeForegroundFcm(
+  onPayload: (title: string, body: string, taskId?: string) => void
+): Promise<() => void> {
+  const supported = await isMessagingSupported().catch(() => false);
+  if (!supported) return () => {};
+  try {
+    const messaging = getMessaging(app);
+    return onMessage(messaging, (payload) => {
+      const title = payload.notification?.title || 'Pengingat TaskFlow Pro';
+      const body = payload.notification?.body || 'Ada pembaruan pengingat tugas.';
+      const taskId = payload.data?.taskId;
+      onPayload(title, body, taskId);
+    });
+  } catch {
+    return () => {};
   }
 }
 
@@ -99,7 +216,7 @@ export async function evaluateDueAndUrgentNotifications(params: {
         });
         urgentLogs.push({ action: 'Push Mendesak', description: title });
         if (pushEnabled) {
-          await dispatchSystemPushNotification(title, body, overdueKey, true);
+          await dispatchSystemPushNotification(title, body, overdueKey, true, task.id);
         }
       }
     }
@@ -127,7 +244,7 @@ export async function evaluateDueAndUrgentNotifications(params: {
           });
           urgentLogs.push({ action: isUrgent ? 'Push Mendesak' : 'Notifikasi', description: title });
           if (pushEnabled) {
-            await dispatchSystemPushNotification(title, body, key, isUrgent);
+            await dispatchSystemPushNotification(title, body, key, isUrgent, task.id);
           }
         }
       }
