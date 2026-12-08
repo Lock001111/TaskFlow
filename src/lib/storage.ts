@@ -1,6 +1,7 @@
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_NOTIF_TEMPLATES,
+  DEFAULT_QUICK_PRESETS,
   DEFAULT_TASK_TEMPLATES,
   type InternalBackupEntry,
   type PersistedAppPayload,
@@ -84,6 +85,7 @@ export function createDefaultSettings(): WorkspaceSettings {
     categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
     notificationTemplates: JSON.parse(JSON.stringify(DEFAULT_NOTIF_TEMPLATES)),
     taskTemplates: JSON.parse(JSON.stringify(DEFAULT_TASK_TEMPLATES)),
+    quickAddPresets: JSON.parse(JSON.stringify(DEFAULT_QUICK_PRESETS)),
     selectedCalendarIds: ['primary'],
     targetCalendarId: 'primary',
     autoBackupEnabled: false,
@@ -113,6 +115,10 @@ export function createInitialSeedPayload(): PersistedAppPayload {
         hasDeadline: true,
         dueDate: toDateStr(tomorrow),
         dueTime: '09:00',
+        hasReminder: false,
+        reminderDate: null,
+        reminderTime: null,
+        tags: ['bulanan', 'rutin'],
         recurrence: 'custom',
         customIntervalValue: 1,
         customIntervalUnit: 'months',
@@ -182,7 +188,11 @@ export async function loadLocalState(): Promise<{
       ...defSettings,
       ...(saved.settings || {}),
       categories: saved.settings?.categories?.length
-        ? saved.settings.categories.map((c) => ({ ...c, subcategories: c.subcategories || [] }))
+        ? saved.settings.categories.map((c) => ({
+            ...c,
+            subcategories: c.subcategories || [],
+            tags: c.tags || [],
+          }))
         : defSettings.categories,
       notificationTemplates: saved.settings?.notificationTemplates?.length
         ? saved.settings.notificationTemplates
@@ -190,6 +200,9 @@ export async function loadLocalState(): Promise<{
       taskTemplates: saved.settings?.taskTemplates?.length
         ? saved.settings.taskTemplates
         : defSettings.taskTemplates,
+      quickAddPresets: saved.settings?.quickAddPresets?.length
+        ? saved.settings.quickAddPresets
+        : defSettings.quickAddPresets,
       pinnedHeaders: { ...defSettings.pinnedHeaders, ...(saved.settings?.pinnedHeaders || {}) },
     };
   }

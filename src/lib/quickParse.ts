@@ -1,14 +1,25 @@
-import type { CategoryGroup, Priority } from '../types/taskflow';
-import { addDays, toDateStr } from './utils';
+import type {
+  CategoryGroup,
+  Priority,
+  QuickPresetKind,
+  RecurrenceType,
+} from '../types/taskflow';
+import { addDays, normalizeTag, sanitizeTagList, toDateStr } from './utils';
 
 export interface ParsedQuickTask {
   title: string;
   hasDeadline: boolean;
   dueDate: string | null;
   dueTime: string | null;
+  hasReminder: boolean;
+  reminderDate: string | null;
+  reminderTime: string | null;
+  explicitSchedule: 'deadline' | 'reminder' | 'none' | 'unspecified';
   category: string | null;
   subcategory: string | null;
   priority: Priority | null;
+  recurrence: RecurrenceType | null;
+  tags: string[];
   tokensDetected: string[];
 }
 
@@ -49,11 +60,10 @@ export function parseQuickTaskInput(
   let priority: Priority | null = null;
   let category: string | null = null;
   let subcategory: string | null = null;
-  let hasDeadline = true;
-  let dueDate: string | null = null;
-  let dueTime: string | null = null;
+  let recurrence: RecurrenceType | null = null;
+  const collectedTags: string[] = [];
 
-  // 1. Priority parsing: !kritis, !tinggi, !sedang, !rendah (or English variants)
+  // 1. Priority parsing: !kritis, !tinggi, !sedang, !rendah
   const prioRegex = /(?:^|\s)!(kritis|critical|mendesak|urgent|tinggi|high|sedang|normal|medium|rendah|low)(?=\s|$)/i;
   const prioMatch = working.match(prioRegex);
   if (prioMatch) {
@@ -66,128 +76,191 @@ export function parseQuickTaskInput(
     working = working.replace(prioMatch[0], ' ');
   }
 
-  // 2. Category parsing: #Kategori or #Kategori/Subkategori
-  const catRegex = /(?:^|\s)#([^\s#/]+)(?:\/([^\s#]+))?(?=\s|$)/i;
-  const catMatch = working.match(catRegex);
-  if (catMatch) {
-    const rawCat = catMatch[1].toLowerCase();
-    const rawSub = catMatch[2]?.toLowerCase() || '';
-    const matchedCat = categories.find((c) => c.name.toLowerCase() === rawCat);
-    if (matchedCat) {
+  // 2. Scan all #tokens -> match Category(/Sub) or collect as Hashtags (#tag)
+  const hashMatches = Array.from(working.matchAll(/(?:^|\s)#([^\s#]+)(?=\s|$)/g));
+  for (const m of hashMatches) {
+    const body = m[1];
+    const [part1, part2] = body.split('/');
+    const matchedCat = categories.find(
+      (c) => c.name.toLowerCase() === part1.toLowerCase()
+    );
+    if (matchedCat && !category) {
       category = matchedCat.name;
-      if (rawSub) {
-        const matchedSub = matchedCat.subcategories.find((s) => s.toLowerCase() === rawSub);
-        subcategory = matchedSub || catMatch[2];
+      if (part2) {
+        const matchedSub = matchedCat.subcategories.find(
+          (s) => s.toLowerCase() === part2.toLowerCase()
+        );
+        subcategory = matchedSub || part2;
+      }
+      if (matchedCat.tags && matchedCat.tags.length > 0) {
+        collectedTags.push(...matchedCat.tags);
       }
       tokensDetected.push(`#${category}${subcategory ? `/${subcategory}` : ''}`);
     } else {
-      category = catMatch[1].charAt(0).toUpperCase() + catMatch[1].slice(1);
-      if (catMatch[2]) subcategory = catMatch[2];
-      tokensDetected.push(`#${category}`);
+      const cleanTag = normalizeTag(body);
+      if (cleanTag) {
+        collectedTags.push(cleanTag);
+        tokensDetected.push(`#${cleanTag}`);
+      }
     }
-    working = working.replace(catMatch[0], ' ');
+    working = working.replace(m[0], ' ');
   }
 
-  // 3. No-deadline phrases
-  const noDlRegex = /(?:^|\s)(tanpa deadline|tanpa batas|fleksibel)(?=\s|$)/i;
+  // 3. Recurrence parsing
+  const recPatterns: { regex: RegExp; value: RecurrenceType; label: string }[] = [
+    { regex: /(?:^|\s)(?:setiap hari|tiap hari|harian|daily)(?=\s|$)/i, value: 'daily', label: 'Harian' },
+    { regex: /(?:^|\s)(?:setiap minggu|tiap minggu|mingguan|weekly)(?=\s|$)/i, value: 'weekly', label: 'Mingguan' },
+    { regex: /(?:^|\s)(?:setiap bulan|tiap bulan|bulanan|monthly)(?=\s|$)/i, value: 'monthly', label: 'Bulanan' },
+    { regex: /(?:^|\s)(?:setiap tahun|tiap tahun|tahunan|yearly)(?=\s|$)/i, value: 'yearly', label: 'Tahunan' },
+  ];
+  for (const rp of recPatterns) {
+    const rm = working.match(rp.regex);
+    if (rm) {
+      recurrence = rp.value;
+      tokensDetected.push(rp.label);
+      working = working.replace(rm[0], ' ');
+      break;
+    }
+  }
+
+  // 4. Detect No-Deadline vs Reminder-only vs Deadline keywords
+  let explicitNoDeadline = false;
+  let explicitReminder = false;
+  let explicitDeadlineWord = false;
+
+  const noDlRegex = /(?:^|\s)(tanpa deadline|tanpa batas waktu|tanpa batas|fleksibel)(?=\s|$)/i;
   const noDlMatch = working.match(noDlRegex);
   if (noDlMatch) {
-    hasDeadline = false;
-    dueDate = null;
-    dueTime = null;
+    explicitNoDeadline = true;
     tokensDetected.push('Tanpa Deadline');
     working = working.replace(noDlMatch[0], ' ');
   }
 
-  // 4. Date parsing (only if deadline active)
-  if (hasDeadline) {
-    const today = new Date();
-    const relDateRegex = /(?:^|\s)(hari ini|today|besok|tomorrow|lusa|akhir pekan|weekend)(?=\s|$)/i;
-    const relMatch = working.match(relDateRegex);
-    if (relMatch) {
-      const kw = relMatch[1].toLowerCase();
-      if (kw === 'hari ini' || kw === 'today') dueDate = toDateStr(today);
-      else if (kw === 'besok' || kw === 'tomorrow') dueDate = toDateStr(addDays(today, 1));
-      else if (kw === 'lusa') dueDate = toDateStr(addDays(today, 2));
-      else if (kw === 'akhir pekan' || kw === 'weekend') {
-        const sat = nextWeekdayDate(6);
-        dueDate = toDateStr(sat);
-      }
-      tokensDetected.push(relMatch[1]);
-      working = working.replace(relMatch[0], ' ');
-    } else {
-      // N hari lagi / N hari
-      const nDaysRegex = /(?:^|\s)(\d{1,3})\s*hari(?:\s+lagi)?(?=\s|$)/i;
-      const nDaysMatch = working.match(nDaysRegex);
-      if (nDaysMatch) {
-        dueDate = toDateStr(addDays(today, Number(nDaysMatch[1])));
-        tokensDetected.push(`${nDaysMatch[1]} hari lagi`);
-        working = working.replace(nDaysMatch[0], ' ');
-      } else {
-        // Weekday names
-        const wdRegex = /(?:^|\s)(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?=\s|$)/i;
-        const wdMatch = working.match(wdRegex);
-        if (wdMatch) {
-          const dayIdx = WEEKDAY_MAP[wdMatch[1].toLowerCase()];
-          if (dayIdx !== undefined) {
-            dueDate = toDateStr(nextWeekdayDate(dayIdx));
-            tokensDetected.push(wdMatch[1]);
-            working = working.replace(wdMatch[0], ' ');
-          }
-        } else {
-          // Explicit DD/MM or DD/MM/YYYY or DD-MM
-          const dmyRegex = /(?:^|\s)(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?(?=\s|$)/;
-          const dmyMatch = working.match(dmyRegex);
-          if (dmyMatch) {
-            const d = Number(dmyMatch[1]);
-            const m = Number(dmyMatch[2]);
-            let y = dmyMatch[3] ? Number(dmyMatch[3]) : today.getFullYear();
-            if (y < 100) y += 2000;
-            if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-              dueDate = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-              tokensDetected.push(dmyMatch[0].trim());
-              working = working.replace(dmyMatch[0], ' ');
-            }
-          }
-        }
-      }
-    }
+  const remRegex = /(?:^|\s)(ingatkan|ingatin|reminder|pengingat|remind)(?=\s|$)/i;
+  const remMatch = working.match(remRegex);
+  if (remMatch) {
+    explicitReminder = true;
+    tokensDetected.push('Pengingat');
+    working = working.replace(remMatch[0], ' ');
+  }
 
-    // 5. Time parsing: jam 19:00, jam 19, 19:30, 19.30, pukul 08:00
-    const timeRegex = /(?:^|\s)(?:(?:jam|pukul)\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?=\s|$)/i;
-    const timeMatch = working.match(timeRegex);
-    if (timeMatch) {
-      const hh = String(Number(timeMatch[1])).padStart(2, '0');
-      const mm = timeMatch[2];
-      dueTime = `${hh}:${mm}`;
-      tokensDetected.push(dueTime);
-      working = working.replace(timeMatch[0], ' ');
+  const dlWordRegex = /(?:^|\s)(deadline|batas waktu|jatuh tempo)(?=\s|$)/i;
+  const dlWordMatch = working.match(dlWordRegex);
+  if (dlWordMatch) {
+    explicitDeadlineWord = true;
+    tokensDetected.push('Deadline');
+    working = working.replace(dlWordMatch[0], ' ');
+  }
+
+  // 5. Date parsing
+  let parsedDate: string | null = null;
+  let parsedTime: string | null = null;
+  const today = new Date();
+
+  const relDateRegex = /(?:^|\s)(hari ini|today|besok|tomorrow|lusa|akhir pekan|weekend)(?=\s|$)/i;
+  const relMatch = working.match(relDateRegex);
+  if (relMatch) {
+    const kw = relMatch[1].toLowerCase();
+    if (kw === 'hari ini' || kw === 'today') parsedDate = toDateStr(today);
+    else if (kw === 'besok' || kw === 'tomorrow') parsedDate = toDateStr(addDays(today, 1));
+    else if (kw === 'lusa') parsedDate = toDateStr(addDays(today, 2));
+    else if (kw === 'akhir pekan' || kw === 'weekend') {
+      parsedDate = toDateStr(nextWeekdayDate(6));
+    }
+    tokensDetected.push(relMatch[1]);
+    working = working.replace(relMatch[0], ' ');
+  } else {
+    const nDaysRegex = /(?:^|\s)(\d{1,3})\s*hari(?:\s+lagi)?(?=\s|$)/i;
+    const nDaysMatch = working.match(nDaysRegex);
+    if (nDaysMatch) {
+      parsedDate = toDateStr(addDays(today, Number(nDaysMatch[1])));
+      tokensDetected.push(`${nDaysMatch[1]} hari lagi`);
+      working = working.replace(nDaysMatch[0], ' ');
     } else {
-      const jamOnlyRegex = /(?:^|\s)(?:jam|pukul)\s+([01]?\d|2[0-3])(?=\s|$)/i;
-      const jamMatch = working.match(jamOnlyRegex);
-      if (jamMatch) {
-        const hh = String(Number(jamMatch[1])).padStart(2, '0');
-        dueTime = `${hh}:00`;
-        tokensDetected.push(`jam ${hh}:00`);
-        working = working.replace(jamMatch[0], ' ');
+      const wdRegex = /(?:^|\s)(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:depan|ini|besok))?(?=\s|$)/i;
+      const wdMatch = working.match(wdRegex);
+      if (wdMatch) {
+        const dayIdx = WEEKDAY_MAP[wdMatch[1].toLowerCase()];
+        if (dayIdx !== undefined) {
+          parsedDate = toDateStr(nextWeekdayDate(dayIdx));
+          tokensDetected.push(wdMatch[0].trim());
+          working = working.replace(wdMatch[0], ' ');
+        }
       } else {
-        const todRegex = /(?:^|\s)(pagi|siang|sore|malam)(?=\s|$)/i;
-        const todMatch = working.match(todRegex);
-        if (todMatch) {
-          const tod = todMatch[1].toLowerCase();
-          dueTime =
-            tod === 'pagi'
-              ? '08:00'
-              : tod === 'siang'
-              ? '12:00'
-              : tod === 'sore'
-              ? '16:00'
-              : '19:30';
-          tokensDetected.push(`${todMatch[1]} (${dueTime})`);
-          working = working.replace(todMatch[0], ' ');
+        const dmyRegex = /(?:^|\s)(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?(?=\s|$)/;
+        const dmyMatch = working.match(dmyRegex);
+        if (dmyMatch) {
+          const d = Number(dmyMatch[1]);
+          const m = Number(dmyMatch[2]);
+          let y = dmyMatch[3] ? Number(dmyMatch[3]) : today.getFullYear();
+          if (y < 100) y += 2000;
+          if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+            parsedDate = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            tokensDetected.push(dmyMatch[0].trim());
+            working = working.replace(dmyMatch[0], ' ');
+          }
         }
       }
     }
+  }
+
+  // 6. Time parsing
+  const timeRegex = /(?:^|\s)(?:(?:jam|pukul)\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?=\s|$)/i;
+  const timeMatch = working.match(timeRegex);
+  if (timeMatch) {
+    const hh = String(Number(timeMatch[1])).padStart(2, '0');
+    const mm = timeMatch[2];
+    parsedTime = `${hh}:${mm}`;
+    tokensDetected.push(parsedTime);
+    working = working.replace(timeMatch[0], ' ');
+  } else {
+    const jamOnlyRegex = /(?:^|\s)(?:jam|pukul)\s+([01]?\d|2[0-3])(?=\s|$)/i;
+    const jamMatch = working.match(jamOnlyRegex);
+    if (jamMatch) {
+      const hh = String(Number(jamMatch[1])).padStart(2, '0');
+      parsedTime = `${hh}:00`;
+      tokensDetected.push(`jam ${hh}:00`);
+      working = working.replace(jamMatch[0], ' ');
+    } else {
+      const todRegex = /(?:^|\s)(pagi|siang|sore|malam)(?=\s|$)/i;
+      const todMatch = working.match(todRegex);
+      if (todMatch) {
+        const tod = todMatch[1].toLowerCase();
+        parsedTime =
+          tod === 'pagi'
+            ? '08:00'
+            : tod === 'siang'
+            ? '12:00'
+            : tod === 'sore'
+            ? '16:00'
+            : '19:30';
+        tokensDetected.push(`${todMatch[1]} (${parsedTime})`);
+        working = working.replace(todMatch[0], ' ');
+      }
+    }
+  }
+
+  // 7. Resolve Deadline vs Reminder vs Unspecified
+  let hasDeadline = false;
+  let dueDate: string | null = null;
+  let dueTime: string | null = null;
+  let hasReminder = false;
+  let reminderDate: string | null = null;
+  let reminderTime: string | null = null;
+  let explicitSchedule: ParsedQuickTask['explicitSchedule'] = 'unspecified';
+
+  if (explicitNoDeadline) {
+    explicitSchedule = 'none';
+  } else if (explicitReminder && !explicitDeadlineWord) {
+    hasReminder = true;
+    reminderDate = parsedDate || toDateStr(today);
+    reminderTime = parsedTime || '09:00';
+    explicitSchedule = 'reminder';
+  } else if (explicitDeadlineWord || parsedDate || parsedTime) {
+    hasDeadline = true;
+    dueDate = parsedDate || toDateStr(today);
+    dueTime = parsedTime || '09:00';
+    explicitSchedule = 'deadline';
   }
 
   const cleanTitle = working.replace(/\s+/g, ' ').trim();
@@ -196,9 +269,291 @@ export function parseQuickTaskInput(
     hasDeadline,
     dueDate,
     dueTime,
+    hasReminder,
+    reminderDate,
+    reminderTime,
+    explicitSchedule,
     category,
     subcategory,
     priority,
+    recurrence,
+    tags: sanitizeTagList(collectedTags),
     tokensDetected,
+  };
+}
+
+export interface QuickPresetSuggestion {
+  label: string;
+  trigger: string;
+  kind: QuickPresetKind;
+  group: string;
+}
+
+export function getQuickPresetSuggestions(
+  categories: CategoryGroup[],
+  knownTags: string[]
+): QuickPresetSuggestion[] {
+  const list: QuickPresetSuggestion[] = [
+    // Deadline presets
+    { label: 'Hari Ini', trigger: 'hari ini', kind: 'deadline', group: 'Deadline (Batas Waktu)' },
+    { label: 'Besok', trigger: 'besok', kind: 'deadline', group: 'Deadline (Batas Waktu)' },
+    { label: 'Lusa', trigger: 'lusa', kind: 'deadline', group: 'Deadline (Batas Waktu)' },
+    { label: 'Kamis Depan', trigger: 'kamis depan', kind: 'deadline', group: 'Deadline (Batas Waktu)' },
+    { label: 'Jumat Depan', trigger: 'jumat depan', kind: 'deadline', group: 'Deadline (Batas Waktu)' },
+    { label: 'Senin Depan', trigger: 'senin depan', kind: 'deadline', group: 'Deadline (Batas Waktu)' },
+    { label: 'Akhir Pekan', trigger: 'akhir pekan', kind: 'deadline', group: 'Deadline (Batas Waktu)' },
+    { label: '3 Hari Lagi', trigger: '3 hari lagi', kind: 'deadline', group: 'Deadline (Batas Waktu)' },
+    { label: 'Malam Ini 19:30', trigger: 'hari ini malam', kind: 'deadline', group: 'Deadline (Batas Waktu)' },
+    { label: 'Tanpa Batas', trigger: 'tanpa deadline', kind: 'deadline', group: 'Deadline (Batas Waktu)' },
+
+    // Reminder-only presets (NO deadline)
+    { label: 'Ingatkan Hari Ini', trigger: 'ingatkan hari ini 09:00', kind: 'reminder', group: 'Pengingat (Tanpa Deadline)' },
+    { label: 'Ingatkan Besok Pagi', trigger: 'ingatkan besok 08:00', kind: 'reminder', group: 'Pengingat (Tanpa Deadline)' },
+    { label: 'Ingatkan Malam Ini', trigger: 'ingatkan hari ini 19:30', kind: 'reminder', group: 'Pengingat (Tanpa Deadline)' },
+    { label: 'Ingatkan Kamis Depan', trigger: 'ingatkan kamis depan 09:00', kind: 'reminder', group: 'Pengingat (Tanpa Deadline)' },
+    { label: 'Ingatkan Senin Depan', trigger: 'ingatkan senin depan 09:00', kind: 'reminder', group: 'Pengingat (Tanpa Deadline)' },
+
+    // Priority
+    { label: 'Kritis', trigger: '!kritis', kind: 'priority', group: 'Prioritas' },
+    { label: 'Tinggi', trigger: '!tinggi', kind: 'priority', group: 'Prioritas' },
+    { label: 'Sedang', trigger: '!sedang', kind: 'priority', group: 'Prioritas' },
+    { label: 'Rendah', trigger: '!rendah', kind: 'priority', group: 'Prioritas' },
+
+    // Recurrence
+    { label: 'Harian', trigger: 'harian', kind: 'recurrence', group: 'Pengulangan' },
+    { label: 'Mingguan', trigger: 'mingguan', kind: 'recurrence', group: 'Pengulangan' },
+    { label: 'Bulanan', trigger: 'bulanan', kind: 'recurrence', group: 'Pengulangan' },
+    { label: 'Tahunan', trigger: 'tahunan', kind: 'recurrence', group: 'Pengulangan' },
+  ];
+
+  // Categories & Subcategories
+  categories.forEach((c) => {
+    list.push({
+      label: c.name,
+      trigger: `#${c.name}`,
+      kind: 'category',
+      group: 'Kategori & Subkategori',
+    });
+    (c.subcategories || []).forEach((s) => {
+      list.push({
+        label: `${c.name}/${s}`,
+        trigger: `#${c.name}/${s}`,
+        kind: 'category',
+        group: 'Kategori & Subkategori',
+      });
+    });
+  });
+
+  // Known Hashtags
+  knownTags.forEach((tg) => {
+    list.push({
+      label: `#${tg}`,
+      trigger: `#${tg}`,
+      kind: 'tag',
+      group: 'Hashtag (#Tag)',
+    });
+  });
+
+  return list;
+}
+
+export interface QuickPresetValidationResult {
+  valid: boolean;
+  reason: string;
+  normalizedTrigger: string;
+  detectedKind: QuickPresetKind;
+  matchedParameters: string[];
+}
+
+export function validateQuickPresetTrigger(
+  triggerRaw: string,
+  preferredKind: QuickPresetKind,
+  categories: CategoryGroup[],
+  knownTags: string[]
+): QuickPresetValidationResult {
+  const trimmed = triggerRaw.trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      reason: 'Kata kunci pemicu wajib diisi.',
+      normalizedTrigger: '',
+      detectedKind: preferredKind,
+      matchedParameters: [],
+    };
+  }
+
+  const lowerKnownTags = new Set(knownTags.map((t) => normalizeTag(t)).filter(Boolean));
+  const lower = trimmed.toLowerCase();
+
+  // Single #token check
+  if (/^#[^\s#]+$/.test(trimmed)) {
+    const body = trimmed.slice(1);
+    const [p1, p2] = body.split('/');
+    const matchedCat = categories.find((c) => c.name.toLowerCase() === p1.toLowerCase());
+    if (matchedCat) {
+      if (p2) {
+        const matchedSub = matchedCat.subcategories.find(
+          (s) => s.toLowerCase() === p2.toLowerCase()
+        );
+        if (!matchedSub) {
+          return {
+            valid: false,
+            reason: `Subkategori "${p2}" tidak ditemukan di kategori "${matchedCat.name}".`,
+            normalizedTrigger: trimmed,
+            detectedKind: 'category',
+            matchedParameters: [],
+          };
+        }
+        return {
+          valid: true,
+          reason: `Dikenali sebagai Kategori & Subkategori (${matchedCat.name}/${matchedSub}).`,
+          normalizedTrigger: `#${matchedCat.name}/${matchedSub}`,
+          detectedKind: 'category',
+          matchedParameters: [`#${matchedCat.name}/${matchedSub}`],
+        };
+      }
+      return {
+        valid: true,
+        reason: `Dikenali sebagai Kategori (${matchedCat.name}).`,
+        normalizedTrigger: `#${matchedCat.name}`,
+        detectedKind: 'category',
+        matchedParameters: [`#${matchedCat.name}`],
+      };
+    }
+
+    const normTag = normalizeTag(body);
+    if (!normTag) {
+      return {
+        valid: false,
+        reason: 'Format hashtag tidak valid.',
+        normalizedTrigger: trimmed,
+        detectedKind: 'tag',
+        matchedParameters: [],
+      };
+    }
+    return {
+      valid: true,
+      reason: lowerKnownTags.has(normTag)
+        ? `Dikenali sebagai hashtag terdaftar (#${normTag}).`
+        : `Dikenali sebagai pemicu hashtag baru (#${normTag}).`,
+      normalizedTrigger: `#${normTag}`,
+      detectedKind: 'tag',
+      matchedParameters: [`#${normTag}`],
+    };
+  }
+
+  // Exact match to an existing category name or subcategory name without '#'
+  const bareCat = categories.find((c) => c.name.toLowerCase() === lower);
+  if (bareCat) {
+    return {
+      valid: true,
+      reason: `Dikenali sebagai Kategori "${bareCat.name}".`,
+      normalizedTrigger: `#${bareCat.name}`,
+      detectedKind: 'category',
+      matchedParameters: [`#${bareCat.name}`],
+    };
+  }
+  for (const c of categories) {
+    const sub = (c.subcategories || []).find((s) => s.toLowerCase() === lower);
+    if (sub) {
+      return {
+        valid: true,
+        reason: `Dikenali sebagai Subkategori "${c.name}/${sub}".`,
+        normalizedTrigger: `#${c.name}/${sub}`,
+        detectedKind: 'category',
+        matchedParameters: [`#${c.name}/${sub}`],
+      };
+    }
+  }
+
+  // Exact bare word match to an existing #tag (e.g., 'pergi' ONLY if tag 'pergi' exists!)
+  const bareNormalizedTag = normalizeTag(trimmed);
+  if (!trimmed.includes(' ') && bareNormalizedTag && lowerKnownTags.has(bareNormalizedTag)) {
+    return {
+      valid: true,
+      reason: `Diterima karena cocok dengan hashtag aktif "#${bareNormalizedTag}".`,
+      normalizedTrigger: `#${bareNormalizedTag}`,
+      detectedKind: 'tag',
+      matchedParameters: [`#${bareNormalizedTag}`],
+    };
+  }
+
+  // Support bare priority keywords if kind === 'priority' or prefixed with !
+  const barePrioWords: Record<string, string> = {
+    kritis: '!kritis',
+    critical: '!kritis',
+    mendesak: '!kritis',
+    urgent: '!kritis',
+    tinggi: '!tinggi',
+    high: '!tinggi',
+    sedang: '!sedang',
+    medium: '!sedang',
+    normal: '!sedang',
+    rendah: '!rendah',
+    low: '!rendah',
+  };
+  if (barePrioWords[lower]) {
+    return {
+      valid: true,
+      reason: `Dikenali sebagai parameter prioritas (${barePrioWords[lower]}).`,
+      normalizedTrigger: barePrioWords[lower],
+      detectedKind: 'priority',
+      matchedParameters: [barePrioWords[lower]],
+    };
+  }
+
+  // Normalize reminder prefix if user chose kind === 'reminder' and gave a date/time like "besok 09:00"
+  let testText = trimmed;
+  if (
+    preferredKind === 'reminder' &&
+    !/(?:^|\s)(ingatkan|ingatin|reminder|pengingat|remind)(?=\s|$)/i.test(testText)
+  ) {
+    testText = `ingatkan ${testText}`;
+  }
+
+  // Parse full input and verify ZERO unrecognized leftover tokens!
+  const parsed = parseQuickTaskInput(testText, categories);
+
+  // Build clean working leftover by checking if title still equals raw or contains unparsed bare text
+  // Re-run token stripping using the same patterns as parseQuickTaskInput:
+  let leftover = ` ${testText} `
+    .replace(/(?:^|\s)!(kritis|critical|mendesak|urgent|tinggi|high|sedang|normal|medium|rendah|low)(?=\s|$)/gi, ' ')
+    .replace(/(?:^|\s)#([^\s#]+)(?=\s|$)/g, ' ')
+    .replace(/(?:^|\s)(?:setiap hari|tiap hari|harian|daily|setiap minggu|tiap minggu|mingguan|weekly|setiap bulan|tiap bulan|bulanan|monthly|setiap tahun|tiap tahun|tahunan|yearly)(?=\s|$)/gi, ' ')
+    .replace(/(?:^|\s)(tanpa deadline|tanpa batas waktu|tanpa batas|fleksibel|ingatkan|ingatin|reminder|pengingat|remind|deadline|batas waktu|jatuh tempo)(?=\s|$)/gi, ' ')
+    .replace(/(?:^|\s)(hari ini|today|besok|tomorrow|lusa|akhir pekan|weekend)(?=\s|$)/gi, ' ')
+    .replace(/(?:^|\s)\d{1,3}\s*hari(?:\s+lagi)?(?=\s|$)/gi, ' ')
+    .replace(/(?:^|\s)(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:depan|ini|besok))?(?=\s|$)/gi, ' ')
+    .replace(/(?:^|\s)\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?(?=\s|$)/g, ' ')
+    .replace(/(?:^|\s)(?:(?:jam|pukul)\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?=\s|$)/gi, ' ')
+    .replace(/(?:^|\s)(?:jam|pukul)\s+([01]?\d|2[0-3])(?=\s|$)/gi, ' ')
+    .replace(/(?:^|\s)(pagi|siang|sore|malam)(?=\s|$)/gi, ' ')
+    .trim();
+
+  if (leftover.length > 0 || parsed.tokensDetected.length === 0) {
+    return {
+      valid: false,
+      reason: `Kata "${leftover || trimmed}" tidak masuk ke parameter sistem (Tanggal/Jam, Pengingat, Prioritas, Pengulangan, Kategori/Subkategori, atau Hashtag terdaftar). Jika ini hashtag, ketik dengan awalan "#" atau daftarkan hashtag "${trimmed}" terlebih dahulu.`,
+      normalizedTrigger: trimmed,
+      detectedKind: preferredKind,
+      matchedParameters: parsed.tokensDetected,
+    };
+  }
+
+  let detectedKind: QuickPresetKind = preferredKind;
+  if (parsed.explicitSchedule === 'reminder') detectedKind = 'reminder';
+  else if (parsed.explicitSchedule === 'deadline' || parsed.explicitSchedule === 'none') {
+    detectedKind = 'deadline';
+  } else if (parsed.priority) detectedKind = 'priority';
+  else if (parsed.recurrence) detectedKind = 'recurrence';
+  else if (parsed.category) detectedKind = 'category';
+  else if (parsed.tags.length > 0) detectedKind = 'tag';
+
+  return {
+    valid: true,
+    reason: `Valid · Parameter dikenali: ${parsed.tokensDetected.join(', ')}`,
+    normalizedTrigger: testText,
+    detectedKind,
+    matchedParameters: parsed.tokensDetected,
   };
 }

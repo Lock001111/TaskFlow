@@ -1,14 +1,61 @@
-import type {
-  CategoryGroup,
-  CustomIntervalUnit,
-  NotificationTemplate,
-  Priority,
-  RecurrenceType,
-  TaskItem,
+import {
+  MAX_TAG_LEN,
+  MAX_TAGS,
+  type CategoryGroup,
+  type CustomIntervalUnit,
+  type NotificationTemplate,
+  type Priority,
+  type RecurrenceType,
+  type TaskItem,
 } from '../types/taskflow';
 
 export function uid(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function normalizeTag(raw: string): string {
+  return raw
+    .replace(/^#+/, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-zA-Z0-9_\-\u00C0-\u024F]/g, '')
+    .toLowerCase()
+    .slice(0, MAX_TAG_LEN);
+}
+
+export function sanitizeTagList(list: string[] | undefined): string[] {
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of list) {
+    const clean = normalizeTag(String(raw || ''));
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+      if (out.length >= MAX_TAGS) break;
+    }
+  }
+  return out;
+}
+
+export function collectKnownTags(
+  tasks: TaskItem[],
+  categories: CategoryGroup[] = []
+): string[] {
+  const set = new Set<string>();
+  categories.forEach((c) => {
+    (c.tags || []).forEach((tg) => {
+      const clean = normalizeTag(tg);
+      if (clean) set.add(clean);
+    });
+  });
+  tasks.forEach((t) => {
+    (t.tags || []).forEach((tg) => {
+      const clean = normalizeTag(tg);
+      if (clean) set.add(clean);
+    });
+  });
+  return Array.from(set).sort();
 }
 
 export function toDateStr(d: Date): string {
@@ -25,13 +72,55 @@ export function hasValidDeadline(t: Pick<TaskItem, 'hasDeadline' | 'dueDate'> | 
   return Boolean(t && t.hasDeadline !== false && t.dueDate);
 }
 
+export function hasValidReminder(
+  t: Pick<TaskItem, 'hasReminder' | 'reminderDate'> | null | undefined
+): boolean {
+  return Boolean(t && t.hasReminder === true && t.reminderDate);
+}
+
+export function hasActiveSchedule(
+  t: Pick<TaskItem, 'hasDeadline' | 'dueDate' | 'hasReminder' | 'reminderDate'> | null | undefined
+): boolean {
+  return hasValidDeadline(t) || hasValidReminder(t);
+}
+
+export function getTaskScheduleInfo(
+  t: Pick<TaskItem, 'hasDeadline' | 'dueDate' | 'dueTime' | 'hasReminder' | 'reminderDate' | 'reminderTime'> | null | undefined
+): { mode: 'deadline' | 'reminder'; date: string; time: string } | null {
+  if (!t) return null;
+  if (hasValidDeadline(t) && t.dueDate) {
+    return { mode: 'deadline', date: t.dueDate, time: t.dueTime || '09:00' };
+  }
+  if (hasValidReminder(t) && t.reminderDate) {
+    return { mode: 'reminder', date: t.reminderDate, time: t.reminderTime || '09:00' };
+  }
+  return null;
+}
+
 export function parseDueTimestamp(t: Pick<TaskItem, 'hasDeadline' | 'dueDate' | 'dueTime'>): number | null {
   if (!hasValidDeadline(t) || !t.dueDate) return null;
   return new Date(`${t.dueDate}T${t.dueTime || '09:00'}:00`).getTime();
 }
 
-export function formatDisplayDate(dStr: string | null | undefined, tStr?: string | null): string {
-  if (!dStr) return 'Tanpa Deadline';
+export function parseReminderTimestamp(
+  t: Pick<TaskItem, 'hasReminder' | 'reminderDate' | 'reminderTime'>
+): number | null {
+  if (!hasValidReminder(t) || !t.reminderDate) return null;
+  return new Date(`${t.reminderDate}T${t.reminderTime || '09:00'}:00`).getTime();
+}
+
+export function parseEffectiveScheduleTimestamp(
+  t: Pick<TaskItem, 'hasDeadline' | 'dueDate' | 'dueTime' | 'hasReminder' | 'reminderDate' | 'reminderTime'>
+): number | null {
+  return parseDueTimestamp(t) ?? parseReminderTimestamp(t);
+}
+
+export function formatDisplayDate(
+  dStr: string | null | undefined,
+  tStr?: string | null,
+  fallback = 'Tanpa Deadline'
+): string {
+  if (!dStr) return fallback;
   const f = new Date(`${dStr}T00:00:00`).toLocaleDateString('id-ID', {
     weekday: 'short',
     day: 'numeric',
@@ -54,19 +143,43 @@ export function formatShortDateTime(iso: string | null | undefined): string {
 
 export function getDeadlineCountdownLabel(task: TaskItem): string {
   if (task.status === 'completed') return 'SELESAI';
-  if (!hasValidDeadline(task) || !task.dueDate) return 'TANPA DEADLINE';
+
+  const hasDl = hasValidDeadline(task) && Boolean(task.dueDate);
+  const hasRem = !hasDl && hasValidReminder(task) && Boolean(task.reminderDate);
+
+  if (!hasDl && !hasRem) return 'TANPA DEADLINE';
+
   const now = new Date();
   const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const [y, m, d] = task.dueDate.split('-').map(Number);
-  const dueMidnight = new Date(y, m - 1, d).getTime();
-  const diffDays = Math.round((dueMidnight - todayMidnight) / 86400000);
-  const dueMs = parseDueTimestamp(task);
-  if (dueMs !== null && now.getTime() > dueMs) {
+  const targetDate = hasDl ? task.dueDate! : task.reminderDate!;
+  const [y, m, d] = targetDate.split('-').map(Number);
+  const targetMidnight = new Date(y, m - 1, d).getTime();
+  const diffDays = Math.round((targetMidnight - todayMidnight) / 86400000);
+  const targetMs = hasDl ? parseDueTimestamp(task) : parseReminderTimestamp(task);
+
+  if (hasRem) {
+    if (targetMs !== null && now.getTime() > targetMs) {
+      return diffDays < 0 ? `PENGINGAT ${Math.abs(diffDays)}H LALU` : 'PENGINGAT TIBA';
+    }
+    if (diffDays === 0) {
+      if (targetMs !== null) {
+        const diffMins = Math.max(0, Math.round((targetMs - now.getTime()) / 60000));
+        if (diffMins <= 60) return `PENGINGAT ${diffMins} MENIT`;
+        const diffHours = Math.round(diffMins / 60);
+        return `PENGINGAT HARI INI (${diffHours}J)`;
+      }
+      return 'PENGINGAT HARI INI';
+    }
+    if (diffDays === 1) return 'PENGINGAT BESOK';
+    return `PENGINGAT · ${diffDays} HARI LAGI`;
+  }
+
+  if (targetMs !== null && now.getTime() > targetMs) {
     return diffDays < 0 ? `TERLAMBAT ${Math.abs(diffDays)} HARI` : 'MELEWATI JAM';
   }
   if (diffDays === 0) {
-    if (dueMs !== null) {
-      const diffMins = Math.max(0, Math.round((dueMs - now.getTime()) / 60000));
+    if (targetMs !== null) {
+      const diffMins = Math.max(0, Math.round((targetMs - now.getTime()) / 60000));
       if (diffMins <= 60) return `${diffMins} MENIT LAGI`;
       const diffHours = Math.round(diffMins / 60);
       return `HARI INI (${diffHours} JAM)`;
@@ -231,20 +344,27 @@ export function getTaskDeadlineVisualState(
   task: TaskItem,
   templates: NotificationTemplate[]
 ): 'normal' | 'in_notif' | 'overdue' {
-  if (task.status !== 'active' || !hasValidDeadline(task) || !task.dueDate) return 'normal';
+  if (task.status !== 'active') return 'normal';
+  const sched = getTaskScheduleInfo(task);
+  if (!sched) return 'normal';
+
   const nowMs = Date.now();
-  const dueMs = parseDueTimestamp(task);
-  if (dueMs !== null && nowMs > dueMs) return 'overdue';
+  const targetMs = new Date(`${sched.date}T${sched.time}:00`).getTime();
+  if (sched.mode === 'deadline' && nowMs > targetMs) return 'overdue';
+
   const todayStr = toDateStr(new Date());
   for (const tr of getTaskTriggerList(task, templates)) {
     if (tr.isDayUnit && tr.daysCount > 0) {
-      const [y, m, d] = task.dueDate.split('-').map(Number);
+      const [y, m, d] = sched.date.split('-').map(Number);
       const td = new Date(y, m - 1, d);
       td.setDate(td.getDate() - tr.daysCount);
       if (todayStr >= toDateStr(td)) return 'in_notif';
-    } else if (dueMs !== null && nowMs >= dueMs - tr.leadMs) {
+    } else if (nowMs >= targetMs - tr.leadMs) {
       return 'in_notif';
     }
+  }
+  if (sched.mode === 'reminder' && nowMs >= targetMs) {
+    return 'in_notif';
   }
   return 'normal';
 }

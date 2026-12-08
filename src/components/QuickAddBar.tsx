@@ -1,16 +1,35 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Calendar,
+  BellRing,
+  CalendarClock,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Hash,
+  Settings2,
   SlidersHorizontal,
   Sparkles,
   Tag,
   X,
   Zap,
 } from 'lucide-react';
-import type { CategoryGroup, Priority } from '../types/taskflow';
+import {
+  DEFAULT_QUICK_PRESETS,
+  type CategoryGroup,
+  type Priority,
+  type QuickPresetItem,
+  type RecurrenceType,
+} from '../types/taskflow';
 import { parseQuickTaskInput } from '../lib/quickParse';
-import { addDays, formatDisplayDate, getPriorityMeta, toDateStr } from '../lib/utils';
+import {
+  addDays,
+  formatDisplayDate,
+  getPriorityMeta,
+  getRecurrenceLabel,
+  sanitizeTagList,
+  toDateStr,
+} from '../lib/utils';
+import { getPresetKindMeta } from './QuickPresetModal';
 
 export interface QuickAddSubmitPayload {
   title: string;
@@ -21,6 +40,11 @@ export interface QuickAddSubmitPayload {
   hasDeadline: boolean;
   dueDate: string | null;
   dueTime: string | null;
+  hasReminder: boolean;
+  reminderDate: string | null;
+  reminderTime: string | null;
+  recurrence: RecurrenceType;
+  tags: string[];
   needsDetails: boolean;
 }
 
@@ -32,16 +56,10 @@ interface QuickAddBarProps {
   initialDescription?: string;
   defaultDatePreset?: 'today' | 'tomorrow' | 'none';
   categories: CategoryGroup[];
+  quickPresets?: QuickPresetItem[];
   onQuickCreate: (payload: QuickAddSubmitPayload) => void;
   onOpenFullModal: (prefill: QuickAddSubmitPayload) => void;
-}
-
-type DatePreset = 'auto' | 'today' | 'tomorrow' | 'next_monday' | 'none';
-
-function getNextMondayStr(): string {
-  const now = new Date();
-  const diff = (1 - now.getDay() + 7) % 7 || 7;
-  return toDateStr(addDays(now, diff));
+  onOpenPresetModal?: () => void;
 }
 
 export const QuickAddBar: React.FC<QuickAddBarProps> = ({
@@ -50,18 +68,21 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   onClose,
   initialText = '',
   initialDescription = '',
-  defaultDatePreset = 'today',
+  defaultDatePreset = 'none',
   categories,
+  quickPresets,
   onQuickCreate,
   onOpenFullModal,
+  onOpenPresetModal,
 }) => {
   const [rawInput, setRawInput] = useState(initialText);
   const [extraDesc, setExtraDesc] = useState(initialDescription);
-  const [datePreset, setDatePreset] = useState<DatePreset>('auto');
+  const [selectedPresetIds, setSelectedPresetIds] = useState<string[]>([]);
   const [manualTime, setManualTime] = useState<string | null>(null);
-  const [manualPriority, setManualPriority] = useState<Priority | null>(null);
   const [manualCategory, setManualCategory] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(variant === 'sheet');
+  const [showAllPresets, setShowAllPresets] = useState(false);
+  const [showAllQuickCats, setShowAllQuickCats] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -79,9 +100,19 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
     }
   }, [variant, open]);
 
+  const activePresets = useMemo(() => {
+    const base = quickPresets && quickPresets.length > 0 ? quickPresets : DEFAULT_QUICK_PRESETS;
+    return [...base].filter((p) => p.enabled).sort((a, b) => a.order - b.order);
+  }, [quickPresets]);
+
   const parsed = useMemo(
     () => parseQuickTaskInput(rawInput, categories),
     [rawInput, categories]
+  );
+
+  const selectedPresets = useMemo(
+    () => activePresets.filter((p) => selectedPresetIds.includes(p.id)),
+    [activePresets, selectedPresetIds]
   );
 
   const resolved = useMemo<QuickAddSubmitPayload>(() => {
@@ -90,59 +121,134 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
 
     let hasDeadline = parsed.hasDeadline;
     let dueDate = parsed.dueDate;
+    let dueTime = parsed.dueTime;
+    let hasReminder = parsed.hasReminder;
+    let reminderDate = parsed.reminderDate;
+    let reminderTime = parsed.reminderTime;
+    let priority: Priority = parsed.priority || 'medium';
+    let category: string | null = parsed.category;
+    let subcategory = parsed.subcategory || '';
+    let recurrence: RecurrenceType = parsed.recurrence || 'none';
+    const tagBag: string[] = [...parsed.tags];
+    let hasExplicitScheduleFromPreset = false;
 
-    if (datePreset === 'today') {
-      hasDeadline = true;
-      dueDate = todayStr;
-    } else if (datePreset === 'tomorrow') {
-      hasDeadline = true;
-      dueDate = tomorrowStr;
-    } else if (datePreset === 'next_monday') {
-      hasDeadline = true;
-      dueDate = getNextMondayStr();
-    } else if (datePreset === 'none') {
-      hasDeadline = false;
-      dueDate = null;
-    } else {
-      // 'auto': prefer parsed date; otherwise fall back to defaultDatePreset
-      if (hasDeadline && !dueDate) {
-        if (defaultDatePreset === 'none') {
+    for (const preset of selectedPresets) {
+      const p = parseQuickTaskInput(preset.trigger, categories);
+      if (preset.kind === 'reminder' || p.explicitSchedule === 'reminder') {
+        hasExplicitScheduleFromPreset = true;
+        hasDeadline = false;
+        dueDate = null;
+        dueTime = null;
+        hasReminder = true;
+        reminderDate = p.reminderDate || todayStr;
+        reminderTime = p.reminderTime || '09:00';
+      } else if (preset.kind === 'deadline' || p.explicitSchedule === 'deadline' || p.explicitSchedule === 'none') {
+        hasExplicitScheduleFromPreset = true;
+        if (p.explicitSchedule === 'none') {
           hasDeadline = false;
           dueDate = null;
-        } else if (defaultDatePreset === 'tomorrow') {
-          hasDeadline = true;
-          dueDate = tomorrowStr;
+          dueTime = null;
+          hasReminder = false;
+          reminderDate = null;
+          reminderTime = null;
         } else {
+          hasReminder = false;
+          reminderDate = null;
+          reminderTime = null;
           hasDeadline = true;
-          dueDate = todayStr;
+          dueDate = p.dueDate || todayStr;
+          dueTime = p.dueTime || dueTime || '09:00';
         }
+      }
+      if (p.priority) priority = p.priority;
+      if (p.recurrence) recurrence = p.recurrence;
+      if (p.category) {
+        category = p.category;
+        subcategory = p.subcategory || '';
+      }
+      if (p.tags.length > 0) tagBag.push(...p.tags);
+    }
+
+    // Fallback defaultDatePreset ONLY if user did not specify date/reminder in text or preset
+    if (!hasExplicitScheduleFromPreset && parsed.explicitSchedule === 'unspecified') {
+      if (defaultDatePreset === 'today') {
+        hasDeadline = true;
+        dueDate = todayStr;
+        dueTime = manualTime || '09:00';
+      } else if (defaultDatePreset === 'tomorrow') {
+        hasDeadline = true;
+        dueDate = tomorrowStr;
+        dueTime = manualTime || '09:00';
+      } else {
+        hasDeadline = false;
+        dueDate = null;
+        dueTime = null;
       }
     }
 
-    const dueTime = hasDeadline ? manualTime || parsed.dueTime || '09:00' : null;
-    const priority: Priority = manualPriority || parsed.priority || 'medium';
-    const category = manualCategory || parsed.category || categories[0]?.name || 'Umum';
-    const subcategory = manualCategory ? '' : parsed.subcategory || '';
+    if (manualTime) {
+      if (hasDeadline) dueTime = manualTime;
+      else if (hasReminder) reminderTime = manualTime;
+      else {
+        // Selecting a time chip when nothing is scheduled defaults to a calm reminder today unless deadline is set
+        hasReminder = true;
+        reminderDate = todayStr;
+        reminderTime = manualTime;
+      }
+    }
+
+    const finalCat = manualCategory || category || categories[0]?.name || 'Umum';
+    const finalSub = manualCategory ? '' : subcategory;
+    const catObj = categories.find((c) => c.name === finalCat);
+    if (catObj?.tags?.length) {
+      tagBag.push(...catObj.tags);
+    }
 
     return {
       title: parsed.title,
       description: extraDesc.trim(),
-      category,
-      subcategory,
+      category: finalCat,
+      subcategory: finalSub,
       priority,
       hasDeadline,
-      dueDate,
-      dueTime,
+      dueDate: hasDeadline ? dueDate : null,
+      dueTime: hasDeadline ? dueTime || '09:00' : null,
+      hasReminder: !hasDeadline && hasReminder,
+      reminderDate: !hasDeadline && hasReminder ? reminderDate : null,
+      reminderTime: !hasDeadline && hasReminder ? reminderTime || '09:00' : null,
+      recurrence: hasDeadline || hasReminder ? recurrence : 'none',
+      tags: sanitizeTagList(tagBag),
       needsDetails: !extraDesc.trim(),
     };
-  }, [parsed, datePreset, manualTime, manualPriority, manualCategory, extraDesc, categories, defaultDatePreset]);
+  }, [parsed, selectedPresets, manualTime, manualCategory, extraDesc, categories, defaultDatePreset]);
+
+  const togglePreset = (preset: QuickPresetItem) => {
+    setSelectedPresetIds((prev) => {
+      if (prev.includes(preset.id)) {
+        return prev.filter((id) => id !== preset.id);
+      }
+      // Single-select within schedule ('deadline' | 'reminder'), 'priority', 'category', 'recurrence'
+      const isSchedule = preset.kind === 'deadline' || preset.kind === 'reminder';
+      const filtered = prev.filter((existingId) => {
+        const existing = activePresets.find((a) => a.id === existingId);
+        if (!existing) return false;
+        if (isSchedule && (existing.kind === 'deadline' || existing.kind === 'reminder')) {
+          return false;
+        }
+        if (preset.kind !== 'tag' && existing.kind === preset.kind) {
+          return false;
+        }
+        return true;
+      });
+      return [...filtered, preset.id];
+    });
+  };
 
   const resetForm = () => {
     setRawInput('');
     setExtraDesc('');
-    setDatePreset('auto');
+    setSelectedPresetIds([]);
     setManualTime(null);
-    setManualPriority(null);
     setManualCategory(null);
   };
 
@@ -182,22 +288,23 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
             value={rawInput}
             onFocus={() => setExpanded(true)}
             onChange={(e) => setRawInput(e.target.value)}
-            placeholder='Catat cepat: "Bayar tagihan besok 19:00 #Keuangan !tinggi"'
-            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+            placeholder='Ketik cepat: "Meeting besok 10:00 #Kerja #proyekA !tinggi"'
+            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-base sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
           />
         </div>
         <button
           type="submit"
           disabled={!rawInput.trim()}
-          className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+          className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white text-xs font-bold shrink-0 cursor-pointer transition-colors min-h-[42px]"
         >
-          Simpan Cepat
+          <span className="hidden sm:inline">Simpan Cepat</span>
+          <span className="sm:hidden">Simpan</span>
         </button>
         <button
           type="button"
           onClick={handleOpenDetail}
           title="Lanjutkan ke form detail lengkap"
-          className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 shrink-0 cursor-pointer"
+          className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 shrink-0 cursor-pointer min-h-[42px] min-w-[42px] flex items-center justify-center"
         >
           <SlidersHorizontal className="w-4 h-4" />
         </button>
@@ -210,18 +317,25 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 rounded-lg px-2.5 py-1.5">
               <span className="inline-flex items-center gap-1 font-bold text-indigo-700 dark:text-indigo-300">
                 <Sparkles className="w-3 h-3" />
-                Hasil Baca:
+                Hasil:
               </span>
-              <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[220px]">
+              <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[200px]">
                 “{resolved.title}”
               </span>
               <span className="text-slate-400">·</span>
-              <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 tabular-nums">
-                <Calendar className="w-3 h-3 text-indigo-500" />
-                {resolved.hasDeadline && resolved.dueDate
-                  ? formatDisplayDate(resolved.dueDate, resolved.dueTime)
-                  : 'Tanpa Deadline'}
-              </span>
+              {resolved.hasDeadline && resolved.dueDate ? (
+                <span className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300 font-semibold tabular-nums">
+                  <CalendarClock className="w-3 h-3 shrink-0" />
+                  Deadline: {formatDisplayDate(resolved.dueDate, resolved.dueTime)}
+                </span>
+              ) : resolved.hasReminder && resolved.reminderDate ? (
+                <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 font-semibold tabular-nums">
+                  <BellRing className="w-3 h-3 shrink-0" />
+                  Pengingat: {formatDisplayDate(resolved.reminderDate, resolved.reminderTime)}
+                </span>
+              ) : (
+                <span className="text-slate-500 dark:text-slate-400">Tanpa Deadline</span>
+              )}
               <span className="text-slate-400">·</span>
               <span className="text-slate-700 dark:text-slate-300 font-medium">
                 {resolved.category}
@@ -232,106 +346,140 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
               >
                 {prioMeta.label}
               </span>
+              {resolved.recurrence !== 'none' && (
+                <span className="text-[10.5px] font-semibold text-sky-700 dark:text-sky-300">
+                  · {getRecurrenceLabel(resolved.recurrence)}
+                </span>
+              )}
+              {resolved.tags.map((tg) => (
+                <span
+                  key={tg}
+                  className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300"
+                >
+                  <Hash className="w-2.5 h-2.5" />
+                  {tg}
+                </span>
+              ))}
             </div>
           )}
 
-          {/* One-Tap Preset Chips */}
+          {/* Customizable One-Tap Preset Chips (Grid Wrap, Deadline vs Reminder icon-distinguished) */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400 mr-0.5">
-              Tanggal:
-            </span>
-            {(
-              [
-                { id: 'today', label: 'Hari Ini' },
-                { id: 'tomorrow', label: 'Besok' },
-                { id: 'next_monday', label: 'Senin Depan' },
-                { id: 'none', label: 'Tanpa Batas' },
-              ] as { id: DatePreset; label: string }[]
-            ).map((chip) => {
-              const active = datePreset === chip.id;
+            {activePresets.map((preset, idx) => {
+              const active = selectedPresetIds.includes(preset.id);
+              const meta = getPresetKindMeta(preset.kind);
+              const Icon = meta.icon;
+              const visibleOnMobile = showAllPresets || idx < 4 || active;
               return (
                 <button
-                  key={chip.id}
+                  key={preset.id}
                   type="button"
-                  onClick={() => setDatePreset(active ? 'auto' : chip.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  onClick={() => togglePreset(preset)}
+                  title={`${meta.label}: ${preset.trigger}`}
+                  className={`${
+                    visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
+                  } items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    active
+                      ? preset.kind === 'reminder'
+                        ? 'bg-teal-600 border-teal-600 text-white'
+                        : preset.kind === 'priority'
+                        ? 'bg-amber-600 border-amber-600 text-white'
+                        : 'bg-indigo-600 border-indigo-600 text-white'
+                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                  }`}
+                >
+                  <Icon
+                    className={`w-3 h-3 shrink-0 ${
+                      active
+                        ? 'text-white'
+                        : preset.kind === 'reminder'
+                        ? 'text-teal-600 dark:text-teal-400'
+                        : preset.kind === 'deadline'
+                        ? 'text-indigo-600 dark:text-indigo-400'
+                        : preset.kind === 'priority'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : preset.kind === 'tag'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  />
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+
+            {activePresets.length > 4 && (
+              <button
+                type="button"
+                onClick={() => setShowAllPresets((v) => !v)}
+                className="sm:hidden inline-flex items-center gap-0.5 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {showAllPresets ? (
+                  <>
+                    <span>Ringkas</span>
+                    <ChevronUp className="w-3 h-3" />
+                  </>
+                ) : (
+                  <>
+                    <span>+{activePresets.length - 4} Lainnya</span>
+                    <ChevronDown className="w-3 h-3" />
+                  </>
+                )}
+              </button>
+            )}
+
+            {onOpenPresetModal && (
+              <button
+                type="button"
+                onClick={onOpenPresetModal}
+                title="Atur susunan & kustom tombol catat cepat"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Settings2 className="w-3 h-3" />
+                <span>Atur</span>
+              </button>
+            )}
+          </div>
+
+          {/* Time & Quick Category Strip (Grid Wrap) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400 mr-0.5 inline-flex items-center gap-0.5 shrink-0">
+              <Clock className="w-3 h-3" />
+              Jam:
+            </span>
+            {['09:00', '13:00', '19:00'].map((tm) => {
+              const active = manualTime === tm;
+              return (
+                <button
+                  key={tm}
+                  type="button"
+                  onClick={() => setManualTime(active ? null : tm)}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border tabular-nums cursor-pointer shrink-0 ${
                     active
                       ? 'bg-indigo-600 border-indigo-600 text-white'
                       : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
                   }`}
                 >
-                  {chip.label}
+                  {tm}
                 </button>
               );
             })}
 
-            {resolved.hasDeadline && (
-              <>
-                <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400 ml-1 mr-0.5 inline-flex items-center gap-0.5">
-                  <Clock className="w-3 h-3" />
-                  Jam:
-                </span>
-                {['09:00', '13:00', '19:00'].map((tm) => {
-                  const active = manualTime === tm;
-                  return (
-                    <button
-                      key={tm}
-                      type="button"
-                      onClick={() => setManualTime(active ? null : tm)}
-                      className={`px-2 py-1 rounded-lg text-[11px] font-semibold border tabular-nums cursor-pointer ${
-                        active
-                          ? 'bg-indigo-600 border-indigo-600 text-white'
-                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
-                      }`}
-                    >
-                      {tm}
-                    </button>
-                  );
-                })}
-              </>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400 mr-0.5">
-              Urgensi:
-            </span>
-            {(
-              [
-                { id: 'critical', label: 'Kritis' },
-                { id: 'high', label: 'Tinggi' },
-                { id: 'medium', label: 'Sedang' },
-              ] as { id: Priority; label: string }[]
-            ).map((p) => {
-              const active = (manualPriority || parsed.priority) === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setManualPriority(manualPriority === p.id ? null : p.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                    active
-                      ? 'bg-amber-600 border-amber-600 text-white'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-
-            <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400 ml-1 mr-0.5 inline-flex items-center gap-0.5">
+            <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400 sm:ml-1 mr-0.5 inline-flex items-center gap-0.5 shrink-0">
               <Tag className="w-3 h-3" />
               Kategori:
             </span>
-            {categories.slice(0, 6).map((c) => {
+            {categories.slice(0, 6).map((c, idx) => {
               const active = (manualCategory || parsed.category) === c.name;
+              const visibleOnMobile = showAllQuickCats || idx < 3 || active;
               return (
                 <button
                   key={c.id}
                   type="button"
                   onClick={() => setManualCategory(manualCategory === c.name ? null : c.name)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                  className={`${
+                    visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
+                  } items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer shrink-0 ${
                     active
                       ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white'
                       : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
@@ -345,6 +493,15 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                 </button>
               );
             })}
+            {categories.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setShowAllQuickCats((v) => !v)}
+                className="sm:hidden inline-flex items-center gap-0.5 px-2 py-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+              >
+                {showAllQuickCats ? 'Ringkas' : `+${Math.min(categories.length, 6) - 3} Kategori`}
+              </button>
+            )}
           </div>
 
           {variant === 'sheet' && (
@@ -353,7 +510,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
               value={extraDesc}
               onChange={(e) => setExtraDesc(e.target.value)}
               placeholder="Catatan atau tautan tambahan (opsional)..."
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
             />
           )}
         </div>
@@ -369,22 +526,23 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
           if (e.target === e.currentTarget && onClose) onClose();
         }}
       >
-        <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-2xl space-y-3">
-          <div className="flex items-center justify-between">
+        <div className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-2xl space-y-3">
+          <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto sm:hidden" />
+          <div className="flex items-start justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                 <Zap className="w-4 h-4 text-indigo-600" />
-                Catat Tugas Cepat (Mobile & Inbox)
+                Catat Tugas Cepat
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Ketik alami pakai kata waktu, <code className="font-mono">#Kategori</code>, atau{' '}
-                <code className="font-mono">!tinggi</code>. Bisa dirapikan nanti di PC.
+                Ketik alami pakai waktu, <code className="font-mono">#Kategori</code>,{' '}
+                <code className="font-mono">#hashtag</code>, atau <code className="font-mono">!tinggi</code>.
               </p>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center"
               aria-label="Tutup"
             >
               <X className="w-4 h-4" />
@@ -397,7 +555,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-xs">
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 shadow-xs">
       {formInner}
     </div>
   );

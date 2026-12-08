@@ -34,8 +34,8 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'theme', 'soundEnabled', 'categories', 'notificationTemplates', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'ownerId', 'theme', 'soundEnabled', 'pushEnabled', 'fcmEnabled', 'fcmVapidKey',
-          'categories', 'notificationTemplates', 'taskTemplates', 'selectedCalendarIds',
-          'targetCalendarId', 'pinnedHeaders', 'createdAt', 'updatedAt'
+          'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
+          'selectedCalendarIds', 'targetCalendarId', 'pinnedHeaders', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
         data.ownerId == userId &&
@@ -50,6 +50,7 @@ service cloud.firestore {
         data.notificationTemplates is list && data.notificationTemplates.size() <= 40 &&
         (data.notificationTemplates.size() == 0 || data.notificationTemplates[0] is map) &&
         (!('taskTemplates' in data) || (data.taskTemplates is list && data.taskTemplates.size() <= 30 && (data.taskTemplates.size() == 0 || data.taskTemplates[0] is map))) &&
+        (!('quickAddPresets' in data) || (data.quickAddPresets is list && data.quickAddPresets.size() <= 40 && (data.quickAddPresets.size() == 0 || data.quickAddPresets[0] is map))) &&
         (!('selectedCalendarIds' in data) || (data.selectedCalendarIds is list && data.selectedCalendarIds.size() <= 30 && (data.selectedCalendarIds.size() == 0 || data.selectedCalendarIds[0] is string))) &&
         (!('targetCalendarId' in data) || (data.targetCalendarId is string && data.targetCalendarId.size() <= 256)) &&
         (!('pinnedHeaders' in data) || data.pinnedHeaders is map) &&
@@ -64,11 +65,11 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'ownerId', 'title', 'description', 'category', 'subcategory', 'priority',
-          'hasDeadline', 'dueDate', 'dueTime', 'recurrence', 'customIntervalValue',
-          'customIntervalUnit', 'autoRegenerate', 'resetSubtasksOnRepeat',
-          'notifyOffsets', 'customNotifs', 'subtasks', 'status', 'cycleCount',
-          'googleCalendarEventId', 'googleCalendarId', 'completedAt', 'needsDetails',
-          'createdAt', 'updatedAt'
+          'hasDeadline', 'dueDate', 'dueTime', 'hasReminder', 'reminderDate', 'reminderTime',
+          'tags', 'recurrence', 'customIntervalValue', 'customIntervalUnit',
+          'autoRegenerate', 'resetSubtasksOnRepeat', 'notifyOffsets', 'customNotifs',
+          'subtasks', 'status', 'cycleCount', 'googleCalendarEventId', 'googleCalendarId',
+          'completedAt', 'needsDetails', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) && data.id == taskId &&
         isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
@@ -80,6 +81,10 @@ service cloud.firestore {
         data.hasDeadline is bool &&
         (!('dueDate' in data) || data.dueDate == null || (data.dueDate is string && data.dueDate.size() <= 20)) &&
         (!('dueTime' in data) || data.dueTime == null || (data.dueTime is string && data.dueTime.size() <= 10)) &&
+        (!('hasReminder' in data) || data.hasReminder is bool) &&
+        (!('reminderDate' in data) || data.reminderDate == null || (data.reminderDate is string && data.reminderDate.size() <= 20)) &&
+        (!('reminderTime' in data) || data.reminderTime == null || (data.reminderTime is string && data.reminderTime.size() <= 10)) &&
+        (!('tags' in data) || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || data.tags[0] is string))) &&
         data.recurrence is string && data.recurrence in ['none', 'daily', 'weekly', 'monthly', 'yearly', 'custom'] &&
         (!('customIntervalValue' in data) || (data.customIntervalValue is int && data.customIntervalValue >= 1 && data.customIntervalValue <= 3650)) &&
         (!('customIntervalUnit' in data) || (data.customIntervalUnit is string && data.customIntervalUnit in ['days', 'weeks', 'months', 'years'])) &&
@@ -105,7 +110,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'ownerId', 'taskId', 'title', 'category', 'subcategory', 'priority',
-          'hasDeadline', 'dueDate', 'dueTime', 'recurrence', 'customIntervalValue',
+          'hasDeadline', 'dueDate', 'dueTime', 'tags', 'recurrence', 'customIntervalValue',
           'customIntervalUnit', 'cycleCount', 'subtasksSummary', 'subtasksSnapshot',
           'completedAt', 'wasOnTime', 'createdAt'
         ]) &&
@@ -119,6 +124,7 @@ service cloud.firestore {
         data.hasDeadline is bool &&
         (!('dueDate' in data) || data.dueDate == null || (data.dueDate is string && data.dueDate.size() <= 20)) &&
         (!('dueTime' in data) || data.dueTime == null || (data.dueTime is string && data.dueTime.size() <= 10)) &&
+        (!('tags' in data) || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || data.tags[0] is string))) &&
         (!('recurrence' in data) || (data.recurrence is string && data.recurrence.size() <= 20)) &&
         (!('customIntervalValue' in data) || (data.customIntervalValue is int && data.customIntervalValue >= 1 && data.customIntervalValue <= 3650)) &&
         (!('customIntervalUnit' in data) || (data.customIntervalUnit is string && data.customIntervalUnit.size() <= 20)) &&
@@ -167,7 +173,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'theme', 'soundEnabled', 'pushEnabled', 'fcmEnabled', 'fcmVapidKey',
-          'categories', 'notificationTemplates', 'taskTemplates',
+          'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'pinnedHeaders', 'updatedAt'
         ]);
       allow delete: if false;
@@ -188,16 +194,17 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           parentWorkspaceOwned(userId) && (
-            // Action 1: Edit active task details, subtasks, or needsDetails flag
+            // Action 1: Edit active task details, reminders, tags, subtasks, or needsDetails flag
             (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'category', 'subcategory', 'priority',
-              'hasDeadline', 'dueDate', 'dueTime', 'recurrence', 'customIntervalValue',
+              'hasDeadline', 'dueDate', 'dueTime', 'hasReminder', 'reminderDate', 'reminderTime',
+              'tags', 'recurrence', 'customIntervalValue',
               'customIntervalUnit', 'autoRegenerate', 'resetSubtasksOnRepeat',
               'notifyOffsets', 'customNotifs', 'subtasks', 'needsDetails', 'updatedAt'
             ])) ||
             // Action 2: Complete or regenerate active task cycle
             (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'completedAt', 'dueDate', 'cycleCount', 'subtasks', 'needsDetails', 'updatedAt'
+              'status', 'completedAt', 'dueDate', 'reminderDate', 'cycleCount', 'subtasks', 'needsDetails', 'updatedAt'
             ])) ||
             // Action 3: Link or unlink Google Calendar event on active task
             (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([

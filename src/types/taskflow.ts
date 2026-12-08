@@ -6,10 +6,30 @@ export type ThemeMode = 'light' | 'dark';
 export type AppView = 'myday' | 'tasks' | 'calendar' | 'history' | 'settings';
 export type SettingsTab = 'sync' | 'calendar' | 'categories' | 'notifications' | 'export' | 'backup';
 
+export type QuickPresetKind =
+  | 'deadline'
+  | 'reminder'
+  | 'priority'
+  | 'category'
+  | 'recurrence'
+  | 'tag';
+
+export interface QuickPresetItem {
+  id: string;
+  label: string;
+  trigger: string;
+  kind: QuickPresetKind;
+  enabled: boolean;
+  order: number;
+  system?: boolean;
+}
+
 export const MAX_TITLE_LEN = 300;
 export const MAX_DESC_LEN = 4000;
 export const MAX_CATEGORY_LEN = 80;
 export const MAX_SUBTASKS = 100;
+export const MAX_TAGS = 20;
+export const MAX_TAG_LEN = 40;
 
 export interface SubtaskItem {
   id: string;
@@ -34,6 +54,10 @@ export interface TaskItem {
   hasDeadline: boolean;
   dueDate: string | null;
   dueTime: string | null;
+  hasReminder?: boolean;
+  reminderDate?: string | null;
+  reminderTime?: string | null;
+  tags?: string[];
   recurrence: RecurrenceType;
   customIntervalValue: number;
   customIntervalUnit: CustomIntervalUnit;
@@ -67,6 +91,7 @@ export interface TaskTemplate {
   autoRegenerate: boolean;
   notifyOffsets: string[];
   subtasks: string[];
+  tags?: string[];
 }
 
 export interface CategoryGroup {
@@ -74,6 +99,7 @@ export interface CategoryGroup {
   name: string;
   color: string;
   subcategories: string[];
+  tags?: string[];
 }
 
 export interface NotificationTemplate {
@@ -98,6 +124,7 @@ export interface CompletedHistoryItem {
   hasDeadline: boolean;
   dueDate: string | null;
   dueTime: string | null;
+  tags?: string[];
   recurrence: string;
   customIntervalValue: number;
   customIntervalUnit: string;
@@ -147,6 +174,7 @@ export interface WorkspaceSettings {
   categories: CategoryGroup[];
   notificationTemplates: NotificationTemplate[];
   taskTemplates: TaskTemplate[];
+  quickAddPresets: QuickPresetItem[];
   selectedCalendarIds: string[];
   targetCalendarId: string;
   autoBackupEnabled: boolean;
@@ -204,12 +232,12 @@ export interface GoogleCalendarEvent {
 }
 
 export const DEFAULT_CATEGORIES: CategoryGroup[] = [
-  { id: 'cat_kerja', name: 'Kerja', color: '#4f46e5', subcategories: ['Meeting', 'Laporan', 'Proyek'] },
-  { id: 'cat_pribadi', name: 'Pribadi', color: '#0ea5e9', subcategories: ['Rumah', 'Belanja'] },
-  { id: 'cat_keuangan', name: 'Keuangan', color: '#10b981', subcategories: ['Tagihan', 'Investasi', 'Pajak'] },
-  { id: 'cat_kesehatan', name: 'Kesehatan', color: '#ef4444', subcategories: ['Olahraga', 'Medis'] },
-  { id: 'cat_belajar', name: 'Belajar', color: '#f59e0b', subcategories: ['Kursus', 'Membaca'] },
-  { id: 'cat_umum', name: 'Umum', color: '#64748b', subcategories: [] },
+  { id: 'cat_kerja', name: 'Kerja', color: '#4f46e5', subcategories: ['Meeting', 'Laporan', 'Proyek'], tags: [] },
+  { id: 'cat_pribadi', name: 'Pribadi', color: '#0ea5e9', subcategories: ['Rumah', 'Belanja'], tags: [] },
+  { id: 'cat_keuangan', name: 'Keuangan', color: '#10b981', subcategories: ['Tagihan', 'Investasi', 'Pajak'], tags: [] },
+  { id: 'cat_kesehatan', name: 'Kesehatan', color: '#ef4444', subcategories: ['Olahraga', 'Medis'], tags: [] },
+  { id: 'cat_belajar', name: 'Belajar', color: '#f59e0b', subcategories: ['Kursus', 'Membaca'], tags: [] },
+  { id: 'cat_umum', name: 'Umum', color: '#64748b', subcategories: [], tags: [] },
 ];
 
 export const DEFAULT_NOTIF_TEMPLATES: NotificationTemplate[] = [
@@ -221,6 +249,18 @@ export const DEFAULT_NOTIF_TEMPLATES: NotificationTemplate[] = [
   { id: 'nt_1h', key: '1h', label: '1 Jam Sebelum', unit: 'hours', value: 1, enabled: true, defaultChecked: false, system: true },
   { id: 'nt_30m', key: '30m', label: '30 Menit Sebelum', unit: 'minutes', value: 30, enabled: true, defaultChecked: false, system: true },
   { id: 'nt_0', key: 'on_time', label: 'Tepat Waktu (Hari-H)', unit: 'minutes', value: 0, enabled: true, defaultChecked: true, system: true },
+];
+
+export const DEFAULT_QUICK_PRESETS: QuickPresetItem[] = [
+  { id: 'qp_dl_today', label: 'Hari Ini', trigger: 'hari ini', kind: 'deadline', enabled: true, order: 0, system: true },
+  { id: 'qp_dl_tomorrow', label: 'Besok', trigger: 'besok', kind: 'deadline', enabled: true, order: 1, system: true },
+  { id: 'qp_dl_monday', label: 'Senin Depan', trigger: 'senin depan', kind: 'deadline', enabled: true, order: 2, system: true },
+  { id: 'qp_rem_today', label: 'Ingatkan Hari Ini', trigger: 'ingatkan hari ini 09:00', kind: 'reminder', enabled: true, order: 3, system: true },
+  { id: 'qp_rem_tomorrow', label: 'Ingatkan Besok', trigger: 'ingatkan besok 09:00', kind: 'reminder', enabled: true, order: 4, system: true },
+  { id: 'qp_no_dl', label: 'Tanpa Batas', trigger: 'tanpa deadline', kind: 'deadline', enabled: true, order: 5, system: true },
+  { id: 'qp_prio_crit', label: 'Kritis', trigger: '!kritis', kind: 'priority', enabled: true, order: 6, system: true },
+  { id: 'qp_prio_high', label: 'Tinggi', trigger: '!tinggi', kind: 'priority', enabled: true, order: 7, system: true },
+  { id: 'qp_rec_weekly', label: 'Mingguan', trigger: 'mingguan', kind: 'recurrence', enabled: true, order: 8, system: true },
 ];
 
 export const DEFAULT_TASK_TEMPLATES: TaskTemplate[] = [

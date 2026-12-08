@@ -100,19 +100,29 @@ async function checkDueTasksFromIndexedDB() {
 
     const nowMs = Date.now();
     for (const t of state.tasks) {
-      if (t.status !== 'active' || !t.hasDeadline || !t.dueDate) continue;
-      const dueMs = new Date(`${t.dueDate}T${t.dueTime || '09:00'}:00`).getTime();
-      if (Number.isNaN(dueMs)) continue;
-      const diffMs = dueMs - nowMs;
+      if (t.status !== 'active') continue;
+      const isDeadline = Boolean(t.hasDeadline && t.dueDate);
+      const isReminder = !isDeadline && Boolean(t.hasReminder && t.reminderDate);
+      if (!isDeadline && !isReminder) continue;
+      const schedDate = isDeadline ? t.dueDate : t.reminderDate;
+      const schedTime = (isDeadline ? t.dueTime : t.reminderTime) || '09:00';
+      const targetMs = new Date(`${schedDate}T${schedTime}:00`).getTime();
+      if (Number.isNaN(targetMs)) continue;
+      const diffMs = targetMs - nowMs;
       if (diffMs <= 3600000 && diffMs >= -86400000) {
-        const isOverdue = diffMs < 0;
+        const isOverdue = isDeadline && diffMs < 0;
+        const prefix = isDeadline
+          ? isOverdue
+            ? 'Terlambat'
+            : 'Segera Jatuh Tempo'
+          : 'Pengingat';
         await self.registration.showNotification(
-          `${isOverdue ? 'Terlambat' : 'Segera Jatuh Tempo'}: ${t.title}`,
+          `${prefix}: ${t.title}`,
           {
-            body: `Jadwal: ${t.dueDate} ${t.dueTime || '09:00'} · ${t.category || 'Umum'}`,
+            body: `${isDeadline ? 'Deadline' : 'Pengingat'}: ${schedDate} ${schedTime} · ${t.category || 'Umum'}`,
             icon: './pwa-192x192.png',
             badge: './pwa-192x192.png',
-            tag: `bg-sync-${t.id}-${t.dueDate}`,
+            tag: `bg-sync-${t.id}-${schedDate}`,
             requireInteraction: isOverdue || t.priority === 'critical' || t.priority === 'high',
             data: { taskId: t.id, url: self.registration.scope },
             actions: [

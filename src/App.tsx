@@ -6,11 +6,16 @@ import {
   BookMarked,
   Calendar as CalendarIcon,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardList,
   Clock,
   Cloud,
   CloudOff,
+  Hash,
   History,
+  Inbox,
+  Layers,
   Menu,
   Moon,
   Pin,
@@ -20,6 +25,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   X,
@@ -88,12 +94,17 @@ import {
 } from './lib/storage';
 import {
   addDays,
+  collectKnownTags,
   computeNextDueDate,
   downloadBlob,
   getPriorityMeta,
   hasValidDeadline,
+  hasValidReminder,
+  normalizeTag,
   parseDueTimestamp,
+  parseEffectiveScheduleTimestamp,
   playChime,
+  sanitizeTagList,
   toDateStr,
   uid,
 } from './lib/utils';
@@ -114,6 +125,7 @@ import { NotificationCenterModal } from './components/NotificationCenterModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { QuickAddBar, type QuickAddSubmitPayload } from './components/QuickAddBar';
+import { QuickPresetModal } from './components/QuickPresetModal';
 import { SettingsView } from './components/SettingsView';
 import { TaskCard } from './components/TaskCard';
 import { TaskModal } from './components/TaskModal';
@@ -161,6 +173,11 @@ export default function App() {
   const [filterPriority, setFilterPriority] = useState<string>('all');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [filterSubcategory, setFilterSubcategory] = useState<string>('all');
+  const [filterTag, setFilterTag] = useState<string>('all');
+  const [groupBy, setGroupBy] = useState<'none' | 'tag' | 'category'>('none');
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [mobilePeriodExpanded, setMobilePeriodExpanded] = useState(false);
+  const [mobileTagExpanded, setMobileTagExpanded] = useState(false);
   const [sortBy, setSortBy] = useState<string>('dueAsc');
   const [taskPage, setTaskPage] = useState(1);
   const [taskPageSize, setTaskPageSize] = useState(25);
@@ -178,6 +195,7 @@ export default function App() {
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [quickSheetInitial, setQuickSheetInitial] = useState({ title: '', description: '' });
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [presetModalOpen, setPresetModalOpen] = useState(false);
   const [filterNeedsDetails, setFilterNeedsDetails] = useState(false);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
@@ -339,6 +357,9 @@ export default function App() {
               notificationTemplates: partial.notificationTemplates?.length
                 ? partial.notificationTemplates
                 : prev.notificationTemplates,
+              quickAddPresets: partial.quickAddPresets?.length
+                ? partial.quickAddPresets
+                : prev.quickAddPresets,
               pinnedHeaders: partial.pinnedHeaders || prev.pinnedHeaders,
             }));
             setCloudStatus('synced');
@@ -535,6 +556,7 @@ export default function App() {
         setTaskModalOpen(false);
         setQuickSheetOpen(false);
         setTemplateModalOpen(false);
+        setPresetModalOpen(false);
         setNotifModalOpen(false);
         setExportPreview((p) => ({ ...p, open: false }));
         setConfirmDialog(null);
@@ -685,6 +707,7 @@ export default function App() {
     }
 
     const hasDl = hasValidDeadline(target);
+    const hasRem = !hasDl && hasValidReminder(target);
     const dueMs = parseDueTimestamp(target);
     const wasOnTime = !hasDl || dueMs === null || now.getTime() <= dueMs;
     const doneCount = (target.subtasks || []).filter((s) => s.done).length;
@@ -699,6 +722,7 @@ export default function App() {
       hasDeadline: hasDl,
       dueDate: target.dueDate,
       dueTime: target.dueTime,
+      tags: sanitizeTagList(target.tags),
       recurrence: target.recurrence,
       customIntervalValue: target.customIntervalValue || 1,
       customIntervalUnit: target.customIntervalUnit || 'days',
@@ -715,16 +739,18 @@ export default function App() {
     }
 
     let updatedTask: TaskItem;
-    if (hasDl && target.recurrence !== 'none' && target.autoRegenerate) {
-      const nextDue = computeNextDueDate(
-        target.dueDate,
+    if ((hasDl || hasRem) && target.recurrence !== 'none' && target.autoRegenerate) {
+      const baseDate = hasDl ? target.dueDate : target.reminderDate || null;
+      const nextDate = computeNextDueDate(
+        baseDate,
         target.recurrence,
         target.customIntervalValue || 1,
         target.customIntervalUnit || 'days'
       );
       updatedTask = {
         ...target,
-        dueDate: nextDue,
+        dueDate: hasDl ? nextDate : target.dueDate,
+        reminderDate: hasRem ? nextDate : target.reminderDate,
         cycleCount: (target.cycleCount || 1) + 1,
         subtasks:
           target.resetSubtasksOnRepeat && Array.isArray(target.subtasks)
@@ -732,8 +758,8 @@ export default function App() {
             : target.subtasks,
         updatedAt: nowIso,
       };
-      addLog('Selesai & Regenerasi', `"${target.title}" → siklus berikutnya ${nextDue}`);
-      showToast('Selesai & Ter-generate Ulang', `Jadwal berikutnya: ${nextDue}`, 'success');
+      addLog('Selesai & Regenerasi', `"${target.title}" → siklus berikutnya ${nextDate}`);
+      showToast('Selesai & Ter-generate Ulang', `Jadwal berikutnya: ${nextDate}`, 'success');
     } else {
       updatedTask = {
         ...target,
@@ -984,6 +1010,10 @@ export default function App() {
       hasDeadline: true,
       dueDate: ev.startDate,
       dueTime: ev.startTime || '09:00',
+      hasReminder: false,
+      reminderDate: null,
+      reminderTime: null,
+      tags: [],
       recurrence: 'none',
       customIntervalValue: 1,
       customIntervalUnit: 'days',
@@ -1111,7 +1141,8 @@ export default function App() {
   // Quick Add, My Day, & Template Handlers
   const handleQuickCreate = (payload: QuickAddSubmitPayload) => {
     const nowIso = new Date().toISOString();
-    const defaultNotify = payload.hasDeadline
+    const hasAnySchedule = payload.hasDeadline || payload.hasReminder;
+    const defaultNotify = hasAnySchedule
       ? settings.notificationTemplates
           .filter((t) => t.enabled && t.defaultChecked)
           .map((t) => t.key)
@@ -1127,10 +1158,15 @@ export default function App() {
       hasDeadline: payload.hasDeadline,
       dueDate: payload.hasDeadline ? payload.dueDate : null,
       dueTime: payload.hasDeadline ? payload.dueTime || '09:00' : null,
-      recurrence: 'none',
+      hasReminder: !payload.hasDeadline && payload.hasReminder,
+      reminderDate: !payload.hasDeadline && payload.hasReminder ? payload.reminderDate : null,
+      reminderTime:
+        !payload.hasDeadline && payload.hasReminder ? payload.reminderTime || '09:00' : null,
+      tags: sanitizeTagList(payload.tags),
+      recurrence: hasAnySchedule ? payload.recurrence || 'none' : 'none',
       customIntervalValue: 1,
       customIntervalUnit: 'days',
-      autoRegenerate: false,
+      autoRegenerate: hasAnySchedule && payload.recurrence !== 'none',
       resetSubtasksOnRepeat: true,
       notifyOffsets: defaultNotify,
       customNotifs: [],
@@ -1156,7 +1192,7 @@ export default function App() {
 
   const handleOpenFullModalFromQuick = (prefill: QuickAddSubmitPayload) => {
     setEditingTaskId(null);
-    setPrefillDate(prefill.dueDate);
+    setPrefillDate(prefill.hasDeadline ? prefill.dueDate : null);
     setTaskPrefillDraft({
       title: prefill.title,
       description: prefill.description,
@@ -1166,6 +1202,11 @@ export default function App() {
       hasDeadline: prefill.hasDeadline,
       dueDate: prefill.dueDate,
       dueTime: prefill.dueTime,
+      hasReminder: prefill.hasReminder,
+      reminderDate: prefill.reminderDate,
+      reminderTime: prefill.reminderTime,
+      recurrence: prefill.recurrence,
+      tags: prefill.tags,
     });
     setTaskModalOpen(true);
   };
@@ -1228,6 +1269,7 @@ export default function App() {
       autoRegenerate: task.autoRegenerate !== false,
       notifyOffsets: [...(task.notifyOffsets || ['H-1', 'on_time'])],
       subtasks: (task.subtasks || []).map((s) => s.title),
+      tags: sanitizeTagList(task.tags),
     };
     handleUpdateSettings({
       taskTemplates: [newTpl, ...(settings.taskTemplates || [])].slice(0, 50),
@@ -1249,6 +1291,10 @@ export default function App() {
       hasDeadline: tpl.hasDeadline !== false,
       dueDate: tpl.hasDeadline !== false ? todayStr : null,
       dueTime: tpl.hasDeadline !== false ? tpl.defaultTime || '09:00' : null,
+      hasReminder: false,
+      reminderDate: null,
+      reminderTime: null,
+      tags: sanitizeTagList(tpl.tags),
       recurrence: tpl.hasDeadline !== false ? tpl.recurrence || 'none' : 'none',
       customIntervalValue: tpl.customIntervalValue || 1,
       customIntervalUnit: tpl.customIntervalUnit || 'days',
@@ -1279,7 +1325,7 @@ export default function App() {
   const handleUseTemplateInEditor = (tpl: TaskTemplate) => {
     const todayStr = toDateStr(new Date());
     setEditingTaskId(null);
-    setPrefillDate(todayStr);
+    setPrefillDate(tpl.hasDeadline !== false ? todayStr : null);
     setTaskPrefillDraft({
       title: tpl.name,
       description: tpl.description || '',
@@ -1289,6 +1335,7 @@ export default function App() {
       hasDeadline: tpl.hasDeadline !== false,
       dueDate: tpl.hasDeadline !== false ? todayStr : null,
       dueTime: tpl.hasDeadline !== false ? tpl.defaultTime || '09:00' : null,
+      tags: sanitizeTagList(tpl.tags),
       recurrence: tpl.recurrence || 'none',
       customIntervalValue: tpl.customIntervalValue || 1,
       customIntervalUnit: tpl.customIntervalUnit || 'days',
@@ -1450,9 +1497,15 @@ export default function App() {
     };
   }, []);
 
+  const knownTags = useMemo(
+    () => collectKnownTags(tasks, settings.categories),
+    [tasks, settings.categories]
+  );
+
   // Filtered & Sorted Tasks
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const qTag = q.replace(/^#+/, '');
     const nowMs = Date.now();
     const sevenDaysMs = nowMs + 7 * 86400000;
     const unitMap: Record<string, string> = {
@@ -1477,12 +1530,15 @@ export default function App() {
       if (filterPriority !== 'all' && t.priority !== filterPriority) return false;
       if (filterCategory !== 'all' && t.category !== filterCategory) return false;
       if (filterSubcategory !== 'all' && (t.subcategory || '') !== filterSubcategory) return false;
+      if (filterTag !== 'all' && !(t.tags || []).includes(filterTag)) return false;
 
       const hasDl = hasValidDeadline(t);
+      const hasRem = !hasDl && hasValidReminder(t);
       const dueMs = parseDueTimestamp(t);
       if (filterStatus === 'active' && t.status !== 'active') return false;
       if (filterStatus === 'completed' && t.status !== 'completed') return false;
       if (filterStatus === 'no_deadline' && !(t.status === 'active' && !hasDl)) return false;
+      if (filterStatus === 'with_reminder' && !(t.status === 'active' && hasRem)) return false;
       if (
         filterStatus === 'overdue' &&
         !(t.status === 'active' && hasDl && dueMs !== null && dueMs < nowMs)
@@ -1498,13 +1554,15 @@ export default function App() {
 
       if (q) {
         const inSub = (t.subtasks || []).some((s) => s.title.toLowerCase().includes(q));
+        const inTags = Boolean(qTag) && (t.tags || []).some((tg) => tg.toLowerCase().includes(qTag));
         if (
           !(
             (t.title || '').toLowerCase().includes(q) ||
             (t.description || '').toLowerCase().includes(q) ||
             (t.category || '').toLowerCase().includes(q) ||
             (t.subcategory || '').toLowerCase().includes(q) ||
-            inSub
+            inSub ||
+            inTags
           )
         ) {
           return false;
@@ -1514,8 +1572,8 @@ export default function App() {
     });
 
     list.sort((a, b) => {
-      const da = parseDueTimestamp(a);
-      const db = parseDueTimestamp(b);
+      const da = parseEffectiveScheduleTimestamp(a);
+      const db = parseEffectiveScheduleTimestamp(b);
       if (sortBy === 'dueAsc') return (da ?? Infinity) - (db ?? Infinity);
       if (sortBy === 'dueDesc') {
         return da === null && db === null ? 0 : da === null ? 1 : db === null ? -1 : db - da;
@@ -1540,6 +1598,7 @@ export default function App() {
     filterPriority,
     filterCategory,
     filterSubcategory,
+    filterTag,
     filterNeedsDetails,
     sortBy,
   ]);
@@ -1562,11 +1621,17 @@ export default function App() {
         return hasValidDeadline(t) && ms !== null && ms >= nowMs && ms <= sevenMs;
       }).length,
       completed: completedHistory.length,
-      monthTasks: active.filter((t) => hasValidDeadline(t) && t.dueDate?.startsWith(mPref)).length,
+      monthTasks: active.filter(
+        (t) =>
+          (hasValidDeadline(t) && t.dueDate?.startsWith(mPref)) ||
+          (!hasValidDeadline(t) && hasValidReminder(t) && t.reminderDate?.startsWith(mPref))
+      ).length,
       todayFocus: active.filter((t) => {
         const ms = parseDueTimestamp(t);
         const isOverdue = hasValidDeadline(t) && ms !== null && ms < nowMs;
-        const isToday = hasValidDeadline(t) && t.dueDate === todayStr;
+        const isToday =
+          (hasValidDeadline(t) && t.dueDate === todayStr) ||
+          (!hasValidDeadline(t) && hasValidReminder(t) && t.reminderDate === todayStr);
         const isCriticalNow = t.priority === 'critical' && (!hasValidDeadline(t) || (t.dueDate || '') <= todayStr);
         return isOverdue || isToday || isCriticalNow;
       }).length,
@@ -1612,12 +1677,67 @@ export default function App() {
     safeTaskPage * taskPageSize
   );
 
+  const groupedTaskSections = useMemo(() => {
+    if (groupBy === 'none') return null;
+    const map = new Map<string, { key: string; label: string; color?: string; isTag?: boolean; items: TaskItem[] }>();
+    if (groupBy === 'tag') {
+      pagedTasks.forEach((t) => {
+        const tTags = t.tags || [];
+        if (tTags.length === 0) {
+          const g = map.get('__untagged') || {
+            key: '__untagged',
+            label: 'Tanpa Hashtag',
+            isTag: false,
+            items: [],
+          };
+          g.items.push(t);
+          map.set('__untagged', g);
+        } else {
+          tTags.forEach((tg) => {
+            const g = map.get(tg) || {
+              key: tg,
+              label: tg,
+              isTag: true,
+              items: [],
+            };
+            g.items.push(t);
+            map.set(tg, g);
+          });
+        }
+      });
+      return Array.from(map.values()).sort((a, b) => {
+        if (a.key === '__untagged') return 1;
+        if (b.key === '__untagged') return -1;
+        return a.label.localeCompare(b.label);
+      });
+    }
+
+    pagedTasks.forEach((t) => {
+      const cat = t.category || 'Umum';
+      const catColor = settings.categories.find((c) => c.name === cat)?.color;
+      const g = map.get(cat) || { key: cat, label: cat, color: catColor, items: [] };
+      g.items.push(t);
+      map.set(cat, g);
+    });
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [pagedTasks, groupBy, settings.categories]);
+
+  const activeFilterCount =
+    (filterStatus !== 'active' ? 1 : 0) +
+    (filterPriority !== 'all' ? 1 : 0) +
+    (filterCategory !== 'all' ? 1 : 0) +
+    (filterSubcategory !== 'all' ? 1 : 0) +
+    (filterTag !== 'all' ? 1 : 0) +
+    (groupBy !== 'none' ? 1 : 0);
+
   const resetFilters = () => {
     setSearchQuery('');
     setFilterStatus('active');
     setFilterPriority('all');
     setFilterCategory('all');
     setFilterSubcategory('all');
+    setFilterTag('all');
+    setGroupBy('none');
     setFilterNeedsDetails(false);
     setSortBy('dueAsc');
     setRecPeriodFilter('all');
@@ -1833,19 +1953,19 @@ export default function App() {
         {/* Main Workspace */}
         <div className="flex flex-col min-w-0">
           {/* Top Bar */}
-          <header className="sticky top-0 z-25 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 flex-1 min-w-0">
+          <header className="sticky top-0 z-25 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-5 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
                 aria-label="Buka menu"
-                className="lg:hidden p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
+                className="lg:hidden p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0"
               >
                 <Menu className="w-4.5 h-4.5" />
               </button>
 
-              <div className="relative flex-1 max-w-md">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="relative flex-1 max-w-md min-w-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   ref={searchInputRef}
                   type="text"
@@ -1854,14 +1974,45 @@ export default function App() {
                     setSearchQuery(e.target.value);
                     setTaskPage(1);
                   }}
-                  placeholder="Cari tugas, subtask, kategori... (Ctrl+K)"
-                  className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+                  placeholder="Cari tugas, #tag, kategori..."
+                  className="w-full pl-8 sm:pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
                 />
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <PWAInstallButton variant="topbar" />
+              <div className="hidden sm:block">
+                <PWAInstallButton variant="topbar" />
+              </div>
+
+              {/* Quick-Add Incomplete Inbox Button + Badge */}
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentView('tasks');
+                  setFilterStatus('active');
+                  setFilterNeedsDetails((v) => !v);
+                  setTaskPage(1);
+                }}
+                title={
+                  stats.inboxCount > 0
+                    ? `Inbox Input Cepat: ${stats.inboxCount} tugas belum dilengkapi`
+                    : 'Inbox Input Cepat (Semua sudah lengkap)'
+                }
+                aria-label="Inbox Input Cepat"
+                className={`relative p-2 rounded-lg border transition-colors cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center ${
+                  filterNeedsDetails && currentView === 'tasks'
+                    ? 'bg-amber-600 border-amber-600 text-white'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Inbox className="w-4 h-4" />
+                {stats.inboxCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs">
+                    {stats.inboxCount}
+                  </span>
+                )}
+              </button>
 
               <button
                 type="button"
@@ -1897,7 +2048,7 @@ export default function App() {
                 type="button"
                 onClick={() => setTemplateModalOpen(true)}
                 title="Template Tugas & Checklist"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
               >
                 <BookMarked className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <span className="hidden md:inline">Template</span>
@@ -1911,20 +2062,65 @@ export default function App() {
                   setTaskPrefillDraft(null);
                   setTaskModalOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
+                aria-label="Tambah Tugas Baru"
+                title="Tambah Tugas Baru"
+                className="inline-flex items-center justify-center gap-1.5 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap min-h-[40px]"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4.5 h-4.5 sm:w-4 sm:h-4" />
                 <span className="hidden sm:inline">Tugas Baru</span>
-                <span className="sm:hidden">Baru</span>
               </button>
             </div>
           </header>
 
           {/* Content Container */}
-          <main className="p-3 sm:p-5 max-w-[1400px] w-full mx-auto space-y-4">
+          <main className="p-3 pb-24 sm:p-5 lg:pb-5 max-w-[1400px] w-full mx-auto space-y-3.5 sm:space-y-4">
+            {/* Compact Mobile View Switcher (Grid Wrap, zero horizontal scroll) */}
+            <nav
+              aria-label="Navigasi Cepat"
+              className="lg:hidden grid grid-cols-3 sm:grid-cols-5 gap-1.5"
+            >
+              {(
+                [
+                  { id: 'myday', label: 'Fokus', icon: <Sun className="w-3.5 h-3.5 shrink-0" />, count: stats.todayFocus },
+                  { id: 'tasks', label: 'Tugas', icon: <ClipboardList className="w-3.5 h-3.5 shrink-0" />, count: stats.active },
+                  { id: 'calendar', label: 'Kalender', icon: <CalendarIcon className="w-3.5 h-3.5 shrink-0" />, count: stats.monthTasks },
+                  { id: 'history', label: 'Riwayat', icon: <History className="w-3.5 h-3.5 shrink-0" /> },
+                  { id: 'settings', label: 'Pengaturan', icon: <Settings className="w-3.5 h-3.5 shrink-0" /> },
+                ] as { id: AppView; label: string; icon: React.ReactNode; count?: number }[]
+              ).map((nv) => {
+                const active = currentView === nv.id;
+                return (
+                  <button
+                    key={nv.id}
+                    type="button"
+                    onClick={() => setCurrentView(nv.id)}
+                    className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2.5 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {nv.icon}
+                    <span className="truncate">{nv.label}</span>
+                    {nv.count !== undefined && nv.count > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0 ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {nv.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
             {/* Urgent Push Notification Banner */}
             {urgentUnreadCount > 0 && (
-              <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-rose-800 dark:text-rose-200">
                   <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
                   <span>
@@ -1937,7 +2133,7 @@ export default function App() {
                     setInAppNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
                     setNotifModalOpen(true);
                   }}
-                  className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
                 >
                   Lihat Pengingat
                 </button>
@@ -1946,26 +2142,27 @@ export default function App() {
 
             {/* Stats Row (hidden on settings view) */}
             {currentView !== 'settings' && (
-              <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
                 <button
                   type="button"
                   onClick={() => {
                     setCurrentView('tasks');
                     setFilterStatus('active');
+                    setFilterNeedsDetails(false);
                     setTaskPage(1);
                   }}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 flex items-center justify-between text-left hover:border-indigo-400 transition-colors cursor-pointer"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 sm:p-3.5 flex items-center justify-between text-left hover:border-indigo-400 transition-colors cursor-pointer"
                 >
                   <div>
-                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
                       Tugas Aktif
                     </div>
-                    <div className="text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5 tabular-nums">
                       {stats.active}
                     </div>
                   </div>
-                  <div className="w-9 h-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                    <ClipboardList className="w-4.5 h-4.5" />
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                    <ClipboardList className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
                   </div>
                 </button>
 
@@ -1974,20 +2171,21 @@ export default function App() {
                   onClick={() => {
                     setCurrentView('tasks');
                     setFilterStatus('overdue');
+                    setFilterNeedsDetails(false);
                     setTaskPage(1);
                   }}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 flex items-center justify-between text-left hover:border-rose-400 transition-colors cursor-pointer"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 sm:p-3.5 flex items-center justify-between text-left hover:border-rose-400 transition-colors cursor-pointer"
                 >
                   <div>
-                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
                       Terlambat
                     </div>
-                    <div className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
                       {stats.overdue}
                     </div>
                   </div>
-                  <div className="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center">
-                    <AlertTriangle className="w-4.5 h-4.5" />
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
                   </div>
                 </button>
 
@@ -1996,38 +2194,39 @@ export default function App() {
                   onClick={() => {
                     setCurrentView('tasks');
                     setFilterStatus('upcoming');
+                    setFilterNeedsDetails(false);
                     setTaskPage(1);
                   }}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 flex items-center justify-between text-left hover:border-amber-400 transition-colors cursor-pointer"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 sm:p-3.5 flex items-center justify-between text-left hover:border-amber-400 transition-colors cursor-pointer"
                 >
                   <div>
-                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
                       7 Hari Kedepan
                     </div>
-                    <div className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
                       {stats.upcoming}
                     </div>
                   </div>
-                  <div className="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-                    <Clock className="w-4.5 h-4.5" />
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <Clock className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
                   </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setCurrentView('history')}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 flex items-center justify-between text-left hover:border-emerald-400 transition-colors cursor-pointer"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 sm:p-3.5 flex items-center justify-between text-left hover:border-emerald-400 transition-colors cursor-pointer"
                 >
                   <div>
-                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
                       Total Selesai
                     </div>
-                    <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
                       {stats.completed}
                     </div>
                   </div>
-                  <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                    <CheckCircle2 className="w-4.5 h-4.5" />
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
                   </div>
                 </button>
               </section>
@@ -2040,10 +2239,12 @@ export default function App() {
                 completedHistory={completedHistory}
                 categories={settings.categories}
                 templates={settings.notificationTemplates}
+                quickPresets={settings.quickAddPresets}
                 pinned={Boolean(settings.pinnedHeaders.myday)}
                 onTogglePin={() => toggleViewPin('myday')}
                 onQuickCreate={handleQuickCreate}
                 onOpenFullModal={handleOpenFullModalFromQuick}
+                onOpenPresetModal={() => setPresetModalOpen(true)}
                 onToggleComplete={handleToggleTaskComplete}
                 onEditTask={(id) => {
                   setEditingTaskId(id);
@@ -2062,37 +2263,41 @@ export default function App() {
                 {/* Inline Quick Add Bar */}
                 <QuickAddBar
                   variant="inline"
-                  defaultDatePreset="today"
+                  defaultDatePreset="none"
                   categories={settings.categories}
+                  quickPresets={settings.quickAddPresets}
                   onQuickCreate={handleQuickCreate}
                   onOpenFullModal={handleOpenFullModalFromQuick}
+                  onOpenPresetModal={() => setPresetModalOpen(true)}
                 />
 
                 {/* Filter Bar */}
                 <div
-                  className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2.5 ${
-                    settings.pinnedHeaders.tasks ? 'sticky top-16 z-20 shadow-md' : 'shadow-xs'
+                  className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-2.5 ${
+                    settings.pinnedHeaders.tasks ? 'lg:sticky lg:top-16 z-20 shadow-md' : 'shadow-xs'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400 mr-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400 mr-0.5 shrink-0">
                         Periode:
                       </span>
                       {(
                         [
-                          { id: 'all', label: 'Semua' },
-                          { id: 'none', label: 'Sekali' },
-                          { id: 'daily', label: 'Harian' },
-                          { id: 'weekly', label: 'Mingguan' },
-                          { id: 'monthly', label: 'Bulanan' },
-                          { id: 'yearly', label: 'Tahunan' },
-                        ] as { id: 'all' | RecurrenceType; label: string }[]
+                          { id: 'all', label: 'Semua', mobilePrimary: true },
+                          { id: 'none', label: 'Sekali', mobilePrimary: false },
+                          { id: 'daily', label: 'Harian', mobilePrimary: true },
+                          { id: 'weekly', label: 'Mingguan', mobilePrimary: true },
+                          { id: 'monthly', label: 'Bulanan', mobilePrimary: false },
+                          { id: 'yearly', label: 'Tahunan', mobilePrimary: false },
+                        ] as { id: 'all' | RecurrenceType; label: string; mobilePrimary: boolean }[]
                       ).map((chip) => {
                         const active =
                           chip.id === 'all'
                             ? !recCustomOnly && recPeriodFilter === 'all'
                             : recPeriodFilter === chip.id;
+                        const visibleOnMobile =
+                          mobilePeriodExpanded || chip.mobilePrimary || active;
                         return (
                           <button
                             key={chip.id}
@@ -2109,7 +2314,9 @@ export default function App() {
                               }
                               setTaskPage(1);
                             }}
-                            className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                            className={`${
+                              visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
+                            } items-center px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                               active
                                 ? 'bg-indigo-600 border-indigo-600 text-white'
                                 : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
@@ -2126,7 +2333,11 @@ export default function App() {
                           if (recPeriodFilter === 'none') setRecPeriodFilter('all');
                           setTaskPage(1);
                         }}
-                        className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`${
+                          mobilePeriodExpanded || recCustomOnly
+                            ? 'inline-flex'
+                            : 'hidden sm:inline-flex'
+                        } items-center px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                           recCustomOnly
                             ? 'bg-violet-600 border-violet-600 text-white'
                             : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-violet-400'
@@ -2141,7 +2352,7 @@ export default function App() {
                           setFilterNeedsDetails((v) => !v);
                           setTaskPage(1);
                         }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                           filterNeedsDetails
                             ? 'bg-amber-600 border-amber-600 text-white'
                             : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'
@@ -2150,25 +2361,66 @@ export default function App() {
                         <Sparkles className="w-3 h-3" />
                         Input Cepat ({stats.inboxCount})
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setMobilePeriodExpanded((v) => !v)}
+                        className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {mobilePeriodExpanded ? (
+                          <>
+                            <span>Ringkas</span>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            <span>Lainnya</span>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => toggleViewPin('tasks')}
-                      title={
-                        settings.pinnedHeaders.tasks ? 'Lepas sematan header' : 'Sematkan header'
-                      }
-                      className={`p-2 rounded-lg border cursor-pointer transition-colors ${
-                        settings.pinnedHeaders.tasks
-                          ? 'bg-indigo-600 border-indigo-600 text-white'
-                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      <Pin className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setMobileFilterOpen((v) => !v)}
+                        className={`sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                          mobileFilterOpen || activeFilterCount > 0
+                            ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
+                            : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        <span>Filter</span>
+                        {activeFilterCount > 0 && (
+                          <span className="tabular-nums">({activeFilterCount})</span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleViewPin('tasks')}
+                        title={
+                          settings.pinnedHeaders.tasks ? 'Lepas sematan header' : 'Sematkan header'
+                        }
+                        className={`hidden lg:inline-flex p-2 rounded-lg border cursor-pointer transition-colors ${
+                          settings.pinnedHeaders.tasks
+                            ? 'bg-indigo-600 border-indigo-600 text-white'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        <Pin className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  {/* Secondary Filters (always visible on sm+, collapsible on < sm) */}
+                  <div
+                    className={`${
+                      mobileFilterOpen ? 'grid' : 'hidden'
+                    } sm:flex sm:flex-wrap grid-cols-2 items-center gap-2`}
+                  >
                     <select
                       value={filterStatus}
                       onChange={(e) => {
@@ -2181,6 +2433,7 @@ export default function App() {
                       <option value="all">Status: Semua</option>
                       <option value="overdue">Status: Terlambat</option>
                       <option value="upcoming">Status: 7 Hari Mendatang</option>
+                      <option value="with_reminder">Status: Pengingat Saja</option>
                       <option value="no_deadline">Status: Tanpa Deadline</option>
                       <option value="completed">Status: Selesai</option>
                     </select>
@@ -2234,6 +2487,34 @@ export default function App() {
                     </select>
 
                     <select
+                      value={filterTag}
+                      onChange={(e) => {
+                        setFilterTag(e.target.value);
+                        setTaskPage(1);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-100"
+                    >
+                      <option value="all">Hashtag (#): Semua</option>
+                      {knownTags.map((tg) => (
+                        <option key={tg} value={tg}>
+                          #{tg}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={groupBy}
+                      onChange={(e) =>
+                        setGroupBy(e.target.value as 'none' | 'tag' | 'category')
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-100"
+                    >
+                      <option value="none">Tampilan: Daftar Rata</option>
+                      <option value="tag">Kelompokkan: #Hashtag</option>
+                      <option value="category">Kelompokkan: Kategori</option>
+                    </select>
+
+                    <select
                       value={sortBy}
                       onChange={(e) => {
                         setSortBy(e.target.value);
@@ -2241,8 +2522,8 @@ export default function App() {
                       }}
                       className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-100"
                     >
-                      <option value="dueAsc">Urutkan: Deadline Terdekat</option>
-                      <option value="dueDesc">Urutkan: Deadline Terjauh</option>
+                      <option value="dueAsc">Urutkan: Jadwal Terdekat</option>
+                      <option value="dueDesc">Urutkan: Jadwal Terjauh</option>
                       <option value="priorityDesc">Urutkan: Prioritas Tertinggi</option>
                       <option value="createdDesc">Urutkan: Terbaru Dibuat</option>
                       <option value="titleAsc">Urutkan: Judul (A-Z)</option>
@@ -2251,12 +2532,68 @@ export default function App() {
                     <button
                       type="button"
                       onClick={resetFilters}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       Reset
                     </button>
                   </div>
+
+                  {/* Quick Hashtag Filter Ribbon when tags exist (Grid Wrap) */}
+                  {knownTags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[11px] font-bold text-slate-400 inline-flex items-center gap-0.5 shrink-0">
+                        <Hash className="w-3 h-3" />
+                        Tag:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterTag('all');
+                          setTaskPage(1);
+                        }}
+                        className={`px-2 py-1 sm:py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                          filterTag === 'all'
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        Semua
+                      </button>
+                      {knownTags.map((tg, idx) => {
+                        const active = filterTag === tg;
+                        const visibleOnMobile = mobileTagExpanded || idx < 5 || active;
+                        return (
+                          <button
+                            key={tg}
+                            type="button"
+                            onClick={() => {
+                              setFilterTag(active ? 'all' : tg);
+                              setTaskPage(1);
+                            }}
+                            className={`${
+                              visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
+                            } items-center gap-0.5 px-2 py-1 sm:py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                              active
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400'
+                            }`}
+                          >
+                            #{tg}
+                          </button>
+                        );
+                      })}
+                      {knownTags.length > 5 && (
+                        <button
+                          type="button"
+                          onClick={() => setMobileTagExpanded((v) => !v)}
+                          className="sm:hidden inline-flex items-center gap-0.5 px-2 py-1 rounded-md border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {mobileTagExpanded ? 'Ringkas' : `+${knownTags.length - 5} Tag`}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Task Cards */}
@@ -2270,7 +2607,7 @@ export default function App() {
                     ))}
                   </div>
                 ) : pagedTasks.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
+                  <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 sm:p-10 text-center space-y-2">
                     <div className="text-sm font-bold text-slate-800 dark:text-slate-100">
                       Tidak ada tugas ditemukan
                     </div>
@@ -2282,6 +2619,7 @@ export default function App() {
                       onClick={() => {
                         setEditingTaskId(null);
                         setPrefillDate(null);
+                        setTaskPrefillDraft(null);
                         setTaskModalOpen(true);
                       }}
                       className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
@@ -2289,6 +2627,64 @@ export default function App() {
                       <Plus className="w-4 h-4" />
                       Buat Tugas Baru
                     </button>
+                  </div>
+                ) : groupedTaskSections ? (
+                  <div className="space-y-4">
+                    {groupedTaskSections.map((sec) => (
+                      <div key={sec.key} className="space-y-2">
+                        <div className="flex items-center gap-2 px-1">
+                          {sec.isTag ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                              <Hash className="w-3.5 h-3.5" />
+                              {sec.label}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                              {sec.color ? (
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full"
+                                  style={{ backgroundColor: sec.color }}
+                                />
+                              ) : (
+                                <Layers className="w-3.5 h-3.5 text-slate-400" />
+                              )}
+                              {sec.label}
+                            </span>
+                          )}
+                          <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                            ({sec.items.length})
+                          </span>
+                        </div>
+                        <div className="space-y-2.5">
+                          {sec.items.map((t) => (
+                            <TaskCard
+                              key={`${sec.key}_${t.id}`}
+                              task={t}
+                              categories={settings.categories}
+                              templates={settings.notificationTemplates}
+                              isCalendarConnected={Boolean(calendarAccessToken)}
+                              onToggleComplete={handleToggleTaskComplete}
+                              onEdit={(id) => {
+                                setEditingTaskId(id);
+                                setPrefillDate(null);
+                                setTaskPrefillDraft(null);
+                                setTaskModalOpen(true);
+                              }}
+                              onDelete={handleDeleteTask}
+                              onToggleSubtask={handleToggleSubtask}
+                              onAddSubtask={handleAddSubtask}
+                              onDeleteSubtask={handleDeleteSubtask}
+                              onSyncCalendar={handleSyncTaskToCalendar}
+                              onSaveAsTemplate={handleSaveAsTemplate}
+                              onTagClick={(tg) => {
+                                setFilterTag((cur) => (cur === tg ? 'all' : tg));
+                                setTaskPage(1);
+                              }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -2312,6 +2708,10 @@ export default function App() {
                         onDeleteSubtask={handleDeleteSubtask}
                         onSyncCalendar={handleSyncTaskToCalendar}
                         onSaveAsTemplate={handleSaveAsTemplate}
+                        onTagClick={(tg) => {
+                          setFilterTag((cur) => (cur === tg ? 'all' : tg));
+                          setTaskPage(1);
+                        }}
                       />
                     ))}
                   </div>
@@ -2412,6 +2812,10 @@ export default function App() {
                     hasDeadline: hasDl,
                     dueDate: hasDl ? toDateStr(new Date(Date.now() + 86400000)) : null,
                     dueTime: hasDl ? h.dueTime || '09:00' : null,
+                    hasReminder: false,
+                    reminderDate: null,
+                    reminderTime: null,
+                    tags: sanitizeTagList(h.tags),
                     recurrence: hasDl ? (h.recurrence as RecurrenceType) || 'none' : 'none',
                     customIntervalValue: h.customIntervalValue || 1,
                     customIntervalUnit:
@@ -2586,6 +2990,27 @@ export default function App() {
                     );
                   }
                 }}
+                onAddCategoryTag={(catId, rawTag) => {
+                  const clean = normalizeTag(rawTag);
+                  if (!clean) return;
+                  handleUpdateSettings({
+                    categories: settings.categories.map((c) =>
+                      c.id === catId
+                        ? { ...c, tags: sanitizeTagList([...(c.tags || []), clean]) }
+                        : c
+                    ),
+                  });
+                  showToast('Hashtag Ditambahkan', `#${clean}`, 'success');
+                }}
+                onDeleteCategoryTag={(catId, tag) => {
+                  handleUpdateSettings({
+                    categories: settings.categories.map((c) =>
+                      c.id === catId
+                        ? { ...c, tags: (c.tags || []).filter((t) => t !== tag) }
+                        : c
+                    ),
+                  });
+                }}
                 onAddNotifTemplate={(val, unit) => {
                   const key = `${unit === 'days' ? 'H-' : ''}${val}${
                     unit === 'days' ? '' : unit === 'hours' ? 'h' : 'm'
@@ -2635,6 +3060,7 @@ export default function App() {
                 bgPushStatus={bgPushStatus}
                 onActivateBackgroundPush={handleActivateBackgroundPush}
                 onOpenTemplateModal={() => setTemplateModalOpen(true)}
+                onOpenQuickPresetModal={() => setPresetModalOpen(true)}
                 onOpenExportPreview={(type, title, scope, author) =>
                   setExportPreview({ open: true, type, title, scope, author })
                 }
@@ -2750,6 +3176,7 @@ export default function App() {
         prefillDraft={taskPrefillDraft}
         categories={settings.categories}
         templates={settings.notificationTemplates}
+        knownTags={knownTags}
         onClose={() => {
           setTaskModalOpen(false);
           setTaskPrefillDraft(null);
@@ -2763,10 +3190,27 @@ export default function App() {
         onClose={() => setQuickSheetOpen(false)}
         initialText={quickSheetInitial.title}
         initialDescription={quickSheetInitial.description}
-        defaultDatePreset="today"
+        defaultDatePreset="none"
         categories={settings.categories}
+        quickPresets={settings.quickAddPresets}
         onQuickCreate={handleQuickCreate}
         onOpenFullModal={handleOpenFullModalFromQuick}
+        onOpenPresetModal={() => {
+          setQuickSheetOpen(false);
+          setPresetModalOpen(true);
+        }}
+      />
+
+      <QuickPresetModal
+        open={presetModalOpen}
+        presets={settings.quickAddPresets}
+        categories={settings.categories}
+        knownTags={knownTags}
+        onClose={() => setPresetModalOpen(false)}
+        onSavePresets={(nextPresets) => {
+          handleUpdateSettings({ quickAddPresets: nextPresets });
+          showToast('Tombol Catat Cepat Disimpan', 'Susunan kustom aktif.', 'success');
+        }}
       />
 
       <TemplateModal

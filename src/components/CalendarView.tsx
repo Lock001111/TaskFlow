@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BellRing,
   CalendarPlus,
   Check,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Hash,
   Pin,
   Plus,
   RefreshCw,
@@ -20,6 +22,7 @@ import {
   formatDisplayDate,
   getPriorityMeta,
   hasValidDeadline,
+  hasValidReminder,
   toDateStr,
 } from '../lib/utils';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -61,6 +64,7 @@ interface CalendarViewProps {
 interface DayTaskEntry {
   task: TaskItem;
   isProjected: boolean;
+  isReminder: boolean;
 }
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
@@ -105,19 +109,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     const map: Record<string, DayTaskEntry[]> = {};
     const startStr = toDateStr(new Date(calYear, calMonth, 1));
     const endStr = toDateStr(new Date(calYear, calMonth + 1, 0));
-    const push = (ds: string, task: TaskItem, isProjected: boolean) => {
+    const push = (ds: string, task: TaskItem, isProjected: boolean, isReminder: boolean) => {
       if (!map[ds]) map[ds] = [];
-      map[ds].push({ task, isProjected });
+      map[ds].push({ task, isProjected, isReminder });
     };
 
     tasks
-      .filter((t) => t.status === 'active' && hasValidDeadline(t) && t.dueDate)
+      .filter((t) => t.status === 'active')
       .forEach((t) => {
-        if (t.dueDate! >= startStr && t.dueDate! <= endStr) {
-          push(t.dueDate!, t, false);
+        const hasDl = hasValidDeadline(t) && Boolean(t.dueDate);
+        const hasRem = !hasDl && hasValidReminder(t) && Boolean(t.reminderDate);
+        if (!hasDl && !hasRem) return;
+
+        const baseDate = hasDl ? t.dueDate! : t.reminderDate!;
+        if (baseDate >= startStr && baseDate <= endStr) {
+          push(baseDate, t, false, hasRem);
         }
         if (t.recurrence !== 'none' && t.autoRegenerate) {
-          let cur: string | null = t.dueDate;
+          let cur: string | null = baseDate;
           let g = 0;
           while (cur && cur <= endStr && g < 45) {
             cur = computeNextDueDate(
@@ -126,8 +135,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               t.customIntervalValue || 1,
               t.customIntervalUnit || 'days'
             );
-            if (cur && cur >= startStr && cur <= endStr && cur !== t.dueDate) {
-              push(cur, t, true);
+            if (cur && cur >= startStr && cur <= endStr && cur !== baseDate) {
+              push(cur, t, true, hasRem);
             }
             g++;
           }
@@ -221,50 +230,51 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   };
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-3 sm:space-y-3.5">
       {/* Header bar */}
       <div
-        className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 ${
-          pinned ? 'sticky top-16 z-20 shadow-md' : 'shadow-xs'
+        className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 ${
+          pinned ? 'lg:sticky lg:top-16 z-20 shadow-md' : 'shadow-xs'
         }`}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => onChangeMonth(-1)}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer min-w-[38px] min-h-[38px] flex items-center justify-center"
             aria-label="Bulan sebelumnya"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 min-w-[140px] text-center capitalize">
+          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 min-w-[120px] sm:min-w-[140px] text-center capitalize">
             {monthTitle}
           </h2>
           <button
             type="button"
             onClick={() => onChangeMonth(1)}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer min-w-[38px] min-h-[38px] flex items-center justify-center"
             aria-label="Bulan berikutnya"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
           {isCalendarConnected ? (
             <button
               type="button"
               onClick={onRefreshGoogleCalendar}
               disabled={isLoadingCalendar}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoadingCalendar ? 'animate-spin' : ''}`} />
-              <span>Sync Google Calendar</span>
+              <span className="hidden sm:inline">Sync Google Calendar</span>
+              <span className="sm:hidden">Sync GCal</span>
             </button>
           ) : (
             <GoogleSignInButton
               compact
-              label="Hubungkan Google Calendar"
+              label="Hubungkan GCal"
               onClick={onConnectGoogleCalendar}
             />
           )}
@@ -281,7 +291,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             type="button"
             onClick={onTogglePin}
             title={pinned ? 'Lepas sematan header' : 'Sematkan header'}
-            className={`p-2 rounded-lg border cursor-pointer transition-colors ${
+            className={`hidden lg:inline-flex p-2 rounded-lg border cursor-pointer transition-colors ${
               pinned
                 ? 'bg-indigo-600 border-indigo-600 text-white'
                 : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
@@ -293,13 +303,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       </div>
 
       {/* Calendar Grid + Side Day Panel */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-4 items-start">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-xs">
-          <div className="grid grid-cols-7 gap-1.5">
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-3 sm:gap-4 items-start">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 sm:p-3.5 shadow-xs">
+          <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
             {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((w, i) => (
               <div
                 key={w}
-                className={`text-center text-[11px] font-bold py-1.5 rounded-md uppercase ${
+                className={`text-center text-[10.5px] sm:text-[11px] font-bold py-1.5 rounded-md uppercase ${
                   i === 5
                     ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400'
                     : i === 6
@@ -312,7 +322,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             ))}
           </div>
 
-          <div className="grid grid-cols-7 gap-1.5 mt-1.5">
+          <div className="grid grid-cols-7 gap-1 sm:gap-1.5 mt-1 sm:mt-1.5">
             {cells.map((c) => {
               const tEvts = taskEventsMap[c.dateStr] || [];
               const gEvts = googleEventsMap[c.dateStr] || [];
@@ -325,7 +335,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   type="button"
                   key={c.dateStr}
                   onClick={() => onSelectDate(c.dateStr)}
-                  className={`min-h-[76px] sm:min-h-[88px] rounded-lg border p-1.5 flex flex-col gap-1 text-left transition-colors overflow-hidden cursor-pointer ${
+                  className={`min-h-[54px] sm:min-h-[88px] rounded-lg border p-1 sm:p-1.5 flex flex-col gap-1 text-left transition-colors overflow-hidden cursor-pointer ${
                     isSel
                       ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-500'
                       : c.isSat
@@ -341,7 +351,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <span
                       className={
                         isToday
-                          ? 'w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center'
+                          ? 'w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10.5px]'
                           : c.isSat
                           ? 'text-blue-600 dark:text-blue-400'
                           : c.isSun
@@ -352,19 +362,48 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       {c.dayNum}
                     </span>
                     {totalCount > 0 && (
-                      <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                      <span className="text-[9.5px] sm:text-[10px] font-bold text-slate-500 dark:text-slate-400">
                         {totalCount}
                       </span>
                     )}
                   </div>
 
-                  <div className="w-full space-y-0.5">
+                  {/* Mobile Compact Colored Dot Indicators (< sm) */}
+                  {totalCount > 0 && (
+                    <div className="flex sm:hidden flex-wrap items-center gap-0.5 mt-auto pt-0.5">
+                      {tEvts.slice(0, 4).map((e, idx) => (
+                        <span
+                          key={`dot_${e.task.id}_${idx}`}
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            e.isReminder
+                              ? 'bg-teal-500'
+                              : e.task.priority === 'critical'
+                              ? 'bg-rose-500'
+                              : e.task.priority === 'high'
+                              ? 'bg-amber-500'
+                              : 'bg-indigo-500'
+                          }`}
+                        />
+                      ))}
+                      {gEvts.slice(0, 2).map((ge) => (
+                        <span
+                          key={`gdot_${ge.id}`}
+                          className="w-1.5 h-1.5 rounded-full bg-emerald-500"
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Desktop Text Chips (>= sm) */}
+                  <div className="hidden sm:block w-full space-y-0.5">
                     {tEvts.slice(0, 2).map((e, idx) => (
                       <div
                         key={`${e.task.id}_${idx}`}
                         className={`text-[10px] font-semibold px-1 py-0.5 rounded truncate ${
                           e.isProjected
                             ? 'border border-dashed border-indigo-400 text-indigo-700 dark:text-indigo-300'
+                            : e.isReminder
+                            ? 'bg-teal-100 dark:bg-teal-950/80 text-teal-800 dark:text-teal-300'
                             : e.task.priority === 'critical'
                             ? 'bg-rose-100 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300'
                             : e.task.priority === 'high'
@@ -372,7 +411,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             : 'bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300'
                         }`}
                       >
-                        {e.isProjected ? '↻ ' : ''}
+                        {e.isProjected ? '↻ ' : e.isReminder ? '🔔 ' : ''}
                         {e.task.title}
                       </div>
                     ))}
@@ -396,16 +435,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-            <span>Indigo/Merah: Tugas Aktif</span>
-            <span>Garis Putus: Proyeksi Berulang</span>
-            <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-              Hijau: Acara Google Calendar
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-indigo-500" />
+              Tugas Deadline
+            </span>
+            <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 font-medium">
+              <span className="w-2 h-2 rounded-full bg-teal-500" />
+              Pengingat (Tanpa Deadline)
+            </span>
+            <span>Garis Putus: Berulang</span>
+            <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              Google Calendar
             </span>
           </div>
         </div>
 
         {/* Side Day Panel */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs space-y-3">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 shadow-xs space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
@@ -419,7 +466,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <button
                 type="button"
                 onClick={() => onAddTaskForDate(selectedDate)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[36px]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Tugas
@@ -428,7 +475,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAddEventForm((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer min-h-[36px]"
                 >
                   <CalendarPlus className="w-3.5 h-3.5" />
                   GCal
@@ -451,26 +498,26 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 value={evSummary}
                 onChange={(e) => setEvSummary(e.target.value)}
                 placeholder="Nama acara..."
-                className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
               />
               <textarea
                 rows={2}
                 value={evDesc}
                 onChange={(e) => setEvDesc(e.target.value)}
                 placeholder="Catatan (opsional)"
-                className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="time"
                   value={evTime}
                   onChange={(e) => setEvTime(e.target.value)}
-                  className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                  className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
                 />
                 <select
                   value={evDuration}
                   onChange={(e) => setEvDuration(Number(e.target.value))}
-                  className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                  className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
                 >
                   <option value={30}>30 Menit</option>
                   <option value={60}>1 Jam</option>
@@ -481,7 +528,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <select
                   value={evCalendarId}
                   onChange={(e) => setEvCalendarId(e.target.value)}
-                  className="w-full px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                  className="w-full px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
                 >
                   {calendars
                     .filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer')
@@ -518,12 +565,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </div>
             ) : (
               <>
-                {dayTasks.map(({ task, isProjected }, idx) => {
+                {dayTasks.map(({ task, isProjected, isReminder }, idx) => {
                   const prio = getPriorityMeta(task.priority);
+                  const schedTime = isReminder
+                    ? task.reminderTime || '09:00'
+                    : task.dueTime || '09:00';
                   return (
                     <div
                       key={`${task.id}_${idx}`}
-                      className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-2"
+                      className={`p-3 rounded-lg border space-y-2 ${
+                        isReminder
+                          ? 'border-teal-200 dark:border-teal-800/70 bg-teal-50/40 dark:bg-teal-950/20'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50'
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -535,16 +589,37 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           {prio.label}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                        {task.dueTime || '09:00'} · {task.category}
-                        {isProjected ? ' · Proyeksi Berulang' : ''}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        {isReminder && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-semibold text-[10px]">
+                            <BellRing className="w-2.5 h-2.5" />
+                            Pengingat (Tanpa Deadline)
+                          </span>
+                        )}
+                        <span>
+                          {schedTime} · {task.category}
+                          {isProjected ? ' · Proyeksi Berulang' : ''}
+                        </span>
                       </div>
+                      {(task.tags || []).length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {(task.tags || []).map((tg) => (
+                            <span
+                              key={tg}
+                              className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                            >
+                              <Hash className="w-2.5 h-2.5" />
+                              {tg}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {!isProjected && (
                         <div className="flex flex-wrap gap-1.5">
                           <button
                             type="button"
                             onClick={() => onToggleComplete(task.id)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
                           >
                             <Check className="w-3 h-3" />
                             Selesai
@@ -552,15 +627,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onEditTask(task.id)}
-                            className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
                           >
                             Edit
                           </button>
-                          {isCalendarConnected && (
+                          {isCalendarConnected && hasValidDeadline(task) && (
                             <button
                               type="button"
                               onClick={() => onSyncTaskToCalendar(task)}
-                              className="px-2 py-1 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                              className="px-2.5 py-1.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
                             >
                               {task.googleCalendarEventId ? 'Update GCal' : 'Kirim ke GCal'}
                             </button>
@@ -599,7 +674,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onImportGoogleEventAsTask(ev)}
-                        className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
                       >
                         Jadikan Tugas
                       </button>
@@ -608,7 +683,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           href={ev.htmlLink}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
                         >
                           <span>Buka</span>
                           <ExternalLink className="w-3 h-3" />
@@ -617,7 +692,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onRequestDeleteGoogleEvent(ev)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-[11px] font-semibold hover:bg-rose-100 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-[11px] font-semibold hover:bg-rose-100 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                         Hapus
@@ -633,3 +708,4 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     </div>
   );
 };
+

@@ -3,8 +3,8 @@ import type { InAppNotification, NotificationTemplate, TaskItem } from '../types
 import { app } from './firebase';
 import {
   formatDisplayDate,
+  getTaskScheduleInfo,
   getTaskTriggerList,
-  hasValidDeadline,
   parseDueTimestamp,
   playChime,
   uid,
@@ -191,19 +191,22 @@ export async function evaluateDueAndUrgentNotifications(params: {
   const urgentLogs: { action: string; description: string }[] = [];
 
   for (const task of tasks) {
-    if (task.status !== 'active' || !hasValidDeadline(task)) continue;
-    const dueMs = parseDueTimestamp(task);
-    if (dueMs === null) continue;
+    if (task.status !== 'active') continue;
+    const sched = getTaskScheduleInfo(task);
+    if (!sched) continue;
+    const targetMs = new Date(`${sched.date}T${sched.time}:00`).getTime();
+    if (Number.isNaN(targetMs)) continue;
 
     const isCriticalOrHigh = task.priority === 'critical' || task.priority === 'high';
+    const isDeadlineMode = sched.mode === 'deadline';
 
-    // 1. Check overdue urgent alert (fires once per day if overdue)
-    if (nowMs > dueMs) {
+    // 1. Check overdue urgent alert ONLY for tasks with actual deadline (fires once per day)
+    if (isDeadlineMode && nowMs > targetMs) {
       const todayKey = new Date().toISOString().slice(0, 10);
       const overdueKey = `${task.id}__overdue__${todayKey}`;
       if (!sentNotifications[overdueKey]) {
         const title = `Mendesak (Terlambat): ${task.title}`;
-        const body = `Deadline terlewati (${formatDisplayDate(task.dueDate, task.dueTime)}) · ${task.category}`;
+        const body = `Deadline terlewati (${formatDisplayDate(sched.date, sched.time)}) · ${task.category}`;
         newSentKeys[overdueKey] = new Date().toISOString();
         newInApp.push({
           id: uid('ntf'),
@@ -221,17 +224,25 @@ export async function evaluateDueAndUrgentNotifications(params: {
       }
     }
 
-    // 2. Check configured notification triggers (H-7..on_time + custom)
+    // 2. Check configured notification triggers (H-7..on_time + custom) for both deadline and reminder
+    const dueMs = parseDueTimestamp(task);
+    const effectiveMs = dueMs ?? targetMs;
     const triggers = getTaskTriggerList(task, templates);
     for (const tr of triggers) {
-      const trigMs = dueMs - tr.leadMs;
+      const trigMs = effectiveMs - tr.leadMs;
       if (nowMs >= trigMs && nowMs - trigMs <= 86400000) {
-        const key = `${task.id}__${task.dueDate}__${task.dueTime}__${tr.key}`;
+        const key = `${task.id}__${sched.mode}__${sched.date}__${sched.time}__${tr.key}`;
         if (!sentNotifications[key]) {
-          const isUrgent =
-            isCriticalOrHigh || tr.leadMs <= 3600000; // <= 1 hour or critical/high priority
-          const title = `${isUrgent ? 'Pengingat Mendesak' : 'Pengingat'} (${tr.label}): ${task.title}`;
-          const body = `Deadline: ${formatDisplayDate(task.dueDate, task.dueTime)} · ${task.category}`;
+          const isUrgent = isCriticalOrHigh || tr.leadMs <= 3600000;
+          const prefix = isDeadlineMode
+            ? isUrgent
+              ? 'Pengingat Deadline Mendesak'
+              : 'Pengingat Deadline'
+            : isUrgent
+            ? 'Pengingat Penting'
+            : 'Pengingat';
+          const title = `${prefix} (${tr.label}): ${task.title}`;
+          const body = `${isDeadlineMode ? 'Deadline' : 'Pengingat'}: ${formatDisplayDate(sched.date, sched.time)} · ${task.category}`;
           newSentKeys[key] = new Date().toISOString();
           newInApp.push({
             id: uid('ntf'),

@@ -26,7 +26,10 @@ import {
 } from '../types/taskflow';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
+import { sanitizeTagList } from './utils';
+
 function sanitizeTaskForCreate(task: TaskItem, userId: string) {
+  const hasSchedule = Boolean(task.hasDeadline) || Boolean(task.hasReminder);
   return {
     id: task.id.slice(0, 128),
     ownerId: userId,
@@ -38,10 +41,14 @@ function sanitizeTaskForCreate(task: TaskItem, userId: string) {
     hasDeadline: Boolean(task.hasDeadline),
     dueDate: task.hasDeadline && task.dueDate ? task.dueDate.slice(0, 20) : null,
     dueTime: task.hasDeadline && task.dueTime ? task.dueTime.slice(0, 10) : null,
-    recurrence: task.hasDeadline ? task.recurrence || 'none' : 'none',
+    hasReminder: Boolean(task.hasReminder),
+    reminderDate: task.hasReminder && task.reminderDate ? task.reminderDate.slice(0, 20) : null,
+    reminderTime: task.hasReminder && task.reminderTime ? task.reminderTime.slice(0, 10) : null,
+    tags: sanitizeTagList(task.tags),
+    recurrence: hasSchedule ? task.recurrence || 'none' : 'none',
     customIntervalValue: Math.max(1, Math.min(3650, Math.round(task.customIntervalValue || 1))),
     customIntervalUnit: task.customIntervalUnit || 'days',
-    autoRegenerate: Boolean(task.autoRegenerate),
+    autoRegenerate: hasSchedule ? Boolean(task.autoRegenerate) : false,
     resetSubtasksOnRepeat: task.resetSubtasksOnRepeat !== false,
     notifyOffsets: (task.notifyOffsets || []).slice(0, 20).map((s) => String(s).slice(0, 40)),
     customNotifs: (task.customNotifs || []).slice(0, 15).map((c) => ({
@@ -90,6 +97,7 @@ export async function ensureWorkspaceDoc(
         categories: (settings.categories || []).slice(0, 50),
         notificationTemplates: (settings.notificationTemplates || []).slice(0, 40),
         taskTemplates: (settings.taskTemplates || []).slice(0, 30),
+        quickAddPresets: (settings.quickAddPresets || []).slice(0, 40),
         selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
         targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
         pinnedHeaders: settings.pinnedHeaders || {
@@ -125,6 +133,7 @@ export async function syncWorkspaceSettingsToCloud(
       categories: (settings.categories || []).slice(0, 50),
       notificationTemplates: (settings.notificationTemplates || []).slice(0, 40),
       taskTemplates: (settings.taskTemplates || []).slice(0, 30),
+      quickAddPresets: (settings.quickAddPresets || []).slice(0, 40),
       selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
       targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
       pinnedHeaders: settings.pinnedHeaders || {
@@ -152,6 +161,7 @@ export async function createTaskInCloud(userId: string, task: TaskItem): Promise
 
 export async function updateTaskDetailsInCloud(userId: string, task: TaskItem): Promise<void> {
   const path = `users/${userId}/tasks/${task.id}`;
+  const hasSchedule = Boolean(task.hasDeadline) || Boolean(task.hasReminder);
   try {
     await updateDoc(doc(db, 'users', userId, 'tasks', task.id), {
       title: (task.title || 'Tanpa Judul').trim().slice(0, MAX_TITLE_LEN) || 'Tanpa Judul',
@@ -162,10 +172,14 @@ export async function updateTaskDetailsInCloud(userId: string, task: TaskItem): 
       hasDeadline: Boolean(task.hasDeadline),
       dueDate: task.hasDeadline && task.dueDate ? task.dueDate.slice(0, 20) : null,
       dueTime: task.hasDeadline && task.dueTime ? task.dueTime.slice(0, 10) : null,
-      recurrence: task.hasDeadline ? task.recurrence || 'none' : 'none',
+      hasReminder: Boolean(task.hasReminder),
+      reminderDate: task.hasReminder && task.reminderDate ? task.reminderDate.slice(0, 20) : null,
+      reminderTime: task.hasReminder && task.reminderTime ? task.reminderTime.slice(0, 10) : null,
+      tags: sanitizeTagList(task.tags),
+      recurrence: hasSchedule ? task.recurrence || 'none' : 'none',
       customIntervalValue: Math.max(1, Math.min(3650, Math.round(task.customIntervalValue || 1))),
       customIntervalUnit: task.customIntervalUnit || 'days',
-      autoRegenerate: Boolean(task.autoRegenerate),
+      autoRegenerate: hasSchedule ? Boolean(task.autoRegenerate) : false,
       resetSubtasksOnRepeat: task.resetSubtasksOnRepeat !== false,
       notifyOffsets: (task.notifyOffsets || []).slice(0, 20).map((s) => String(s).slice(0, 40)),
       customNotifs: (task.customNotifs || []).slice(0, 15).map((c) => ({
@@ -196,6 +210,7 @@ export async function updateTaskCycleOrCompleteInCloud(
       status: task.status === 'completed' ? 'completed' : 'active',
       completedAt: task.completedAt ? task.completedAt.slice(0, 40) : null,
       dueDate: task.hasDeadline && task.dueDate ? task.dueDate.slice(0, 20) : null,
+      reminderDate: task.hasReminder && task.reminderDate ? task.reminderDate.slice(0, 20) : null,
       cycleCount: Math.max(1, Math.min(100000, Math.round(task.cycleCount || 1))),
       subtasks: (task.subtasks || []).slice(0, MAX_SUBTASKS).map((s) => ({
         id: String(s.id).slice(0, 128),
@@ -268,6 +283,7 @@ export async function addCompletedHistoryToCloud(
       hasDeadline: Boolean(item.hasDeadline),
       dueDate: item.dueDate ? item.dueDate.slice(0, 20) : null,
       dueTime: item.dueTime ? item.dueTime.slice(0, 10) : null,
+      tags: sanitizeTagList(item.tags),
       recurrence: (item.recurrence || 'none').slice(0, 20),
       customIntervalValue: Math.max(1, Math.min(3650, Math.round(item.customIntervalValue || 1))),
       customIntervalUnit: (item.customIntervalUnit || 'days').slice(0, 20),
@@ -406,6 +422,7 @@ export function subscribeToUserCloudData(
             ? d.notificationTemplates
             : undefined,
           taskTemplates: Array.isArray(d.taskTemplates) ? d.taskTemplates : undefined,
+          quickAddPresets: Array.isArray(d.quickAddPresets) ? d.quickAddPresets : undefined,
           selectedCalendarIds: Array.isArray(d.selectedCalendarIds)
             ? d.selectedCalendarIds
             : undefined,
@@ -440,6 +457,10 @@ export function subscribeToUserCloudData(
             hasDeadline: d.hasDeadline !== false,
             dueDate: d.dueDate ?? null,
             dueTime: d.dueTime ?? null,
+            hasReminder: Boolean(d.hasReminder),
+            reminderDate: d.reminderDate ?? null,
+            reminderTime: d.reminderTime ?? null,
+            tags: Array.isArray(d.tags) ? d.tags : [],
             recurrence: d.recurrence || 'none',
             customIntervalValue: d.customIntervalValue || 1,
             customIntervalUnit: d.customIntervalUnit || 'days',
@@ -490,6 +511,7 @@ export function subscribeToUserCloudData(
             hasDeadline: Boolean(d.hasDeadline),
             dueDate: d.dueDate ?? null,
             dueTime: d.dueTime ?? null,
+            tags: Array.isArray(d.tags) ? d.tags : [],
             recurrence: d.recurrence || 'none',
             customIntervalValue: d.customIntervalValue || 1,
             customIntervalUnit: d.customIntervalUnit || 'days',

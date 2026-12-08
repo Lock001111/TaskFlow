@@ -39,6 +39,9 @@
         "taskTemplates": {
           "type": "array"
         },
+        "quickAddPresets": {
+          "type": "array"
+        },
         "fcmEnabled": {
           "type": "boolean"
         },
@@ -59,7 +62,7 @@
     },
     "TaskItem": {
       "title": "TaskItem",
-      "description": "Task or recurring reminder with optional deadline, subtasks, and calendar link",
+      "description": "Task or recurring reminder with optional deadline, reminder-only schedule, tags, subtasks, and calendar link",
       "type": "object",
       "properties": {
         "id": {
@@ -103,6 +106,20 @@
         "dueTime": {
           "type": "string",
           "maxLength": 10
+        },
+        "hasReminder": {
+          "type": "boolean"
+        },
+        "reminderDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "reminderTime": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "tags": {
+          "type": "array"
         },
         "recurrence": {
           "type": "string",
@@ -209,6 +226,9 @@
         "dueTime": {
           "type": "string",
           "maxLength": 10
+        },
+        "tags": {
+          "type": "array"
         },
         "recurrence": {
           "type": "string",

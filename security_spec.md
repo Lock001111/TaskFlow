@@ -8,6 +8,7 @@
 5. No shadow/ghost keys are permitted on create (`hasOnly`) or update (`affectedKeys().hasOnly()`).
 6. List queries enforce `resource.data.ownerId == request.auth.uid` without `get()`/`exists()` inside `allow list`.
 7. Completed history entries and activity logs are append-only/deletable by owner and cannot be mutated after creation.
+8. Task hashtags (`tags`) are bounded to at most 20 string entries, `quickAddPresets` to at most 40 entries, and reminder-only schedules (`hasReminder`, `reminderDate`, `reminderTime`) obey the same length and key allowlists as deadlines.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unauthenticated Write**: Create `/users/u1/tasks/t1` with `request.auth == null` -> `PERMISSION_DENIED`.

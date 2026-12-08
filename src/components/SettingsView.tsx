@@ -9,12 +9,14 @@ import {
   Download,
   FileSpreadsheet,
   FolderOpen,
+  Hash,
   LogOut,
   Pencil,
   Pin,
   Plus,
   RefreshCw,
   RotateCcw,
+  Settings2,
   Smartphone,
   Tag,
   Trash2,
@@ -59,6 +61,8 @@ interface SettingsViewProps {
   onDeleteCategory: (catId: string) => void;
   onAddSubcategory: (catId: string, subName: string) => void;
   onDeleteSubcategory: (catId: string, subName: string) => void;
+  onAddCategoryTag: (catId: string, tag: string) => void;
+  onDeleteCategoryTag: (catId: string, tag: string) => void;
   onAddNotifTemplate: (val: number, unit: 'days' | 'hours' | 'minutes') => void;
   onToggleNotifTemplateFlag: (
     id: string,
@@ -77,6 +81,7 @@ interface SettingsViewProps {
   } | null;
   onActivateBackgroundPush: () => void;
   onOpenTemplateModal: () => void;
+  onOpenQuickPresetModal: () => void;
   onOpenExportPreview: (
     type: 'excel' | 'pdf',
     title: string,
@@ -119,6 +124,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDeleteCategory,
   onAddSubcategory,
   onDeleteSubcategory,
+  onAddCategoryTag,
+  onDeleteCategoryTag,
   onAddNotifTemplate,
   onToggleNotifTemplateFlag,
   onDeleteNotifTemplate,
@@ -128,6 +135,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   bgPushStatus,
   onActivateBackgroundPush,
   onOpenTemplateModal,
+  onOpenQuickPresetModal,
   onOpenExportPreview,
   onDownloadExcelTemplate,
   onImportExcelFile,
@@ -142,6 +150,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newCatName, setNewCatName] = useState('');
   const [newCatColor, setNewCatColor] = useState('#4f46e5');
   const [subInputs, setSubInputs] = useState<Record<string, string>>({});
+  const [tagInputs, setTagInputs] = useState<Record<string, string>>({});
   const [renamingCatId, setRenamingCatId] = useState<string | null>(null);
   const [renamingText, setRenamingText] = useState('');
 
@@ -165,26 +174,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
-      {/* Sticky Tabs Bar */}
+      {/* Grid-Wrapped Tabs Bar (no horizontal scroll on mobile) */}
       <div
-        className={`px-4 py-2.5 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 rounded-t-xl ${
-          pinned ? 'sticky top-16 z-20 shadow-md' : ''
+        className={`px-3 sm:px-4 py-2.5 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 rounded-t-xl ${
+          pinned ? 'lg:sticky lg:top-16 z-20 shadow-md' : ''
         }`}
       >
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-1 flex-1 min-w-0">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => onTabChange(t.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center justify-center sm:justify-start gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
                 activeTab === t.id
                   ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 border border-slate-200 dark:border-slate-700 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 bg-white/50 sm:bg-transparent dark:bg-slate-900/40 sm:dark:bg-transparent border border-slate-200/60 sm:border-transparent dark:border-slate-800/60 sm:dark:border-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              {t.icon}
-              <span>{t.label}</span>
+              <span className="shrink-0">{t.icon}</span>
+              <span className="truncate">{t.label}</span>
             </button>
           ))}
         </div>
@@ -193,7 +202,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           type="button"
           onClick={onTogglePin}
           title={pinned ? 'Lepas sematan header' : 'Sematkan header'}
-          className={`p-2 rounded-lg border cursor-pointer transition-colors ${
+          className={`hidden lg:inline-flex p-2 rounded-lg border cursor-pointer transition-colors shrink-0 ${
             pinned
               ? 'bg-indigo-600 border-indigo-600 text-white'
               : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400'
@@ -203,7 +212,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </button>
       </div>
 
-      <div className="p-5 space-y-5">
+      <div className="p-3.5 sm:p-5 space-y-4 sm:space-y-5">
         {/* TAB 1: CLOUD SYNC & PWA */}
         {activeTab === 'sync' && (
           <div className="space-y-4">
@@ -369,42 +378,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {/* TAB 3: CATEGORIES */}
+        {/* TAB 3: CATEGORIES, TEMPLATES & QUICK PRESETS */}
         {activeTab === 'categories' && (
           <div className="space-y-4">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                  <BookMarked className="w-4 h-4 text-indigo-600" />
-                  Template Tugas & Checklist Berulang ({settings.taskTemplates?.length || 0})
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Kelola daftar checklist siap pakai agar tugas rutin dapat dibuat dalam 1 klik.
-                </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <BookMarked className="w-4 h-4 text-indigo-600" />
+                    Template Tugas ({settings.taskTemplates?.length || 0})
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Kelola daftar checklist siap pakai agar tugas rutin dapat dibuat dalam 1 klik.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenTemplateModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <BookMarked className="w-3.5 h-3.5" />
+                  Kelola Template
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={onOpenTemplateModal}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
-              >
-                <BookMarked className="w-3.5 h-3.5" />
-                Kelola Template
-              </button>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <Settings2 className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                    Tombol Catat Cepat ({(settings.quickAddPresets || []).filter((p) => p.enabled).length} aktif)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Susun urutan, atur kata pemicu (misal “kamis depan”), dan bedakan Deadline vs Pengingat.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenQuickPresetModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  Atur Tombol Cepat
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
                 value={newCatName}
                 onChange={(e) => setNewCatName(e.target.value)}
                 placeholder="Nama kategori baru..."
-                className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                className="flex-1 min-w-[180px] px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
               />
               <input
                 type="color"
                 value={newCatColor}
                 onChange={(e) => setNewCatColor(e.target.value)}
-                className="w-10 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer p-0.5"
+                className="w-10 h-10 sm:h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer p-0.5"
               />
               <button
                 type="button"
@@ -414,21 +445,186 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     setNewCatName('');
                   }
                 }}
-                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[40px] sm:min-h-[36px]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Tambah Kategori
               </button>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            {/* Mobile Card List (< sm) */}
+            <div className="sm:hidden space-y-2.5">
+              {settings.categories.map((c: CategoryGroup) => {
+                const count = tasks.filter(
+                  (t) => t.status === 'active' && t.category === c.name
+                ).length;
+                return (
+                  <div
+                    key={`m_${c.id}`}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3.5 h-3.5 rounded shrink-0"
+                          style={{ backgroundColor: c.color }}
+                        />
+                        {renamingCatId === c.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={renamingText}
+                              onChange={(e) => setRenamingText(e.target.value)}
+                              className="w-32 px-2 py-1 rounded border border-indigo-400 bg-white dark:bg-slate-800 text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (renamingText.trim()) onRenameCategory(c.id, renamingText.trim());
+                                setRenamingCatId(null);
+                              }}
+                              className="px-2 py-1 rounded bg-indigo-600 text-white text-[11px] cursor-pointer"
+                            >
+                              OK
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
+                            {c.name}
+                          </span>
+                        )}
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          ({count} aktif)
+                        </span>
+                      </div>
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingCatId(c.id);
+                            setRenamingText(c.name);
+                          }}
+                          className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteCategory(c.id)}
+                          className="p-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="text-[10.5px] font-bold text-slate-500 uppercase">
+                        Subkategori
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {(c.subcategories || []).map((sn) => (
+                          <span
+                            key={sn}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-300"
+                          >
+                            {sn}
+                            <button
+                              type="button"
+                              onClick={() => onDeleteSubcategory(c.id, sn)}
+                              className="text-rose-500 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <div className="flex gap-1.5 pt-0.5">
+                        <input
+                          type="text"
+                          value={subInputs[c.id] || ''}
+                          onChange={(e) =>
+                            setSubInputs((p) => ({ ...p, [c.id]: e.target.value }))
+                          }
+                          placeholder="+ Subkategori..."
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if ((subInputs[c.id] || '').trim()) {
+                              onAddSubcategory(c.id, subInputs[c.id].trim());
+                              setSubInputs((p) => ({ ...p, [c.id]: '' }));
+                            }
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          + Sub
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="text-[10.5px] font-bold text-slate-500 uppercase">
+                        Hashtag Default (#)
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {(c.tags || []).map((tg) => (
+                          <span
+                            key={tg}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-700 dark:text-emerald-300"
+                          >
+                            <Hash className="w-2.5 h-2.5" />
+                            {tg}
+                            <button
+                              type="button"
+                              onClick={() => onDeleteCategoryTag(c.id, tg)}
+                              className="text-rose-500 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <div className="flex gap-1.5 pt-0.5">
+                        <input
+                          type="text"
+                          value={tagInputs[c.id] || ''}
+                          onChange={(e) =>
+                            setTagInputs((p) => ({ ...p, [c.id]: e.target.value }))
+                          }
+                          placeholder="+ #tag default..."
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if ((tagInputs[c.id] || '').trim()) {
+                              onAddCategoryTag(c.id, tagInputs[c.id].trim());
+                              setTagInputs((p) => ({ ...p, [c.id]: '' }));
+                            }
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          + #Tag
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table (>= sm) */}
+            <div className="hidden sm:block rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
                     <th className="py-2.5 px-3 text-left">Warna</th>
                     <th className="py-2.5 px-3 text-left">Nama Kategori</th>
                     <th className="py-2.5 px-3 text-left">Subkategori</th>
-                    <th className="py-2.5 px-3 text-left">Tugas Aktif</th>
+                    <th className="py-2.5 px-3 text-left">Hashtag Default</th>
+                    <th className="py-2.5 px-3 text-left">Aktif</th>
                     <th className="py-2.5 px-3 text-left">Aksi</th>
                   </tr>
                 </thead>
@@ -503,7 +699,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 }
                               }}
                               placeholder="+ Subkategori..."
-                              className="w-36 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
+                              className="w-32 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
                             />
                             <button
                               type="button"
@@ -519,7 +715,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             </button>
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 tabular-nums text-slate-600 dark:text-slate-400">
+                        <td className="py-2.5 px-3 space-y-1.5">
+                          <div className="flex flex-wrap gap-1">
+                            {(c.tags || []).map((tg) => (
+                              <span
+                                key={tg}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                              >
+                                <Hash className="w-2.5 h-2.5" />
+                                {tg}
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteCategoryTag(c.id, tg)}
+                                  className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={tagInputs[c.id] || ''}
+                              onChange={(e) =>
+                                setTagInputs((p) => ({ ...p, [c.id]: e.target.value }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && (tagInputs[c.id] || '').trim()) {
+                                  onAddCategoryTag(c.id, tagInputs[c.id].trim());
+                                  setTagInputs((p) => ({ ...p, [c.id]: '' }));
+                                }
+                              }}
+                              placeholder="+ #hashtag..."
+                              className="w-28 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if ((tagInputs[c.id] || '').trim()) {
+                                  onAddCategoryTag(c.id, tagInputs[c.id].trim());
+                                  setTagInputs((p) => ({ ...p, [c.id]: '' }));
+                                }
+                              }}
+                              className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              + #Tag
+                            </button>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
                           {count} tugas
                         </td>
                         <td className="py-2.5 px-3">
