@@ -13,6 +13,122 @@ export function uid(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export type TaskGroupByMode =
+  | 'category_sub'
+  | 'category'
+  | 'priority'
+  | 'deadline'
+  | 'tag'
+  | 'recurrence'
+  | 'none';
+
+export interface CategorySubgroup<T extends { category?: string; subcategory?: string }> {
+  key: string;
+  label: string;
+  isUncategorizedSub: boolean;
+  items: T[];
+}
+
+export interface CategoryGroupBucket<T extends { category?: string; subcategory?: string }> {
+  key: string;
+  label: string;
+  color: string;
+  totalCount: number;
+  subgroups: CategorySubgroup<T>[];
+}
+
+export function groupItemsByCategoryAndSubcategory<
+  T extends { category?: string; subcategory?: string },
+>(items: T[], categories: CategoryGroup[]): CategoryGroupBucket<T>[] {
+  const catOrder = new Map<string, number>();
+  const catColorMap = new Map<string, string>();
+  const subOrderByCat = new Map<string, Map<string, number>>();
+
+  categories.forEach((c, idx) => {
+    const key = c.name.trim().toLowerCase();
+    catOrder.set(key, idx);
+    catColorMap.set(key, c.color || '#64748b');
+    const subMap = new Map<string, number>();
+    (c.subcategories || []).forEach((s, sIdx) => {
+      subMap.set(s.trim().toLowerCase(), sIdx);
+    });
+    subOrderByCat.set(key, subMap);
+  });
+
+  const bucketMap = new Map<
+    string,
+    {
+      key: string;
+      label: string;
+      color: string;
+      subMap: Map<string, CategorySubgroup<T>>;
+    }
+  >();
+
+  items.forEach((item) => {
+    const catLabel = (item.category || '').trim() || 'Umum';
+    const catKey = catLabel.toLowerCase();
+    let bucket = bucketMap.get(catKey);
+    if (!bucket) {
+      bucket = {
+        key: catKey,
+        label: catLabel,
+        color: catColorMap.get(catKey) || getCategoryColor(categories, catLabel),
+        subMap: new Map(),
+      };
+      bucketMap.set(catKey, bucket);
+    }
+
+    const rawSub = (item.subcategory || '').trim();
+    const subKey = rawSub ? rawSub.toLowerCase() : '__none';
+    const subLabel = rawSub || 'Tanpa Subkategori';
+    let sg = bucket.subMap.get(subKey);
+    if (!sg) {
+      sg = {
+        key: subKey,
+        label: subLabel,
+        isUncategorizedSub: !rawSub,
+        items: [],
+      };
+      bucket.subMap.set(subKey, sg);
+    }
+    sg.items.push(item);
+  });
+
+  return Array.from(bucketMap.values())
+    .sort((a, b) => {
+      const oa = catOrder.has(a.key) ? catOrder.get(a.key)! : Number.MAX_SAFE_INTEGER;
+      const ob = catOrder.has(b.key) ? catOrder.get(b.key)! : Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return a.label.localeCompare(b.label, 'id');
+    })
+    .map((b) => {
+      const configuredSubOrder = subOrderByCat.get(b.key);
+      const subgroups = Array.from(b.subMap.values()).sort((a, bSub) => {
+        if (a.isUncategorizedSub && !bSub.isUncategorizedSub) return 1;
+        if (!a.isUncategorizedSub && bSub.isUncategorizedSub) return -1;
+        if (configuredSubOrder) {
+          const oa = configuredSubOrder.has(a.key)
+            ? configuredSubOrder.get(a.key)!
+            : Number.MAX_SAFE_INTEGER;
+          const ob = configuredSubOrder.has(bSub.key)
+            ? configuredSubOrder.get(bSub.key)!
+            : Number.MAX_SAFE_INTEGER;
+          if (oa !== ob) return oa - ob;
+        }
+        return a.label.localeCompare(bSub.label, 'id');
+      });
+      const totalCount = subgroups.reduce((acc, s) => acc + s.items.length, 0);
+      return {
+        key: b.key,
+        label: b.label,
+        color: b.color,
+        totalCount,
+        subgroups,
+      };
+    });
+}
+
 export function normalizeTag(raw: string): string {
   return raw
     .replace(/^#+/, '')
