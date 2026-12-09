@@ -438,8 +438,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               )}
             </div>
           )}
-          {/* Mobile Cards (< sm) */}
-          <div className="sm:hidden space-y-2.5">
+          {/* Mobile & Tablet Cards (< lg) */}
+          <div className="lg:hidden space-y-2.5">
             {pagedHistory.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
                 Belum ada riwayat tugas selesai.
@@ -464,7 +464,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onDuplicateFromHistory(h)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 shrink-0 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 shrink-0 cursor-pointer min-h-[34px]"
                       >
                         <RotateCcw className="w-3 h-3" />
                         Ulang
@@ -509,8 +509,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             )}
           </div>
 
-          {/* Desktop Table (>= sm) */}
-          <div className="hidden sm:block rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto shadow-xs">
+          {/* Desktop Table (>= lg) */}
+          <div className="hidden lg:block rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto shadow-xs">
             <table className="w-full border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/70 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
@@ -663,13 +663,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       ) : activeTab === 'analytics' ? (
         <div className="space-y-4">
           {/* KPI Row */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-1">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 items-stretch">
+            <div className="h-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 flex flex-col justify-between gap-1">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <span>Total Selesai</span>
-                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
               </div>
-              <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+              <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums leading-tight">
                 {analytics.totalCompleted}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
@@ -677,12 +677,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-1">
+            <div className="h-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 flex flex-col justify-between gap-1">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <span>Ketepatan Waktu</span>
-                <TrendingUp className="w-4 h-4 text-indigo-500" />
+                <TrendingUp className="w-4 h-4 text-indigo-500 shrink-0" />
               </div>
-              <div className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 tabular-nums">
+              <div className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 tabular-nums leading-tight">
                 {analytics.onTimePct}%
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
@@ -690,28 +690,25 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-1">
+            <div className="h-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 flex flex-col justify-between gap-1">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                <span>7 Hari & Streak</span>
-                <Flame className="w-4 h-4 text-amber-500" />
+                <span>7 Hari &amp; Streak</span>
+                <Flame className="w-4 h-4 text-amber-500 shrink-0" />
               </div>
-              <div className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 tabular-nums">
-                {analytics.last7Total}{' '}
-                <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                  ({analytics.streak} hari beruntun)
-                </span>
+              <div className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 tabular-nums leading-tight">
+                {analytics.last7Total}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Konsistensi penyelesaian harian
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {analytics.streak} hari beruntun
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-1">
+            <div className="h-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 flex flex-col justify-between gap-1">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
                 <span>Kategori Terbanyak</span>
-                <Layers className="w-4 h-4 text-violet-500" />
+                <Layers className="w-4 h-4 text-violet-500 shrink-0" />
               </div>
-              <div className="text-lg font-extrabold text-slate-900 dark:text-white truncate">
+              <div className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white truncate leading-tight">
                 {analytics.topCategory ? analytics.topCategory.name : '-'}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
@@ -747,8 +744,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 </div>
               </div>
 
-              <div className="h-44 flex items-end gap-1.5 sm:gap-2 pt-3 border-b border-slate-200 dark:border-slate-800 pb-2">
-                {analytics.days.map((d) => {
+              <div className="h-44 flex items-end gap-1 sm:gap-2 pt-3 border-b border-slate-200 dark:border-slate-800 pb-2">
+                {analytics.days.map((d, idx) => {
                   const isSelected = activeDayDetail?.dateStr === d.dateStr;
                   const onTimeH = Math.round((d.onTime / analytics.maxDaily) * 128);
                   const lateH = Math.round((d.late / analytics.maxDaily) * 128);
@@ -765,7 +762,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                       }`}
                     >
-                      <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                      <span className="text-[9.5px] sm:text-[10px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
                         {d.total > 0 ? d.total : ''}
                       </span>
                       <div className="w-full max-w-[26px] flex flex-col-reverse overflow-hidden rounded-t-md">
@@ -792,7 +789,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         )}
                       </div>
                       <span
-                        className={`text-[9.5px] tabular-nums ${
+                        className={`text-[9px] sm:text-[9.5px] tabular-nums whitespace-nowrap ${
+                          idx % 2 === 0 || isSelected ? 'block' : 'hidden sm:block'
+                        } ${
                           isSelected
                             ? 'font-bold text-indigo-600 dark:text-indigo-400'
                             : 'text-slate-400'
@@ -1052,24 +1051,24 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 .map((h) => (
                   <div
                     key={h.id}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex flex-wrap items-center justify-between gap-2"
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                      <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 break-words sm:truncate">
                         {h.title}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
                         {h.category || 'Umum'}
                         {h.subcategory ? ` / ${h.subcategory}` : ''} · Selesai{' '}
                         {formatShortDateTime(h.completedAt)}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center justify-end gap-1.5 shrink-0 w-full sm:w-auto pt-2 sm:pt-0 border-t border-slate-100 dark:border-slate-800 sm:border-t-0">
                       {onUnarchiveItem && (
                         <button
                           type="button"
                           onClick={() => onUnarchiveItem(h.id)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[34px]"
                         >
                           Kembalikan ke Riwayat
                         </button>
@@ -1077,7 +1076,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onDuplicateFromHistory(h)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer min-h-[34px]"
                       >
                         <RotateCcw className="w-3 h-3" />
                         Ulang
@@ -1090,8 +1089,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         </div>
       ) : (
         <div className="space-y-3">
-          {/* Mobile Log Cards (< sm) */}
-          <div className="sm:hidden space-y-2">
+          {/* Mobile Log Cards (< md) */}
+          <div className="md:hidden space-y-2">
             {pagedLogs.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-8 text-center text-xs text-slate-500">
                 Belum ada log aktivitas.
@@ -1116,7 +1115,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             )}
           </div>
 
-          <div className="hidden sm:block rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto shadow-xs">
+          <div className="hidden md:block rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto shadow-xs">
             <table className="w-full border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/70 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
@@ -1197,42 +1196,44 @@ export const PaginationFooter: React.FC<PaginationFooterProps> = ({
   const end = Math.min(totalItems, page * pageSize);
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
       <div className="text-slate-600 dark:text-slate-400 font-medium tabular-nums">
         Menampilkan <strong>{start}–{end}</strong> dari <strong>{totalItems}</strong> data
       </div>
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap w-full sm:w-auto">
         <label className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
           <span>Baris:</span>
           <select
             value={pageSize}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200"
+            className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-800 dark:text-slate-200 min-h-[34px]"
           >
             <option value={25}>25</option>
             <option value={50}>50</option>
             <option value={100}>100</option>
           </select>
         </label>
-        <button
-          type="button"
-          disabled={page <= 1}
-          onClick={() => onPageChange(page - 1)}
-          className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer text-slate-700 dark:text-slate-200"
-        >
-          Prev
-        </button>
-        <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
-          {page} / {totalPages}
-        </span>
-        <button
-          type="button"
-          disabled={page >= totalPages}
-          onClick={() => onPageChange(page + 1)}
-          className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer text-slate-700 dark:text-slate-200"
-        >
-          Next
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={page <= 1}
+            onClick={() => onPageChange(page - 1)}
+            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer text-slate-700 dark:text-slate-200 min-h-[34px]"
+          >
+            Prev
+          </button>
+          <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums px-1">
+            {page} / {totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={page >= totalPages}
+            onClick={() => onPageChange(page + 1)}
+            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer text-slate-700 dark:text-slate-200 min-h-[34px]"
+          >
+            Next
+          </button>
+        </div>
       </div>
     </div>
   );

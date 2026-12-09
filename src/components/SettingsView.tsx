@@ -246,11 +246,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                 </div>
                 {user ? (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={onForceCloudSync}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[36px]"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Sync Sekarang
@@ -258,7 +258,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <button
                       type="button"
                       onClick={onGoogleSignOut}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-semibold cursor-pointer min-h-[36px]"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       Keluar
@@ -330,7 +330,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         : 'PWA Browser'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                     <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
                       <div className="text-[11px] text-slate-500">Fokus Hari Ini</div>
                       <div className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
@@ -396,7 +396,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <select
                       value={settings.targetCalendarId || 'primary'}
                       onChange={(e) => onSetTargetCalendar(e.target.value)}
-                      className="w-full max-w-md px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                      className="w-full max-w-md px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100"
                     >
                       {calendars
                         .filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer')
@@ -465,7 +465,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         {settings.categories.map((cat) => (
                           <div
                             key={cat.id}
-                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                           >
                             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100 truncate">
                               <span
@@ -482,7 +482,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 else delete nextMap[cat.name];
                                 onUpdateSettings({ categoryCalendarMap: nextMap });
                               }}
-                              className="max-w-[170px] px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
+                              className="w-full sm:w-auto sm:max-w-[180px] px-2.5 py-1.5 sm:py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-[11px]"
                             >
                               <option value="">Default Target</option>
                               {calendars
@@ -578,8 +578,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
 
-            {/* Mobile Card List (< sm) */}
-            <div className="sm:hidden space-y-2.5">
+            {/* Mobile & Tablet Card List (< lg) */}
+            <div className="lg:hidden space-y-2.5">
               {settings.categories.map((c: CategoryGroup) => {
                 const count = tasks.filter(
                   (t) => t.status === 'active' && t.category === c.name
@@ -601,7 +601,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               type="text"
                               value={renamingText}
                               onChange={(e) => setRenamingText(e.target.value)}
-                              className="w-32 px-2 py-1 rounded border border-indigo-400 bg-white dark:bg-slate-800 text-xs"
+                              className="w-32 px-2 py-1 rounded border border-indigo-400 bg-white dark:bg-slate-800 text-base sm:text-xs"
                             />
                             <button
                               type="button"
@@ -727,7 +727,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           placeholder="+ #tag default..."
                           className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-[11px]"
                         />
-                        <button
+                          <button
                           type="button"
                           onClick={() => {
                             if ((tagInputs[c.id] || '').trim()) {
@@ -735,7 +735,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               setTagInputs((p) => ({ ...p, [c.id]: '' }));
                             }
                           }}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer min-h-[38px]"
                         >
                           + #Tag
                         </button>
@@ -746,8 +746,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               })}
             </div>
 
-            {/* Desktop Table (>= sm) */}
-            <div className="hidden sm:block rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            {/* Desktop Table (>= lg) */}
+            <div className="hidden lg:block rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
@@ -964,7 +964,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         type="button"
                         onClick={() => setDetailCategoryName(null)}
                         aria-label="Tutup"
-                        className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center shrink-0"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -1166,7 +1166,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={settings.fcmVapidKey || ''}
                   onChange={(e) => onUpdateSettings({ fcmVapidKey: e.target.value.trim() })}
                   placeholder="Tempel public VAPID key dari Firebase Console → Cloud Messaging → Web Push certificates..."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 font-mono"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100 font-mono"
                 />
                 {bgPushStatus?.error && (
                   <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
@@ -1177,7 +1177,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200 w-full sm:w-auto">
                 Tambah Template Pengingat:
               </span>
               <input
@@ -1185,14 +1185,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 min={1}
                 value={newTplVal}
                 onChange={(e) => setNewTplVal(Number(e.target.value) || 1)}
-                className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs min-h-[38px] sm:min-h-[34px]"
               />
               <select
                 value={newTplUnit}
                 onChange={(e) =>
                   setNewTplUnit(e.target.value as 'days' | 'hours' | 'minutes')
                 }
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                className="flex-1 sm:flex-initial px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs min-h-[38px] sm:min-h-[34px]"
               >
                 <option value="days">Hari Sebelum</option>
                 <option value="hours">Jam Sebelum</option>
@@ -1201,13 +1201,80 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => onAddNotifTemplate(newTplVal, newTplUnit)}
-                className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold cursor-pointer"
+                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[38px] sm:min-h-[34px]"
               >
                 + Tambah
               </button>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            {/* Mobile Template Cards (< md) */}
+            <div className="md:hidden space-y-2">
+              {settings.notificationTemplates.map((tpl: NotificationTemplate) => {
+                const unitName =
+                  tpl.unit === 'days' ? 'Hari' : tpl.unit === 'hours' ? 'Jam' : 'Menit';
+                return (
+                  <div
+                    key={`mtpl_${tpl.id}`}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          {tpl.label}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                          {tpl.value === 0
+                            ? 'Saat Deadline'
+                            : `${tpl.value} ${unitName} Sebelum`}
+                        </div>
+                      </div>
+                      {tpl.system ? (
+                        <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10.5px] font-semibold text-slate-500">
+                          Bawaan
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteNotifTemplate(tpl.id)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 text-[11px] font-semibold cursor-pointer"
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 text-xs text-slate-700 dark:text-slate-200">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={tpl.enabled}
+                          onChange={(e) =>
+                            onToggleNotifTemplateFlag(tpl.id, 'enabled', e.target.checked)
+                          }
+                        />
+                        <span>Tampilkan ({tpl.enabled ? 'Aktif' : 'Sembunyi'})</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={tpl.defaultChecked}
+                          onChange={(e) =>
+                            onToggleNotifTemplateFlag(
+                              tpl.id,
+                              'defaultChecked',
+                              e.target.checked
+                            )
+                          }
+                        />
+                        <span>Default ({tpl.defaultChecked ? 'Ya' : 'Tidak'})</span>
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Template Table (>= md) */}
+            <div className="hidden md:block rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
@@ -1297,7 +1364,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="text"
                   value={exportTitle}
                   onChange={(e) => setExportTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
                 />
               </div>
               <div>
@@ -1307,7 +1374,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <select
                   value={exportScope}
                   onChange={(e) => setExportScope(e.target.value as ExportScope)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
                 >
                   <option value="all_with_history">Semua Tugas + Riwayat Selesai</option>
                   <option value="active_only">Hanya Tugas Aktif</option>
@@ -1323,7 +1390,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="text"
                   value={exportAuthor}
                   onChange={(e) => setExportAuthor(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
                 />
               </div>
               <div className="flex flex-wrap gap-2 pt-1">
@@ -1416,7 +1483,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             : settings.lastAutoBackupAt,
                       })
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
                   >
                     <option value="false">Nonaktif</option>
                     <option value="true">Aktif (Terjadwal)</option>
@@ -1434,7 +1501,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         autoBackupIntervalMinutes: Number(e.target.value) || 60,
                       })
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
                   >
                     <option value={15}>Setiap 15 Menit</option>
                     <option value={60}>Setiap 1 Jam</option>
@@ -1458,7 +1525,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={onPickBackupFolder}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold cursor-pointer min-h-[36px]"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                     Pilih Folder
@@ -1466,7 +1533,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={onClearBackupFolder}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer min-h-[36px]"
                   >
                     Reset
                   </button>
@@ -1518,7 +1585,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onChange={(e) =>
                     onUpdateSettings({ autoArchiveDays: Number(e.target.value) })
                   }
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs min-h-[36px]"
                 >
                   <option value={0}>Arsip Otomatis: Nonaktif</option>
                   <option value={90}>Arsipkan &gt; 90 Hari</option>
@@ -1529,7 +1596,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={onRunAutoArchiveNow}
-                    className="px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-semibold cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-semibold cursor-pointer min-h-[36px]"
                   >
                     Arsipkan Sekarang
                   </button>
@@ -1538,7 +1605,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={onOpenTrash}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer min-h-[36px]"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Tempat Sampah ({trashedCount})
@@ -1547,20 +1614,82 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
                   Snapshot Backup Internal ({internalBackups.length}/10)
                 </h4>
                 <button
                   type="button"
                   onClick={() => onRunFullBackup('Snapshot Cepat', false)}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold cursor-pointer min-h-[34px]"
                 >
                   + Buat Snapshot
                 </button>
               </div>
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+
+              {/* Mobile Snapshot Cards (< md) */}
+              <div className="md:hidden space-y-2">
+                {internalBackups.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 py-6 text-center text-xs text-slate-500">
+                    Belum ada snapshot backup.
+                  </div>
+                ) : (
+                  internalBackups.map((b, i) => (
+                    <div
+                      key={`mb_${b.id}`}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                            #{i + 1} · {b.trigger}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                            {new Date(b.createdAt).toLocaleString('id-ID')}
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold tabular-nums shrink-0">
+                          {b.sizeLabel}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                        <span className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                          {b.taskCount} Tugas, {b.historyCount} Riwayat
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onRestoreInternalBackup(b.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer min-h-[34px]"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Restore
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDownloadInternalBackup(b.id)}
+                            aria-label="Unduh Snapshot"
+                            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteInternalBackup(b.id)}
+                            aria-label="Hapus Snapshot"
+                            className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="hidden md:block rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">

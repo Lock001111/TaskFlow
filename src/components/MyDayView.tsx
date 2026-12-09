@@ -259,23 +259,23 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0 flex-wrap pl-8 sm:pl-0">
+        <div className="flex items-center justify-end gap-1.5 shrink-0 flex-wrap pt-2 border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0 sm:pt-0">
           {badge === 'inbox' ? (
             <>
               <button
                 type="button"
                 onClick={() => onEditTask(task.id)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[36px]"
+                className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[38px] flex-1 sm:flex-initial"
               >
-                <Pencil className="w-3.5 h-3.5" />
+                <Pencil className="w-3.5 h-3.5 shrink-0" />
                 Lengkapi Detail
               </button>
               <button
                 type="button"
                 onClick={() => onMarkDetailsReady(task.id)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-h-[36px]"
+                className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-h-[38px]"
               >
-                <Check className="w-3.5 h-3.5" />
+                <Check className="w-3.5 h-3.5 shrink-0" />
                 Tandai Siap
               </button>
             </>
@@ -284,25 +284,26 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleComplete(task.id)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer min-h-[36px]"
+                className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer min-h-[38px] flex-1 sm:flex-initial"
               >
-                <Check className="w-3.5 h-3.5" />
+                <Check className="w-3.5 h-3.5 shrink-0" />
                 Selesai
               </button>
               <button
                 type="button"
                 onClick={() => onMoveToTomorrow(task.id)}
                 title="Geser jadwal ke besok"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-h-[36px]"
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-h-[38px]"
               >
-                <CalendarArrowUp className="w-3.5 h-3.5" />
+                <CalendarArrowUp className="w-3.5 h-3.5 shrink-0" />
                 Besok
               </button>
               <button
                 type="button"
                 onClick={() => onEditTask(task.id)}
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-w-[36px] min-h-[36px] flex items-center justify-center"
+                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-w-[38px] min-h-[38px] flex items-center justify-center"
                 title="Edit tugas"
+                aria-label="Edit tugas"
               >
                 <Pencil className="w-3.5 h-3.5" />
               </button>

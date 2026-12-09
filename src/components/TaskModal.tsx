@@ -884,7 +884,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                   </div>
 
                   <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 w-full sm:w-auto">
                       Kustom:
                     </span>
                     <input
@@ -893,12 +893,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                       value={customNotifVal}
                       onChange={(e) => setCustomNotifVal(e.target.value)}
                       placeholder="Angka"
-                      className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
+                      className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 min-h-[38px] sm:min-h-[34px]"
                     />
                     <select
                       value={customNotifUnit}
                       onChange={(e) => setCustomNotifUnit(e.target.value as 'days' | 'hours')}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
+                      className="flex-1 sm:flex-initial px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 min-h-[38px] sm:min-h-[34px]"
                     >
                       <option value="days">Hari Sebelum</option>
                       <option value="hours">Jam Sebelum</option>
@@ -906,7 +906,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                     <button
                       type="button"
                       onClick={handleAddCustomNotif}
-                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[38px] sm:min-h-[34px]"
                     >
                       + Tambah
                     </button>
@@ -962,7 +962,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleAddTag()}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shrink-0 min-h-[38px] sm:min-h-[34px]"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Tag
@@ -1032,7 +1032,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 <button
                   type="button"
                   onClick={handleAddSubtask}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shrink-0 min-h-[38px] sm:min-h-[34px]"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Tambah
@@ -1100,14 +1100,14 @@ export const TaskModal: React.FC<TaskModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+            className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-h-[40px]"
           >
             Batal
           </button>
           <button
             ref={submitBtnRef}
             type="submit"
-            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-400 text-white text-xs font-semibold cursor-pointer"
+            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-400 text-white text-xs font-semibold cursor-pointer min-h-[40px]"
           >
             Simpan Tugas
           </button>

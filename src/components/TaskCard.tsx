@@ -248,52 +248,64 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             </button>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <h3
-                  className={`font-bold break-words leading-snug ${
-                    isCompact ? 'text-[13.5px]' : 'text-[14.5px] sm:text-[15px]'
-                  } ${
-                    task.status === 'completed'
-                      ? 'line-through text-slate-500 dark:text-slate-400'
-                      : 'text-slate-900 dark:text-slate-100'
-                  }`}
-                >
-                  {task.title}
-                </h3>
-                <span
-                  className={`inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-md border text-[10.5px] sm:text-[11px] font-semibold whitespace-nowrap ${prio.badgeClass}`}
-                >
-                  {prio.label}
-                </span>
-                {!isCompact && visualState === 'in_notif' && task.status === 'active' && (
-                  <span
-                    className={`inline-flex items-center gap-1 text-[10.5px] sm:text-[11px] font-semibold ${
-                      hasRem
-                        ? 'text-teal-700 dark:text-teal-300'
-                        : 'text-amber-700 dark:text-amber-300'
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
+                  <h3
+                    className={`font-bold break-words leading-snug ${
+                      isCompact ? 'text-[13.5px]' : 'text-[14.5px] sm:text-[15px]'
+                    } ${
+                      task.status === 'completed'
+                        ? 'line-through text-slate-500 dark:text-slate-400'
+                        : 'text-slate-900 dark:text-slate-100'
                     }`}
                   >
-                    {hasRem ? <BellRing className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                    Masuk Jadwal Pengingat
-                  </span>
-                )}
-                {!isCompact && visualState === 'overdue' && task.status === 'active' && (
-                  <span className="inline-flex items-center gap-1 text-[10.5px] sm:text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                    <AlertTriangle className="w-3 h-3" />
-                    Mendesak / Terlambat
-                  </span>
-                )}
-                {task.needsDetails && task.status === 'active' && (
-                  <button
-                    type="button"
-                    onClick={() => onEdit(task.id)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
+                    {task.title}
+                  </h3>
+                  <span
+                    className={`inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-md border text-[10.5px] sm:text-[11px] font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
                   >
-                    <Sparkles className="w-3 h-3" />
-                    Input Cepat · Lengkapi
-                  </button>
-                )}
+                    {prio.label}
+                  </span>
+                </div>
               </div>
+
+              {((!isCompact && (visualState === 'in_notif' || visualState === 'overdue') && task.status === 'active') ||
+                (task.needsDetails && task.status === 'active')) && (
+                <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  {!isCompact && visualState === 'overdue' && task.status === 'active' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      Mendesak / Terlambat
+                    </span>
+                  )}
+                  {!isCompact && visualState === 'in_notif' && task.status === 'active' && (
+                    <span
+                      className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                        hasRem
+                          ? 'text-teal-700 dark:text-teal-300'
+                          : 'text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {hasRem ? (
+                        <BellRing className="w-3 h-3 shrink-0" />
+                      ) : (
+                        <Clock className="w-3 h-3 shrink-0" />
+                      )}
+                      Masuk Jadwal Pengingat
+                    </span>
+                  )}
+                  {task.needsDetails && task.status === 'active' && (
+                    <button
+                      type="button"
+                      onClick={() => onEdit(task.id)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3 shrink-0" />
+                      Input Cepat · Lengkapi
+                    </button>
+                  )}
+                </div>
+              )}
 
               {task.description && (
                 <p
@@ -367,7 +379,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
               {/* Cross-Category Hashtags */}
               {tags.length > 0 && (
-                <div className={`${isCompact ? 'mt-1' : 'mt-2'} flex flex-wrap items-center gap-1.5`}>
+                <div className={`${isCompact ? 'mt-1.5' : 'mt-2'} flex flex-wrap items-center gap-1.5`}>
                   {tags.map((tg) => (
                     <button
                       key={tg}
@@ -388,23 +400,23 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </div>
 
           {/* Right: Schedule Spotlight + Actions */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-2 shrink-0 pt-1 sm:pt-0">
+          <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 mt-0.5 border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0 sm:pt-0 sm:mt-0">
             <div
-              className={`rounded-lg border text-left sm:text-right flex-1 sm:flex-initial tabular-nums ${spotlightClass} ${
+              className={`rounded-lg border text-left sm:text-right min-w-0 flex-1 sm:flex-initial tabular-nums ${spotlightClass} ${
                 isCompact
-                  ? 'px-2.5 py-1 min-w-[130px] sm:min-w-[152px]'
-                  : 'px-2.5 sm:px-3 py-1.5 min-w-[140px] sm:min-w-[168px]'
+                  ? 'px-2.5 py-1 sm:min-w-[148px]'
+                  : 'px-2.5 sm:px-3 py-1.5 sm:min-w-[168px]'
               }`}
             >
-              <div className="text-[10px] sm:text-[10.5px] font-bold tracking-wide flex items-center sm:justify-end gap-1">
+              <div className="text-[10px] sm:text-[10.5px] font-bold tracking-wide flex items-center sm:justify-end gap-1 leading-tight">
                 {hasRem && <BellRing className="w-3 h-3 shrink-0" />}
-                <span>{getDeadlineCountdownLabel(task)}</span>
+                <span className="truncate">{getDeadlineCountdownLabel(task)}</span>
               </div>
-              <div className="text-[11.5px] sm:text-xs font-bold mt-0.5">
+              <div className="text-[11px] sm:text-xs font-bold mt-0.5 leading-tight truncate">
                 {hasDl
                   ? formatDisplayDate(task.dueDate, task.dueTime)
                   : hasRem
-                  ? `${formatDisplayDate(task.reminderDate, task.reminderTime)} · Tanpa Deadline`
+                  ? `${formatDisplayDate(task.reminderDate, task.reminderTime)} · Pengingat`
                   : 'Fleksibel'}
               </div>
             </div>
@@ -420,7 +432,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                       : 'Kirim ke Google Calendar'
                   }
                   className={`rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center justify-center ${
-                    isCompact ? 'p-1.5 min-w-[32px] min-h-[32px]' : 'p-2 min-w-[38px] min-h-[38px]'
+                    isCompact ? 'w-8 h-8' : 'w-9 h-9'
                   }`}
                 >
                   {task.googleCalendarEventId ? (
@@ -436,7 +448,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   onClick={() => onEdit(task.id)}
                   title="Edit tugas"
                   className={`rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center justify-center ${
-                    isCompact ? 'p-1.5 min-w-[32px] min-h-[32px]' : 'p-2 min-w-[38px] min-h-[38px]'
+                    isCompact ? 'w-8 h-8' : 'w-9 h-9'
                   }`}
                 >
                   <Pencil className="w-4 h-4" />
@@ -447,7 +459,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   type="button"
                   onClick={() => onSaveAsTemplate(task)}
                   title="Jadikan template tugas"
-                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer min-w-[38px] min-h-[38px] flex items-center justify-center"
+                  className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center justify-center"
                 >
                   <BookmarkPlus className="w-4 h-4" />
                 </button>
@@ -457,7 +469,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 onClick={() => onDelete(task.id)}
                 title="Hapus tugas (ke Tempat Sampah)"
                 className={`rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer flex items-center justify-center ${
-                  isCompact ? 'p-1.5 min-w-[32px] min-h-[32px]' : 'p-2 min-w-[38px] min-h-[38px]'
+                  isCompact ? 'w-8 h-8' : 'w-9 h-9'
                 }`}
               >
                 <Trash2 className="w-4 h-4" />

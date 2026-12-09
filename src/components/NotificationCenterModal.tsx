@@ -29,30 +29,31 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg max-h-[88vh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+        className="w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Bell className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              Pusat Notifikasi & Push Mendesak
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Bell className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+              Pusat Notifikasi &amp; Push Mendesak
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            aria-label="Tutup"
+            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 space-y-3 overflow-y-auto">
+        <div className="p-4 space-y-3 overflow-y-auto flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <div className="flex flex-wrap items-center gap-2">
               {permissionStatus !== 'granted' && permissionStatus !== 'unsupported' && (
@@ -134,7 +135,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                         <button
                           type="button"
                           onClick={() => onSnoozeNotification(n.id, 15)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[32px]"
                         >
                           <Clock className="w-3 h-3" />
                           Tunda 15m
@@ -142,7 +143,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                         <button
                           type="button"
                           onClick={() => onCompleteTaskFromNotif(n.taskId)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 text-white text-[10.5px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer min-h-[32px]"
                         >
                           <Check className="w-3 h-3" />
                           Selesaikan

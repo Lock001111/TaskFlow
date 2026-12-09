@@ -330,11 +330,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     <div className="space-y-3 sm:space-y-3.5">
       {/* Header bar */}
       <div
-        className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 ${
+        className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 ${
           pinned ? 'lg:sticky lg:top-16 z-20 shadow-md' : 'shadow-xs'
         }`}
       >
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => onChangeMonth(-1)}
@@ -343,7 +343,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 min-w-[120px] sm:min-w-[140px] text-center capitalize">
+          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 min-w-[130px] sm:min-w-[150px] text-center capitalize">
             {monthTitle}
           </h2>
           <button
@@ -356,14 +356,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <div className="flex items-center justify-end gap-1.5 sm:gap-2 flex-wrap w-full sm:w-auto">
           {isCalendarConnected ? (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 type="button"
                 onClick={onRefreshGoogleCalendar}
                 disabled={isLoadingCalendar}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50 min-h-[36px]"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoadingCalendar ? 'animate-spin' : ''}`} />
                 <span className="hidden sm:inline">Muat Ulang</span>
@@ -374,7 +374,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   type="button"
                   onClick={onOpenTwoWaySync}
                   disabled={isLoadingCalendar}
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 cursor-pointer disabled:opacity-50 min-h-[36px]"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Sync 2 Arah</span>
@@ -392,7 +392,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <button
             type="button"
             onClick={onGoToday}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap min-h-[36px]"
           >
             Hari Ini
           </button>
@@ -413,7 +413,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       </div>
 
       {/* Calendar Grid + Side Day Panel */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-3 sm:gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] xl:grid-cols-[1fr_380px] gap-3 sm:gap-4 items-start">
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 sm:p-3.5 shadow-xs">
           <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
             {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((w, i) => (
@@ -614,7 +614,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             })}
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-indigo-500" />
               Tugas Deadline
@@ -731,24 +731,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             {prio.label}
                           </span>
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                           <span>
                             {formatDisplayDate(dateStr, schedTime)} · {task.category}
                             {isProjected ? ' · Berulang' : ''}
                           </span>
                           {!isProjected && (
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => onToggleComplete(task.id)}
-                                className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10.5px] font-semibold cursor-pointer"
+                                className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer min-h-[30px]"
                               >
                                 Selesai
                               </button>
                               <button
                                 type="button"
                                 onClick={() => onEditTask(task.id)}
-                                className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[30px]"
                               >
                                 Edit
                               </button>
@@ -849,17 +849,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     ))}
                 </select>
               )}
-              <div className="flex justify-end gap-1.5">
+              <div className="flex justify-end gap-1.5 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowAddEventForm(false)}
-                  className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs cursor-pointer"
+                  className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[34px]"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-2.5 py-1 rounded-md bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                  className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer min-h-[34px]"
                 >
                   Simpan Acara
                 </button>

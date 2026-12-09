@@ -3080,8 +3080,8 @@ export default function App() {
         {/* Main Workspace */}
         <div className="flex flex-col min-w-0">
           {/* Top Bar */}
-          <header className="sticky top-0 z-25 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-5 py-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
+          <header className="sticky top-0 z-25 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-1 min-w-0">
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
@@ -3091,8 +3091,21 @@ export default function App() {
                 <Menu className="w-4.5 h-4.5" />
               </button>
 
-              <div className="relative flex-1 max-w-md min-w-0">
-                <Search className="w-4 h-4 text-slate-400 absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              {/* Brand label on mobile so header stays airy */}
+              <div className="sm:hidden flex items-center gap-2 min-w-0">
+                <img
+                  src={`${import.meta.env.BASE_URL}icon.svg`}
+                  alt="TaskFlow Pro"
+                  className="w-7 h-7 rounded-lg shrink-0 shadow-xs"
+                />
+                <span className="text-sm font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+                  TaskFlow Pro
+                </span>
+              </div>
+
+              {/* Desktop / Tablet inline search */}
+              <div className="hidden sm:block relative flex-1 max-w-md min-w-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   ref={searchInputRef}
                   type="text"
@@ -3102,8 +3115,21 @@ export default function App() {
                     setTaskPage(1);
                   }}
                   placeholder="Cari tugas, #tag, kategori..."
-                  className="w-full pl-8 sm:pl-9 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+                  className="w-full pl-9 pr-8 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setTaskPage(1);
+                    }}
+                    aria-label="Bersihkan pencarian"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -3223,11 +3249,39 @@ export default function App() {
           </header>
 
           {/* Content Container */}
-          <main className="p-3 pb-24 sm:p-5 lg:pb-5 max-w-[1400px] w-full mx-auto space-y-3.5 sm:space-y-4">
-            {/* Compact Mobile View Switcher (Grid Wrap, zero horizontal scroll) */}
+          <main className="p-3 pb-24 sm:p-5 lg:pb-6 max-w-[1400px] w-full mx-auto space-y-3 sm:space-y-4">
+            {/* Mobile Full-Width Search Input (scrolls cleanly with content) */}
+            <div className="sm:hidden relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setTaskPage(1);
+                }}
+                placeholder="Cari tugas, #tag, atau kategori..."
+                className="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-base text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 shadow-xs"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setTaskPage(1);
+                  }}
+                  aria-label="Bersihkan pencarian"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Compact Mobile View Switcher (Single Segmented Grid-Wrap Card, zero horizontal scroll) */}
             <nav
               aria-label="Navigasi Cepat"
-              className="lg:hidden grid grid-cols-3 sm:grid-cols-6 gap-1.5"
+              className="lg:hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1 grid grid-cols-3 sm:grid-cols-6 gap-1 shadow-xs"
             >
               {(
                 [
@@ -3235,7 +3289,7 @@ export default function App() {
                   { id: 'tasks', label: 'Tugas', icon: <ClipboardList className="w-3.5 h-3.5 shrink-0" />, count: stats.active },
                   { id: 'calendar', label: 'Kalender', icon: <CalendarIcon className="w-3.5 h-3.5 shrink-0" />, count: stats.monthTasks },
                   { id: 'history', label: 'Riwayat', icon: <History className="w-3.5 h-3.5 shrink-0" /> },
-                  { id: 'settings', label: 'Pengaturan', icon: <Settings className="w-3.5 h-3.5 shrink-0" /> },
+                  { id: 'settings', label: 'Setelan', icon: <Settings className="w-3.5 h-3.5 shrink-0" /> },
                 ] as { id: AppView; label: string; icon: React.ReactNode; count?: number }[]
               ).map((nv) => {
                 const active = currentView === nv.id;
@@ -3247,17 +3301,17 @@ export default function App() {
                       if (nv.id === 'myday') setMyDayFocusScope('all');
                       setCurrentView(nv.id);
                     }}
-                    className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2.5 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                       active
-                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                     }`}
                   >
                     {nv.icon}
                     <span className="truncate">{nv.label}</span>
                     {nv.count !== undefined && nv.count > 0 && (
                       <span
-                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0 ${
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums shrink-0 leading-none ${
                           active
                             ? 'bg-white/20 text-white'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -3272,7 +3326,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setHashtagProgressOpen(true)}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2 py-1.5 rounded-lg text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
               >
                 <Hash className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">Progress</span>
@@ -3303,23 +3357,23 @@ export default function App() {
 
             {/* View-Adaptive Summary Cards */}
             {currentView === 'myday' && (
-              <section className="grid grid-cols-2 gap-2.5 sm:gap-3">
+              <section className="grid grid-cols-2 gap-2.5 sm:gap-3 items-stretch">
                 <button
                   type="button"
                   onClick={() =>
                     setMyDayFocusScope((cur) => (cur === 'today' ? 'all' : 'today'))
                   }
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     myDayFocusScope === 'today'
                       ? 'border-indigo-500 ring-2 ring-indigo-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      Tugas Aktif Hari Ini
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight">
+                      Aktif Hari Ini
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1 tabular-nums leading-none">
                       {stats.todayActiveCount}
                     </div>
                   </div>
@@ -3333,17 +3387,17 @@ export default function App() {
                   onClick={() =>
                     setMyDayFocusScope((cur) => (cur === 'overdue' ? 'all' : 'overdue'))
                   }
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     myDayFocusScope === 'overdue'
                       ? 'border-rose-500 ring-2 ring-rose-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-rose-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight">
                       Terlambat
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1 tabular-nums leading-none">
                       {stats.overdue}
                     </div>
                   </div>
@@ -3355,7 +3409,7 @@ export default function App() {
             )}
 
             {currentView === 'tasks' && (
-              <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 items-stretch">
                 <button
                   type="button"
                   onClick={() => {
@@ -3363,17 +3417,17 @@ export default function App() {
                     setFilterNeedsDetails(false);
                     setTaskPage(1);
                   }}
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     filterStatus === 'active' && !filterNeedsDetails
                       ? 'border-indigo-500 ring-2 ring-indigo-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       Tugas Aktif
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1 tabular-nums leading-none">
                       {stats.active}
                     </div>
                   </div>
@@ -3389,17 +3443,17 @@ export default function App() {
                     setFilterNeedsDetails(false);
                     setTaskPage(1);
                   }}
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     filterStatus === 'overdue'
                       ? 'border-rose-500 ring-2 ring-rose-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-rose-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       Terlambat
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1 tabular-nums leading-none">
                       {stats.overdue}
                     </div>
                   </div>
@@ -3415,17 +3469,17 @@ export default function App() {
                     setFilterNeedsDetails(false);
                     setTaskPage(1);
                   }}
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     filterStatus === 'upcoming'
                       ? 'border-amber-500 ring-2 ring-amber-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-amber-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       7 Hari Kedepan
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1 tabular-nums leading-none">
                       {stats.upcoming}
                     </div>
                   </div>
@@ -3437,13 +3491,13 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCurrentView('history')}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full"
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       Total Selesai
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums leading-none">
                       {stats.completed}
                     </div>
                   </div>
@@ -3455,23 +3509,23 @@ export default function App() {
             )}
 
             {currentView === 'calendar' && (
-              <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 items-stretch">
                 <button
                   type="button"
                   onClick={() =>
                     setCalendarCardFilter((cur) => (cur === 'active' ? 'none' : 'active'))
                   }
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     calendarCardFilter === 'active'
                       ? 'border-indigo-500 ring-2 ring-indigo-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       Tugas Aktif
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1 tabular-nums leading-none">
                       {stats.calActive}
                     </div>
                   </div>
@@ -3485,17 +3539,17 @@ export default function App() {
                   onClick={() =>
                     setCalendarCardFilter((cur) => (cur === 'overdue' ? 'none' : 'overdue'))
                   }
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     calendarCardFilter === 'overdue'
                       ? 'border-rose-500 ring-2 ring-rose-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-rose-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       Terlambat
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1 tabular-nums leading-none">
                       {stats.calOverdue}
                     </div>
                   </div>
@@ -3509,17 +3563,17 @@ export default function App() {
                   onClick={() =>
                     setCalendarCardFilter((cur) => (cur === 'upcoming' ? 'none' : 'upcoming'))
                   }
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     calendarCardFilter === 'upcoming'
                       ? 'border-amber-500 ring-2 ring-amber-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-amber-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       7 Hari Kedepan
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1 tabular-nums leading-none">
                       {stats.calUpcoming}
                     </div>
                   </div>
@@ -3533,17 +3587,17 @@ export default function App() {
                   onClick={() =>
                     setCalendarCardFilter((cur) => (cur === 'completed' ? 'none' : 'completed'))
                   }
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     calendarCardFilter === 'completed'
                       ? 'border-emerald-500 ring-2 ring-emerald-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-emerald-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       Total Selesai
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums leading-none">
                       {stats.calCompleted}
                     </div>
                   </div>
@@ -3555,23 +3609,23 @@ export default function App() {
             )}
 
             {currentView === 'history' && (
-              <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 items-stretch">
                 <button
                   type="button"
                   onClick={() =>
                     setHistoryCardFilter((cur) => (cur === 'ontime' ? 'all' : 'ontime'))
                   }
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     historyCardFilter === 'ontime'
                       ? 'border-emerald-500 ring-2 ring-emerald-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-emerald-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       Tepat Waktu
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums leading-none">
                       {stats.historyOnTime}
                     </div>
                   </div>
@@ -3585,17 +3639,17 @@ export default function App() {
                   onClick={() =>
                     setHistoryCardFilter((cur) => (cur === 'late' ? 'all' : 'late'))
                   }
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     historyCardFilter === 'late'
                       ? 'border-rose-500 ring-2 ring-rose-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-rose-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       Terlambat Selesai
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1 tabular-nums leading-none">
                       {stats.historyLate}
                     </div>
                   </div>
@@ -3609,17 +3663,17 @@ export default function App() {
                   onClick={() =>
                     setHistoryCardFilter((cur) => (cur === 'last7' ? 'all' : 'last7'))
                   }
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     historyCardFilter === 'last7'
                       ? 'border-amber-500 ring-2 ring-amber-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-amber-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       7 Hari Terakhir
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1 tabular-nums leading-none">
                       {stats.historyLast7}
                     </div>
                   </div>
@@ -3631,17 +3685,17 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setHistoryCardFilter('all')}
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                  className={`rounded-xl border p-3 sm:p-3.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 h-full ${
                     historyCardFilter === 'all'
                       ? 'border-indigo-500 ring-2 ring-indigo-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
                   }`}
                 >
-                  <div>
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="min-w-0">
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
                       Total Selesai
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-0.5 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-1 tabular-nums leading-none">
                       {stats.completed}
                     </div>
                   </div>
@@ -3693,117 +3747,24 @@ export default function App() {
                   onOpenPresetModal={() => setPresetModalOpen(true)}
                 />
 
-                {/* Filter Bar */}
+                {/* Filter & Controls Bar */}
                 <div
-                  className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-2.5 ${
+                  className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 space-y-3 ${
                     settings.pinnedHeaders.tasks ? 'lg:sticky lg:top-16 z-20 shadow-md' : 'shadow-xs'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
-                      <span className="text-xs font-bold text-slate-500 dark:text-slate-400 mr-0.5 shrink-0">
-                        Periode:
+                  {/* Row 1: Summary & View/Bulk Controls (Reset & Pin at far right) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+                        Daftar Tugas
                       </span>
-                      {(
-                        [
-                          { id: 'all', label: 'Semua', mobilePrimary: true },
-                          { id: 'none', label: 'Sekali', mobilePrimary: false },
-                          { id: 'daily', label: 'Harian', mobilePrimary: true },
-                          { id: 'weekly', label: 'Mingguan', mobilePrimary: true },
-                          { id: 'monthly', label: 'Bulanan', mobilePrimary: false },
-                          { id: 'yearly', label: 'Tahunan', mobilePrimary: false },
-                        ] as { id: 'all' | RecurrenceType; label: string; mobilePrimary: boolean }[]
-                      ).map((chip) => {
-                        const active =
-                          chip.id === 'all'
-                            ? !recCustomOnly && recPeriodFilter === 'all'
-                            : recPeriodFilter === chip.id;
-                        const visibleOnMobile =
-                          mobilePeriodExpanded || chip.mobilePrimary || active;
-                        return (
-                          <button
-                            key={chip.id}
-                            type="button"
-                            onClick={() => {
-                              if (chip.id === 'all') {
-                                setRecPeriodFilter('all');
-                                setRecCustomOnly(false);
-                              } else if (chip.id === 'none') {
-                                setRecCustomOnly(false);
-                                setRecPeriodFilter((p) => (p === 'none' ? 'all' : 'none'));
-                              } else {
-                                setRecPeriodFilter((p) => (p === chip.id ? 'all' : chip.id));
-                              }
-                              setTaskPage(1);
-                            }}
-                            className={`${
-                              visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
-                            } items-center px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                              active
-                                ? 'bg-indigo-600 border-indigo-600 text-white'
-                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
-                            }`}
-                          >
-                            {chip.label}
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRecCustomOnly((v) => !v);
-                          if (recPeriodFilter === 'none') setRecPeriodFilter('all');
-                          setTaskPage(1);
-                        }}
-                        className={`${
-                          mobilePeriodExpanded || recCustomOnly
-                            ? 'inline-flex'
-                            : 'hidden sm:inline-flex'
-                        } items-center px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                          recCustomOnly
-                            ? 'bg-violet-600 border-violet-600 text-white'
-                            : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-violet-400'
-                        }`}
-                      >
-                        Kustom
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFilterNeedsDetails((v) => !v);
-                          setTaskPage(1);
-                        }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                          filterNeedsDetails
-                            ? 'bg-amber-600 border-amber-600 text-white'
-                            : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'
-                        }`}
-                      >
-                        <Sparkles className="w-3 h-3" />
-                        Input Cepat ({stats.inboxCount})
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setMobilePeriodExpanded((v) => !v)}
-                        className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        {mobilePeriodExpanded ? (
-                          <>
-                            <span>Ringkas</span>
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          </>
-                        ) : (
-                          <>
-                            <span>Lainnya</span>
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          </>
-                        )}
-                      </button>
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                        {filteredTasks.length} tugas
+                      </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
@@ -3813,7 +3774,7 @@ export default function App() {
                           });
                         }}
                         title="Mode Pilih Banyak (Aksi Massal)"
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer min-h-[36px] ${
                           bulkSelectMode || selectedTaskIds.length > 0
                             ? 'bg-indigo-600 border-indigo-600 text-white'
                             : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
@@ -3836,7 +3797,7 @@ export default function App() {
                             ? 'Mode Padat Aktif (Klik untuk Normal)'
                             : 'Ganti ke Mode Padat (Compact)'
                         }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer min-h-[36px] ${
                           taskDensity === 'compact'
                             ? 'bg-sky-600 border-sky-600 text-white'
                             : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-sky-400'
@@ -3853,7 +3814,7 @@ export default function App() {
                           type="button"
                           onClick={() => setTaskViewMode('list')}
                           title="Tampilan Daftar"
-                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
                             taskViewMode === 'list'
                               ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
                               : 'text-slate-600 dark:text-slate-400'
@@ -3866,7 +3827,7 @@ export default function App() {
                           type="button"
                           onClick={() => setTaskViewMode('kanban')}
                           title="Papan Kanban (Drag & Drop)"
-                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
                             taskViewMode === 'kanban'
                               ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
                               : 'text-slate-600 dark:text-slate-400'
@@ -3882,7 +3843,7 @@ export default function App() {
                           value={kanbanMode}
                           onChange={(e) => setKanbanMode(e.target.value as KanbanGroupMode)}
                           aria-label="Kolom Kanban"
-                          className="hidden md:block px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                          className="hidden md:block px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 min-h-[36px]"
                         >
                           <option value="schedule">Kolom: Jadwal</option>
                           <option value="priority">Kolom: Prioritas</option>
@@ -3892,7 +3853,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setMobileFilterOpen((v) => !v)}
-                        className={`sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        className={`sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer min-h-[36px] ${
                           mobileFilterOpen || activeFilterCount > 0
                             ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
                             : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -3909,7 +3870,7 @@ export default function App() {
                         type="button"
                         onClick={resetFilters}
                         title="Reset semua filter, pengelompokan, dan urutan"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer min-h-[36px]"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Reset</span>
@@ -3921,7 +3882,7 @@ export default function App() {
                         title={
                           settings.pinnedHeaders.tasks ? 'Lepas sematan header' : 'Sematkan header'
                         }
-                        className={`hidden lg:inline-flex p-2 rounded-lg border cursor-pointer transition-colors ${
+                        className={`hidden lg:inline-flex p-2 rounded-lg border cursor-pointer transition-colors min-h-[36px] min-w-[36px] items-center justify-center ${
                           settings.pinnedHeaders.tasks
                             ? 'bg-indigo-600 border-indigo-600 text-white'
                             : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
@@ -3932,189 +3893,286 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Structured Filter, Grouping & Sorting Panel (always visible on sm+, collapsible on < sm) */}
+                  {/* Row 2: Periode Grid-Wrap Chips */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-slate-400 dark:text-slate-500 mr-1 shrink-0">
+                      Periode:
+                    </span>
+                    {(
+                      [
+                        { id: 'all', label: 'Semua', mobilePrimary: true },
+                        { id: 'none', label: 'Sekali', mobilePrimary: false },
+                        { id: 'daily', label: 'Harian', mobilePrimary: true },
+                        { id: 'weekly', label: 'Mingguan', mobilePrimary: true },
+                        { id: 'monthly', label: 'Bulanan', mobilePrimary: false },
+                        { id: 'yearly', label: 'Tahunan', mobilePrimary: false },
+                      ] as { id: 'all' | RecurrenceType; label: string; mobilePrimary: boolean }[]
+                    ).map((chip) => {
+                      const active =
+                        chip.id === 'all'
+                          ? !recCustomOnly && recPeriodFilter === 'all'
+                          : recPeriodFilter === chip.id;
+                      const visibleOnMobile =
+                        mobilePeriodExpanded || chip.mobilePrimary || active;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => {
+                            if (chip.id === 'all') {
+                              setRecPeriodFilter('all');
+                              setRecCustomOnly(false);
+                            } else if (chip.id === 'none') {
+                              setRecCustomOnly(false);
+                              setRecPeriodFilter((p) => (p === 'none' ? 'all' : 'none'));
+                            } else {
+                              setRecPeriodFilter((p) => (p === chip.id ? 'all' : chip.id));
+                            }
+                            setTaskPage(1);
+                          }}
+                          className={`${
+                            visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
+                          } items-center px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-indigo-600 border-indigo-600 text-white'
+                              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecCustomOnly((v) => !v);
+                        if (recPeriodFilter === 'none') setRecPeriodFilter('all');
+                        setTaskPage(1);
+                      }}
+                      className={`${
+                        mobilePeriodExpanded || recCustomOnly
+                          ? 'inline-flex'
+                          : 'hidden sm:inline-flex'
+                      } items-center px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        recCustomOnly
+                          ? 'bg-violet-600 border-violet-600 text-white'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-violet-400'
+                      }`}
+                    >
+                      Kustom
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterNeedsDetails((v) => !v);
+                        setTaskPage(1);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        filterNeedsDetails
+                          ? 'bg-amber-600 border-amber-600 text-white'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'
+                      }`}
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      Input Cepat ({stats.inboxCount})
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setMobilePeriodExpanded((v) => !v)}
+                      className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {mobilePeriodExpanded ? (
+                        <>
+                          <span>Ringkas</span>
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        </>
+                      ) : (
+                        <>
+                          <span>Lainnya</span>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Row 3: Clean Flat Filter, Grouping & Sorting Panel */}
                   <div
                     className={`${
                       mobileFilterOpen ? 'block' : 'hidden sm:block'
-                    } pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-3`}
+                    } pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3`}
                   >
-                    <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
-                      {/* Group 1: Filter Parameters */}
-                      <div className="xl:col-span-7 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5 sm:p-3 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                            <Filter className="w-3.5 h-3.5 text-indigo-500" />
-                            Filter Tugas
-                          </span>
-                          <span className="text-[10.5px] font-semibold text-slate-400 tabular-nums">
-                            {filteredTasks.length} tugas cocok
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-                          <label className="flex flex-col gap-1 min-w-0">
-                            <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                              Status
-                            </span>
-                            <select
-                              value={filterStatus}
-                              onChange={(e) => {
-                                setFilterStatus(e.target.value);
-                                setTaskPage(1);
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
-                            >
-                              <option value="active">Aktif</option>
-                              <option value="all">Semua Status</option>
-                              <option value="overdue">Terlambat</option>
-                              <option value="upcoming">7 Hari Kedepan</option>
-                              <option value="with_reminder">Pengingat Saja</option>
-                              <option value="no_deadline">Tanpa Deadline</option>
-                              <option value="completed">Selesai</option>
-                            </select>
-                          </label>
-
-                          <label className="flex flex-col gap-1 min-w-0">
-                            <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                              Prioritas
-                            </span>
-                            <select
-                              value={filterPriority}
-                              onChange={(e) => {
-                                setFilterPriority(e.target.value);
-                                setTaskPage(1);
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
-                            >
-                              <option value="all">Semua</option>
-                              <option value="critical">Kritis</option>
-                              <option value="high">Tinggi</option>
-                              <option value="medium">Sedang</option>
-                              <option value="low">Rendah</option>
-                            </select>
-                          </label>
-
-                          <label className="flex flex-col gap-1 min-w-0">
-                            <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                              Kategori
-                            </span>
-                            <select
-                              value={filterCategory}
-                              onChange={(e) => {
-                                setFilterCategory(e.target.value);
-                                setFilterSubcategory('all');
-                                setTaskPage(1);
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
-                            >
-                              <option value="all">Semua</option>
-                              {allCategoryNames.map((c) => (
-                                <option key={c} value={c}>
-                                  {c}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-
-                          <label className="flex flex-col gap-1 min-w-0">
-                            <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                              Subkategori
-                            </span>
-                            <select
-                              value={filterSubcategory}
-                              onChange={(e) => {
-                                setFilterSubcategory(e.target.value);
-                                setTaskPage(1);
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
-                            >
-                              <option value="all">Semua</option>
-                              {availableFilterSubs.map((s) => (
-                                <option key={s} value={s}>
-                                  {s}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-
-                          <label className="flex flex-col gap-1 min-w-0 col-span-2 sm:col-span-1">
-                            <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                              Hashtag (#)
-                            </span>
-                            <select
-                              value={filterTag}
-                              onChange={(e) => {
-                                setFilterTag(e.target.value);
-                                setTaskPage(1);
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
-                            >
-                              <option value="all">Semua Tag</option>
-                              {knownTags.map((tg) => (
-                                <option key={tg} value={tg}>
-                                  #{tg}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        </div>
+                    {/* Group 1: Filter Parameters (5 full-width columns on lg+) */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          <Filter className="w-3.5 h-3.5 text-indigo-500" />
+                          Filter Tugas
+                        </span>
                       </div>
-
-                      {/* Group 2: Grouping & Sorting Parameters */}
-                      <div className="xl:col-span-5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5 sm:p-3 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                            <ArrowUpDown className="w-3.5 h-3.5 text-emerald-500" />
-                            Pengelompokan & Urutan
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                        <label className="flex flex-col gap-1 min-w-0">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            Status
                           </span>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <label className="flex flex-col gap-1 min-w-0">
-                            <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                              Kelompokkan (Grouping)
-                            </span>
-                            <select
-                              value={groupBy}
-                              onChange={(e) => setGroupBy(e.target.value as TaskGroupByMode)}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
-                            >
-                              <option value="category_sub">Kategori & Subkategori (Default)</option>
-                              <option value="category">Kategori Saja</option>
-                              <option value="priority">Prioritas</option>
-                              <option value="deadline">Jadwal / Batas Waktu</option>
-                              <option value="tag">#Hashtag</option>
-                              <option value="recurrence">Periode Pengulangan</option>
-                              <option value="none">Tanpa Grup (Daftar Rata)</option>
-                            </select>
-                          </label>
+                          <select
+                            value={filterStatus}
+                            onChange={(e) => {
+                              setFilterStatus(e.target.value);
+                              setTaskPage(1);
+                            }}
+                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                          >
+                            <option value="active">Aktif</option>
+                            <option value="all">Semua Status</option>
+                            <option value="overdue">Terlambat</option>
+                            <option value="upcoming">7 Hari Kedepan</option>
+                            <option value="with_reminder">Pengingat Saja</option>
+                            <option value="no_deadline">Tanpa Deadline</option>
+                            <option value="completed">Selesai</option>
+                          </select>
+                        </label>
 
-                          <label className="flex flex-col gap-1 min-w-0">
-                            <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                              Urutkan (Sorting)
-                            </span>
-                            <select
-                              value={sortBy}
-                              onChange={(e) => {
-                                setSortBy(e.target.value);
-                                setTaskPage(1);
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
-                            >
-                              <option value="dueAsc">Jadwal Terdekat</option>
-                              <option value="dueDesc">Jadwal Terjauh</option>
-                              <option value="priorityDesc">Prioritas Tertinggi</option>
-                              <option value="createdDesc">Terbaru Dibuat</option>
-                              <option value="titleAsc">Judul (A-Z)</option>
-                            </select>
-                          </label>
-                        </div>
+                        <label className="flex flex-col gap-1 min-w-0">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            Prioritas
+                          </span>
+                          <select
+                            value={filterPriority}
+                            onChange={(e) => {
+                              setFilterPriority(e.target.value);
+                              setTaskPage(1);
+                            }}
+                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                          >
+                            <option value="all">Semua</option>
+                            <option value="critical">Kritis</option>
+                            <option value="high">Tinggi</option>
+                            <option value="medium">Sedang</option>
+                            <option value="low">Rendah</option>
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-1 min-w-0">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            Kategori
+                          </span>
+                          <select
+                            value={filterCategory}
+                            onChange={(e) => {
+                              setFilterCategory(e.target.value);
+                              setFilterSubcategory('all');
+                              setTaskPage(1);
+                            }}
+                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                          >
+                            <option value="all">Semua</option>
+                            {allCategoryNames.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-1 min-w-0">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            Subkategori
+                          </span>
+                          <select
+                            value={filterSubcategory}
+                            onChange={(e) => {
+                              setFilterSubcategory(e.target.value);
+                              setTaskPage(1);
+                            }}
+                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                          >
+                            <option value="all">Semua</option>
+                            {availableFilterSubs.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-1 min-w-0 col-span-2 sm:col-span-1">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            Hashtag (#)
+                          </span>
+                          <select
+                            value={filterTag}
+                            onChange={(e) => {
+                              setFilterTag(e.target.value);
+                              setTaskPage(1);
+                            }}
+                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                          >
+                            <option value="all">Semua Tag</option>
+                            {knownTags.map((tg) => (
+                              <option key={tg} value={tg}>
+                                #{tg}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Group 2: Grouping & Sorting Parameters */}
+                    <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        <ArrowUpDown className="w-3.5 h-3.5 text-emerald-500" />
+                        Pengelompokan &amp; Urutan
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label className="flex flex-col gap-1 min-w-0">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            Kelompokkan (Grouping)
+                          </span>
+                          <select
+                            value={groupBy}
+                            onChange={(e) => setGroupBy(e.target.value as TaskGroupByMode)}
+                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                          >
+                            <option value="category_sub">Kategori &amp; Subkategori (Default)</option>
+                            <option value="category">Kategori Saja</option>
+                            <option value="priority">Prioritas</option>
+                            <option value="deadline">Jadwal / Batas Waktu</option>
+                            <option value="tag">#Hashtag</option>
+                            <option value="recurrence">Periode Pengulangan</option>
+                            <option value="none">Tanpa Grup (Daftar Rata)</option>
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-1 min-w-0">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            Urutkan (Sorting)
+                          </span>
+                          <select
+                            value={sortBy}
+                            onChange={(e) => {
+                              setSortBy(e.target.value);
+                              setTaskPage(1);
+                            }}
+                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                          >
+                            <option value="dueAsc">Jadwal Terdekat</option>
+                            <option value="dueDesc">Jadwal Terjauh</option>
+                            <option value="priorityDesc">Prioritas Tertinggi</option>
+                            <option value="createdDesc">Terbaru Dibuat</option>
+                            <option value="titleAsc">Judul (A-Z)</option>
+                          </select>
+                        </label>
                       </div>
                     </div>
                   </div>
 
                   {/* Quick Hashtag Filter Ribbon when tags exist (Grid Wrap) */}
                   {knownTags.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      <span className="text-[11px] font-bold text-slate-400 inline-flex items-center gap-0.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                      <span className="text-[11px] font-bold text-slate-400 inline-flex items-center gap-0.5 shrink-0 mr-0.5">
                         <Hash className="w-3 h-3" />
                         Tag:
                       </span>
@@ -4179,7 +4237,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setSelectedTaskIds(pagedTasks.map((t) => t.id))}
-                          className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
                         >
                           Pilih Halaman ({pagedTasks.length})
                         </button>
@@ -4187,7 +4245,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setSelectedTaskIds([])}
-                            className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
                           >
                             Bersihkan
                           </button>
@@ -4199,7 +4257,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={handleBulkComplete}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer min-h-[36px]"
                           >
                             <Check className="w-3.5 h-3.5" />
                             <span>Selesai</span>
@@ -4207,7 +4265,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => handleBulkMoveDate(toDateStr(addDays(new Date(), 1)))}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[36px]"
                           >
                             <CalendarPlus className="w-3.5 h-3.5" />
                             <span>Geser Besok</span>
@@ -4215,7 +4273,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={handleBulkDeleteToTrash}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer min-h-[36px]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Ke Sampah</span>
@@ -4231,12 +4289,12 @@ export default function App() {
                             type="date"
                             value={bulkMoveDate}
                             onChange={(e) => setBulkMoveDate(e.target.value)}
-                            className="flex-1 px-2 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs"
+                            className="flex-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-base sm:text-xs min-h-[38px]"
                           />
                           <button
                             type="button"
                             onClick={() => handleBulkMoveDate(bulkMoveDate)}
-                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer shrink-0"
+                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer shrink-0 min-h-[38px]"
                           >
                             Pindah Tgl
                           </button>
@@ -4249,7 +4307,7 @@ export default function App() {
                               setBulkMoveCategory(e.target.value);
                               setBulkMoveSubcategory('');
                             }}
-                            className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-base sm:text-xs min-h-[38px]"
                           >
                             <option value="">Pindah Kategori...</option>
                             {settings.categories.map((c) => (
@@ -4262,7 +4320,7 @@ export default function App() {
                             <select
                               value={bulkMoveSubcategory}
                               onChange={(e) => setBulkMoveSubcategory(e.target.value)}
-                              className="w-24 px-1.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs"
+                              className="w-24 px-1.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-base sm:text-xs min-h-[38px]"
                             >
                               <option value="">Sub...</option>
                               {(
@@ -4281,7 +4339,7 @@ export default function App() {
                             onClick={() =>
                               handleBulkChangeCategory(bulkMoveCategory, bulkMoveSubcategory)
                             }
-                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer disabled:opacity-50 shrink-0"
+                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer disabled:opacity-50 shrink-0 min-h-[38px]"
                           >
                             <FolderInput className="w-3.5 h-3.5" />
                           </button>
@@ -4293,13 +4351,13 @@ export default function App() {
                             value={bulkAddTag}
                             onChange={(e) => setBulkAddTag(e.target.value)}
                             placeholder="Tambah #hashtag..."
-                            className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-base sm:text-xs min-h-[38px]"
                           />
                           <button
                             type="button"
                             disabled={!bulkAddTag.trim()}
                             onClick={() => handleBulkAddTag(bulkAddTag)}
-                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50 shrink-0"
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50 shrink-0 min-h-[38px]"
                           >
                             + #Tag
                           </button>
@@ -4486,23 +4544,23 @@ export default function App() {
                                 [cKey]: !prev[cKey],
                               }))
                             }
-                            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 shadow-xs text-left cursor-pointer transition-colors"
+                            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-100/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 hover:border-indigo-300 dark:hover:border-indigo-700 text-left cursor-pointer transition-colors"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0">
                               {isCollapsed ? (
-                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                               ) : (
-                                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                               )}
                               <span
-                                className="w-3 h-3 rounded-full shrink-0"
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
                                 style={{ backgroundColor: catBucket.color }}
                               />
-                              <span className="text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-100 truncate">
+                              <span className="text-xs sm:text-[13px] font-extrabold text-slate-800 dark:text-slate-100 truncate">
                                 {catBucket.label}
                               </span>
                             </span>
-                            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
                               {catBucket.totalCount} tugas
                             </span>
                           </button>
@@ -4576,24 +4634,24 @@ export default function App() {
                                 [sKey]: !prev[sKey],
                               }))
                             }
-                            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 shadow-xs text-left cursor-pointer transition-colors"
+                            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-100/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 hover:border-indigo-300 dark:hover:border-indigo-700 text-left cursor-pointer transition-colors"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0">
                               {isCollapsed ? (
-                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                               ) : (
-                                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                               )}
                               {sec.isTag ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                                  <Hash className="w-3.5 h-3.5" />
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                                  <Hash className="w-3 h-3" />
                                   {sec.label}
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-100 truncate">
+                                <span className="inline-flex items-center gap-2 text-xs sm:text-[13px] font-extrabold text-slate-800 dark:text-slate-100 truncate">
                                   {sec.color ? (
                                     <span
-                                      className="w-3 h-3 rounded-full shrink-0"
+                                      className="w-2.5 h-2.5 rounded-full shrink-0"
                                       style={{ backgroundColor: sec.color }}
                                     />
                                   ) : (
@@ -4603,7 +4661,7 @@ export default function App() {
                                 </span>
                               )}
                             </span>
-                            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
                               {sec.items.length} tugas
                             </span>
                           </button>
@@ -5380,18 +5438,18 @@ export default function App() {
           setQuickSheetOpen(true);
         }}
         aria-label="Catat Tugas Cepat"
-        className="fixed bottom-5 right-5 z-40 lg:hidden inline-flex items-center gap-2 px-4 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold shadow-xl transition-all cursor-pointer"
+        className="fixed bottom-4 right-3 sm:right-5 z-40 lg:hidden inline-flex items-center gap-1.5 px-4 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold shadow-xl transition-all cursor-pointer min-h-[44px]"
       >
-        <Zap className="w-4.5 h-4.5" />
+        <Zap className="w-4 h-4 shrink-0" />
         <span>Catat Cepat</span>
       </button>
 
       {/* Toasts */}
-      <div className="fixed bottom-20 lg:bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
+      <div className="fixed bottom-20 lg:bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-50 flex flex-col gap-2 sm:w-full sm:max-w-sm pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`rounded-xl border px-3.5 py-2.5 shadow-lg bg-white dark:bg-slate-900 text-xs flex items-center justify-between gap-3 ${
+            className={`pointer-events-auto rounded-xl border px-3.5 py-2.5 shadow-lg bg-white dark:bg-slate-900 text-xs flex items-center justify-between gap-3 ${
               t.type === 'danger'
                 ? 'border-rose-300 dark:border-rose-800'
                 : t.type === 'warning'
@@ -5425,7 +5483,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
+                className="text-slate-400 hover:text-slate-600 cursor-pointer p-1"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

@@ -416,7 +416,7 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
               <button
                 type="submit"
                 disabled={!validation.valid || draft.length >= 40}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer min-h-[38px]"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Tambah Tombol ke Daftar
@@ -477,7 +477,7 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
                         return (
                           <div
                             key={item.id}
-                            className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 transition-colors ${
+                            className={`rounded-xl border p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors ${
                               item.enabled
                                 ? 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
                                 : 'border-dashed border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 opacity-65'
@@ -495,13 +495,13 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center justify-end gap-1 shrink-0 pt-2 sm:pt-0 border-t border-slate-100 dark:border-slate-800 sm:border-t-0">
                               {canToggleScheduleMode && (
                                 <button
                                   type="button"
                                   onClick={() => handleToggleScheduleKind(item.id)}
                                   title="Ubah mode antara Deadline dan Pengingat tanpa deadline"
-                                  className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap min-h-[34px]"
                                 >
                                   {item.kind === 'deadline' ? '→ Pengingat' : '→ Deadline'}
                                 </button>
@@ -511,7 +511,7 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
                                 onClick={() => handleMoveWithinGroup(item.id, -1)}
                                 disabled={localIdx === 0}
                                 aria-label="Naikkan urutan"
-                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 cursor-pointer text-slate-600 dark:text-slate-300"
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 cursor-pointer text-slate-600 dark:text-slate-300 min-w-[34px] min-h-[34px] flex items-center justify-center"
                               >
                                 <ArrowUp className="w-3.5 h-3.5" />
                               </button>
@@ -520,7 +520,7 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
                                 onClick={() => handleMoveWithinGroup(item.id, 1)}
                                 disabled={localIdx === group.items.length - 1}
                                 aria-label="Turunkan urutan"
-                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 cursor-pointer text-slate-600 dark:text-slate-300"
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 cursor-pointer text-slate-600 dark:text-slate-300 min-w-[34px] min-h-[34px] flex items-center justify-center"
                               >
                                 <ArrowDown className="w-3.5 h-3.5" />
                               </button>
@@ -528,7 +528,7 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
                                 type="button"
                                 onClick={() => handleToggleEnabled(item.id)}
                                 aria-label={item.enabled ? 'Sembunyikan tombol' : 'Tampilkan tombol'}
-                                className={`p-1.5 rounded-lg border cursor-pointer ${
+                                className={`p-1.5 rounded-lg border cursor-pointer min-w-[34px] min-h-[34px] flex items-center justify-center ${
                                   item.enabled
                                     ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                                     : 'border-slate-200 dark:border-slate-700 text-slate-400'
@@ -544,7 +544,7 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
                                 type="button"
                                 onClick={() => handleDelete(item.id)}
                                 aria-label="Hapus tombol"
-                                className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 cursor-pointer"
+                                className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 cursor-pointer min-w-[34px] min-h-[34px] flex items-center justify-center"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -564,14 +564,14 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+            className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[38px]"
           >
             Batal
           </button>
           <button
             type="button"
             onClick={handleSaveAndClose}
-            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[38px]"
           >
             Simpan Susunan
           </button>

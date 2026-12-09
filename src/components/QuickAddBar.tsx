@@ -292,7 +292,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   const prioMeta = getPriorityMeta(resolved.priority);
 
   const formInner = (
-    <form onSubmit={handleSubmit} className="space-y-2.5">
+    <form onSubmit={handleSubmit} className="space-y-3">
       <div className="flex items-center gap-2">
         <div className="relative flex-1 min-w-0">
           <Zap className="w-4 h-4 text-indigo-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -302,7 +302,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
             value={rawInput}
             onFocus={() => setExpanded(true)}
             onChange={(e) => setRawInput(e.target.value)}
-            placeholder='Ketik cepat: "Meeting besok 10:00 #Kerja #proyekA !tinggi"'
+            placeholder='Ketik cepat: "Rapat besok 10:00 #Kerja !tinggi"'
             className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-base sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
           />
         </div>
@@ -318,6 +318,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
           type="button"
           onClick={handleOpenDetail}
           title="Lanjutkan ke form detail lengkap"
+          aria-label="Lanjutkan ke form detail lengkap"
           className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 shrink-0 cursor-pointer min-h-[42px] min-w-[42px] flex items-center justify-center"
         >
           <SlidersHorizontal className="w-4 h-4" />
@@ -326,13 +327,13 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
 
       {/* Live Smart-Parse Preview + Structured Quick Controls */}
       {(rawInput.trim() || expanded) && (
-        <div className="space-y-2.5 pt-0.5">
+        <div className="space-y-3 pt-1">
           {(rawInput.trim() ||
             selectedPresetIds.length > 0 ||
             manualTime ||
             manualCategory) && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 rounded-xl px-3 py-2">
-              <span className="inline-flex items-center gap-1 font-bold text-indigo-700 dark:text-indigo-300">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 rounded-xl px-3 py-2">
+              <span className="inline-flex items-center gap-1 font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
                 <Sparkles className="w-3 h-3" />
                 Hasil:
               </span>
@@ -381,7 +382,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
           )}
 
           {/* Section 1: Grouped Tombol Cepat */}
-          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5 sm:p-3 space-y-2">
+          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Tombol Cepat
@@ -411,7 +412,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                     type="button"
                     onClick={onOpenPresetModal}
                     title="Atur susunan & kustom tombol catat cepat"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400 cursor-pointer whitespace-nowrap"
                   >
                     <Settings2 className="w-3 h-3" />
                     <span>Atur</span>
@@ -421,9 +422,9 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
             </div>
 
             {variant === 'sheet' ? (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {groupedActivePresets.map((grp) => (
-                  <div key={grp.kind} className="space-y-1">
+                  <div key={grp.kind} className="space-y-1.5">
                     <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wide">
                       {grp.meta.label}
                     </div>
@@ -437,18 +438,18 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                             type="button"
                             onClick={() => togglePreset(preset)}
                             title={`${grp.meta.label}: ${preset.trigger}`}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[34px] ${
                               active
                                 ? preset.kind === 'reminder'
                                   ? 'bg-teal-600 border-teal-600 text-white'
                                   : preset.kind === 'priority'
                                   ? 'bg-amber-600 border-amber-600 text-white'
                                   : 'bg-indigo-600 border-indigo-600 text-white'
-                                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                                : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
                             }`}
                           >
                             <Icon
-                              className={`w-3 h-3 shrink-0 ${
+                              className={`w-3.5 h-3.5 shrink-0 ${
                                 active
                                   ? 'text-white'
                                   : preset.kind === 'reminder'
@@ -485,14 +486,14 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                       title={`${meta.label}: ${preset.trigger}`}
                       className={`${
                         visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
-                      } items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      } items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[32px] ${
                         active
                           ? preset.kind === 'reminder'
                             ? 'bg-teal-600 border-teal-600 text-white'
                             : preset.kind === 'priority'
                             ? 'bg-amber-600 border-amber-600 text-white'
                             : 'bg-indigo-600 border-indigo-600 text-white'
-                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                          : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
                       }`}
                     >
                       <Icon
@@ -518,9 +519,9 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
             )}
           </div>
 
-          {/* Section 2: Jam Cepat & Kategori grouped cleanly side-by-side */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5 space-y-1.5">
+          {/* Section 2: Jam Cepat & Kategori separated cleanly */}
+          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
                   <Clock className="w-3 h-3" />
@@ -544,10 +545,10 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                       key={tm}
                       type="button"
                       onClick={() => setManualTime(active ? null : tm)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border tabular-nums cursor-pointer shrink-0 ${
+                      className={`px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold border tabular-nums cursor-pointer shrink-0 min-h-[32px] ${
                         active
                           ? 'bg-indigo-600 border-indigo-600 text-white'
-                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                          : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
                       }`}
                     >
                       {tm}
@@ -557,7 +558,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5 space-y-1.5">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
                   <Tag className="w-3 h-3" />
@@ -585,10 +586,10 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                       onClick={() => setManualCategory(manualCategory === c.name ? null : c.name)}
                       className={`${
                         visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
-                      } items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer shrink-0 ${
+                      } items-center gap-1.5 px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold border cursor-pointer shrink-0 min-h-[32px] ${
                         active
                           ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white'
-                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
+                          : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
                       }`}
                     >
                       <span
@@ -604,7 +605,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
           </div>
 
           {variant === 'sheet' && (
-            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5 space-y-1.5">
+            <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
               <label className="block text-[10.5px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Catatan Tambahan (Opsional)
               </label>
@@ -613,7 +614,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                 value={extraDesc}
                 onChange={(e) => setExtraDesc(e.target.value)}
                 placeholder="Tulis catatan atau tautan tambahan..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
               />
             </div>
           )}

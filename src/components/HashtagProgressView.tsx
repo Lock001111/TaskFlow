@@ -123,24 +123,24 @@ export const HashtagProgressView: React.FC<HashtagProgressViewProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-auto"
+        className="w-full sm:max-w-4xl max-h-[92vh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
               <Hash className="w-5 h-5" />
             </span>
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
                 Progress Proyek #Hashtag Lintas Kategori
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
                 Pantau ketercapaian proyek atau topik yang tersebar di berbagai kategori
               </p>
             </div>
@@ -149,13 +149,13 @@ export const HashtagProgressView: React.FC<HashtagProgressViewProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="p-2 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="p-2 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-4">
+        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -163,7 +163,7 @@ export const HashtagProgressView: React.FC<HashtagProgressViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari #hashtag proyek..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-sm sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
             />
           </div>
 
@@ -172,9 +172,9 @@ export const HashtagProgressView: React.FC<HashtagProgressViewProps> = ({
               Belum ada tugas dengan #hashtag. Tambahkan tag seperti #proyek-a pada tugas untuk melihat progressnya di sini.
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
               {/* Left: Hashtag list */}
-              <div className="lg:col-span-5 space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+              <div className="lg:col-span-5 space-y-2 max-h-60 lg:max-h-[55vh] overflow-y-auto pr-1">
                 {filteredBuckets.map((b) => {
                   const isSel = activeBucket?.tag === b.tag;
                   return (
@@ -219,14 +219,14 @@ export const HashtagProgressView: React.FC<HashtagProgressViewProps> = ({
               </div>
 
               {/* Right: Active Bucket Details */}
-              <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-4 flex flex-col max-h-[55vh]">
+              <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-3.5 sm:p-4 flex flex-col max-h-[55vh]">
                 {activeBucket && (
                   <>
-                    <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-                      <div>
+                    <div className="flex flex-wrap items-start justify-between gap-2.5 pb-3 border-b border-slate-200 dark:border-slate-800">
+                      <div className="min-w-0">
                         <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                          <Hash className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                          <span>{activeBucket.tag}</span>
+                          <Hash className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span className="truncate">{activeBucket.tag}</span>
                         </h3>
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {activeBucket.categories.map((cat) => (
@@ -249,7 +249,7 @@ export const HashtagProgressView: React.FC<HashtagProgressViewProps> = ({
                           onFilterByTagInTasks(activeBucket.tag);
                           onClose();
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer min-h-[34px]"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         Buka di Daftar Tugas

@@ -8,9 +8,14 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-xs font-semibold text-white shadow-lg">
+    <div className="fixed bottom-5 left-3 sm:left-4 z-40 max-w-[calc(100vw-168px)] sm:max-w-sm flex items-center gap-2 rounded-xl bg-amber-600 px-3 py-2 text-[11px] sm:text-xs font-semibold text-white shadow-lg">
       <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>Mode Offline — Data tersimpan lokal & akan tersinkron saat online.</span>
+      <span className="truncate sm:whitespace-normal">
+        <span className="sm:hidden">Mode Offline (Lokal)</span>
+        <span className="hidden sm:inline">
+          Mode Offline — Data tersimpan lokal &amp; akan tersinkron saat online.
+        </span>
+      </span>
     </div>
   );
 };
