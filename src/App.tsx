@@ -122,11 +122,15 @@ import {
   parseExcelImportFile,
   type ExportScope,
 } from './lib/exportImport';
-import { CalendarView } from './components/CalendarView';
+import { CalendarView, type CalendarCardFilter } from './components/CalendarView';
 import { ConfirmModal, type ConfirmDialogState } from './components/ConfirmModal';
 import { ExportPreviewModal } from './components/ExportPreviewModal';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
-import { HistoryView, PaginationFooter } from './components/HistoryView';
+import {
+  HistoryView,
+  PaginationFooter,
+  type HistoryCardFilter,
+} from './components/HistoryView';
 import { MyDayView, type MyDayFocusScope } from './components/MyDayView';
 import { NotificationCenterModal } from './components/NotificationCenterModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -183,6 +187,8 @@ export default function App() {
   const [filterTag, setFilterTag] = useState<string>('all');
   const [groupBy, setGroupBy] = useState<TaskGroupByMode>('category_sub');
   const [myDayFocusScope, setMyDayFocusScope] = useState<MyDayFocusScope>('all');
+  const [calendarCardFilter, setCalendarCardFilter] = useState<CalendarCardFilter>('none');
+  const [historyCardFilter, setHistoryCardFilter] = useState<HistoryCardFilter>('all');
   const [collapsedTaskGroups, setCollapsedTaskGroups] = useState<Record<string, boolean>>({});
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobilePeriodExpanded, setMobilePeriodExpanded] = useState(false);
@@ -1616,9 +1622,63 @@ export default function App() {
   const stats = useMemo(() => {
     const nowMs = Date.now();
     const sevenMs = nowMs + 7 * 86400000;
+    const sevenAgoMs = nowMs - 7 * 86400000;
     const todayStr = toDateStr(new Date());
     const active = tasks.filter((t) => t.status === 'active');
     const mPref = `${calYear}-${String(calMonth + 1).padStart(2, '0')}`;
+    const startStr = toDateStr(new Date(calYear, calMonth, 1));
+    const endStr = toDateStr(new Date(calYear, calMonth + 1, 0));
+
+    let calActiveCount = 0;
+    let calOverdueCount = 0;
+    let calUpcomingCount = 0;
+
+    active.forEach((t) => {
+      const hasDl = hasValidDeadline(t) && Boolean(t.dueDate);
+      const hasRem = !hasDl && hasValidReminder(t) && Boolean(t.reminderDate);
+      if (!hasDl && !hasRem) return;
+      const baseDate = hasDl ? t.dueDate! : t.reminderDate!;
+      const ms = parseDueTimestamp(t);
+
+      if (baseDate >= startStr && baseDate <= endStr) {
+        calActiveCount += 1;
+        if (hasDl && ms !== null && ms < nowMs) calOverdueCount += 1;
+        if (hasDl && ms !== null && ms >= nowMs && ms <= sevenMs) calUpcomingCount += 1;
+      }
+      if (t.recurrence !== 'none' && t.autoRegenerate) {
+        let cur: string | null = baseDate;
+        let g = 0;
+        while (cur && cur <= endStr && g < 45) {
+          cur = computeNextDueDate(
+            cur,
+            t.recurrence,
+            t.customIntervalValue || 1,
+            t.customIntervalUnit || 'days'
+          );
+          if (cur && cur >= startStr && cur <= endStr && cur !== baseDate) {
+            calActiveCount += 1;
+            if (hasDl) {
+              const projMs = new Date(`${cur}T${t.dueTime || '09:00'}:00`).getTime();
+              if (!Number.isNaN(projMs) && projMs >= nowMs && projMs <= sevenMs) {
+                calUpcomingCount += 1;
+              }
+            }
+          }
+          g++;
+        }
+      }
+    });
+
+    const calCompletedCount = completedHistory.filter((h) => {
+      const ds =
+        h.dueDate && h.dueDate >= startStr && h.dueDate <= endStr
+          ? h.dueDate
+          : h.completedAt
+          ? h.completedAt.slice(0, 10)
+          : '';
+      return Boolean(ds && ds >= startStr && ds <= endStr);
+    }).length;
+
     return {
       active: active.length,
       overdue: active.filter((t) => {
@@ -1630,10 +1690,28 @@ export default function App() {
         return hasValidDeadline(t) && ms !== null && ms >= nowMs && ms <= sevenMs;
       }).length,
       completed: completedHistory.length,
+      todayActiveCount: active.filter((t) => {
+        const ms = parseDueTimestamp(t);
+        const isOverdue = hasValidDeadline(t) && ms !== null && ms < nowMs;
+        if (isOverdue) return false;
+        return (
+          (hasValidDeadline(t) && t.dueDate === todayStr) ||
+          (!hasValidDeadline(t) && hasValidReminder(t) && t.reminderDate === todayStr)
+        );
+      }).length,
       monthTasks: active.filter(
         (t) =>
           (hasValidDeadline(t) && t.dueDate?.startsWith(mPref)) ||
           (!hasValidDeadline(t) && hasValidReminder(t) && t.reminderDate?.startsWith(mPref))
+      ).length,
+      calActive: calActiveCount,
+      calOverdue: calOverdueCount,
+      calUpcoming: calUpcomingCount,
+      calCompleted: calCompletedCount,
+      historyOnTime: completedHistory.filter((h) => Boolean(h.dueDate) && h.wasOnTime).length,
+      historyLate: completedHistory.filter((h) => Boolean(h.dueDate) && !h.wasOnTime).length,
+      historyLast7: completedHistory.filter(
+        (h) => h.completedAt && new Date(h.completedAt).getTime() >= sevenAgoMs
       ).length,
       todayFocus: active.filter((t) => {
         const ms = parseDueTimestamp(t);
@@ -1641,12 +1719,13 @@ export default function App() {
         const isToday =
           (hasValidDeadline(t) && t.dueDate === todayStr) ||
           (!hasValidDeadline(t) && hasValidReminder(t) && t.reminderDate === todayStr);
-        const isCriticalNow = t.priority === 'critical' && (!hasValidDeadline(t) || (t.dueDate || '') <= todayStr);
+        const isCriticalNow =
+          t.priority === 'critical' && (!hasValidDeadline(t) || (t.dueDate || '') <= todayStr);
         return isOverdue || isToday || isCriticalNow;
       }).length,
       inboxCount: active.filter((t) => t.needsDetails).length,
     };
-  }, [tasks, completedHistory.length, calYear, calMonth]);
+  }, [tasks, completedHistory, calYear, calMonth]);
 
   const unreadNotifCount = inAppNotifications.filter((n) => !n.read).length;
   const urgentUnreadCount = inAppNotifications.filter((n) => !n.read && n.urgent).length;
@@ -2280,24 +2359,70 @@ export default function App() {
               </div>
             )}
 
-            {/* Stats Row (hidden on settings view; stays in Fokus Hari Ini when on myday) */}
-            {currentView !== 'settings' && (
+            {/* View-Adaptive Summary Cards */}
+            {currentView === 'myday' && (
+              <section className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMyDayFocusScope((cur) => (cur === 'today' ? 'all' : 'today'))
+                  }
+                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                    myDayFocusScope === 'today'
+                      ? 'border-indigo-500 ring-2 ring-indigo-500/15'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Tugas Aktif Hari Ini
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                      {stats.todayActiveCount}
+                    </div>
+                  </div>
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                    <ClipboardList className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMyDayFocusScope((cur) => (cur === 'overdue' ? 'all' : 'overdue'))
+                  }
+                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                    myDayFocusScope === 'overdue'
+                      ? 'border-rose-500 ring-2 ring-rose-500/15'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-rose-400'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Terlambat
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
+                      {stats.overdue}
+                    </div>
+                  </div>
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </div>
+                </button>
+              </section>
+            )}
+
+            {currentView === 'tasks' && (
               <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
                 <button
                   type="button"
                   onClick={() => {
-                    if (currentView === 'myday') {
-                      setMyDayFocusScope((cur) => (cur === 'active' ? 'all' : 'active'));
-                      return;
-                    }
-                    setCurrentView('tasks');
                     setFilterStatus('active');
                     setFilterNeedsDetails(false);
                     setTaskPage(1);
                   }}
                   className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
-                    (currentView === 'myday' && myDayFocusScope === 'active') ||
-                    (currentView === 'tasks' && filterStatus === 'active' && !filterNeedsDetails)
+                    filterStatus === 'active' && !filterNeedsDetails
                       ? 'border-indigo-500 ring-2 ring-indigo-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
                   }`}
@@ -2318,18 +2443,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (currentView === 'myday') {
-                      setMyDayFocusScope((cur) => (cur === 'overdue' ? 'all' : 'overdue'));
-                      return;
-                    }
-                    setCurrentView('tasks');
                     setFilterStatus('overdue');
                     setFilterNeedsDetails(false);
                     setTaskPage(1);
                   }}
                   className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
-                    (currentView === 'myday' && myDayFocusScope === 'overdue') ||
-                    (currentView === 'tasks' && filterStatus === 'overdue')
+                    filterStatus === 'overdue'
                       ? 'border-rose-500 ring-2 ring-rose-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-rose-400'
                   }`}
@@ -2350,18 +2469,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (currentView === 'myday') {
-                      setMyDayFocusScope((cur) => (cur === 'upcoming' ? 'all' : 'upcoming'));
-                      return;
-                    }
-                    setCurrentView('tasks');
                     setFilterStatus('upcoming');
                     setFilterNeedsDetails(false);
                     setTaskPage(1);
                   }}
                   className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
-                    (currentView === 'myday' && myDayFocusScope === 'upcoming') ||
-                    (currentView === 'tasks' && filterStatus === 'upcoming')
+                    filterStatus === 'upcoming'
                       ? 'border-amber-500 ring-2 ring-amber-500/15'
                       : 'border-slate-200 dark:border-slate-800 hover:border-amber-400'
                   }`}
@@ -2381,19 +2494,8 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    if (currentView === 'myday') {
-                      setMyDayFocusScope((cur) => (cur === 'completed' ? 'all' : 'completed'));
-                      return;
-                    }
-                    setCurrentView('history');
-                  }}
-                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
-                    (currentView === 'myday' && myDayFocusScope === 'completed') ||
-                    currentView === 'history'
-                      ? 'border-emerald-500 ring-2 ring-emerald-500/15'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-emerald-400'
-                  }`}
+                  onClick={() => setCurrentView('history')}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900"
                 >
                   <div>
                     <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -2404,6 +2506,204 @@ export default function App() {
                     </div>
                   </div>
                   <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </div>
+                </button>
+              </section>
+            )}
+
+            {currentView === 'calendar' && (
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCalendarCardFilter((cur) => (cur === 'active' ? 'none' : 'active'))
+                  }
+                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                    calendarCardFilter === 'active'
+                      ? 'border-indigo-500 ring-2 ring-indigo-500/15'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Tugas Aktif
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                      {stats.calActive}
+                    </div>
+                  </div>
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                    <ClipboardList className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCalendarCardFilter((cur) => (cur === 'overdue' ? 'none' : 'overdue'))
+                  }
+                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                    calendarCardFilter === 'overdue'
+                      ? 'border-rose-500 ring-2 ring-rose-500/15'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-rose-400'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Terlambat
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
+                      {stats.calOverdue}
+                    </div>
+                  </div>
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCalendarCardFilter((cur) => (cur === 'upcoming' ? 'none' : 'upcoming'))
+                  }
+                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                    calendarCardFilter === 'upcoming'
+                      ? 'border-amber-500 ring-2 ring-amber-500/15'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-amber-400'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      7 Hari Kedepan
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
+                      {stats.calUpcoming}
+                    </div>
+                  </div>
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <Clock className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCalendarCardFilter((cur) => (cur === 'completed' ? 'none' : 'completed'))
+                  }
+                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                    calendarCardFilter === 'completed'
+                      ? 'border-emerald-500 ring-2 ring-emerald-500/15'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-emerald-400'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Total Selesai
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
+                      {stats.calCompleted}
+                    </div>
+                  </div>
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </div>
+                </button>
+              </section>
+            )}
+
+            {currentView === 'history' && (
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHistoryCardFilter((cur) => (cur === 'ontime' ? 'all' : 'ontime'))
+                  }
+                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                    historyCardFilter === 'ontime'
+                      ? 'border-emerald-500 ring-2 ring-emerald-500/15'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-emerald-400'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Tepat Waktu
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
+                      {stats.historyOnTime}
+                    </div>
+                  </div>
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHistoryCardFilter((cur) => (cur === 'late' ? 'all' : 'late'))
+                  }
+                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                    historyCardFilter === 'late'
+                      ? 'border-rose-500 ring-2 ring-rose-500/15'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-rose-400'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Terlambat Selesai
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 tabular-nums">
+                      {stats.historyLate}
+                    </div>
+                  </div>
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHistoryCardFilter((cur) => (cur === 'last7' ? 'all' : 'last7'))
+                  }
+                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                    historyCardFilter === 'last7'
+                      ? 'border-amber-500 ring-2 ring-amber-500/15'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-amber-400'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      7 Hari Terakhir
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
+                      {stats.historyLast7}
+                    </div>
+                  </div>
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <Clock className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setHistoryCardFilter('all')}
+                  className={`rounded-xl border p-2.5 sm:p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer bg-white dark:bg-slate-900 ${
+                    historyCardFilter === 'all'
+                      ? 'border-indigo-500 ring-2 ring-indigo-500/15'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      Total Selesai
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-0.5 tabular-nums">
+                      {stats.completed}
+                    </div>
+                  </div>
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
                     <CheckCircle2 className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
                   </div>
                 </button>
@@ -2561,7 +2861,7 @@ export default function App() {
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => setMobileFilterOpen((v) => !v)}
@@ -2576,6 +2876,16 @@ export default function App() {
                         {activeFilterCount > 0 && (
                           <span className="tabular-nums">({activeFilterCount})</span>
                         )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={resetFilters}
+                        title="Reset semua filter, pengelompokan, dan urutan"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset</span>
                       </button>
 
                       <button
@@ -2729,14 +3039,6 @@ export default function App() {
                             <ArrowUpDown className="w-3.5 h-3.5 text-emerald-500" />
                             Pengelompokan & Urutan
                           </span>
-                          <button
-                            type="button"
-                            onClick={resetFilters}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] font-semibold hover:bg-rose-100 cursor-pointer"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            Reset
-                          </button>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <label className="flex flex-col gap-1 min-w-0">
@@ -3092,6 +3394,9 @@ export default function App() {
             {currentView === 'calendar' && (
               <CalendarView
                 tasks={tasks}
+                completedHistory={completedHistory}
+                activeCardFilter={calendarCardFilter}
+                onClearCardFilter={() => setCalendarCardFilter('none')}
                 calYear={calYear}
                 calMonth={calMonth}
                 selectedDate={calSelectedDate}
@@ -3153,6 +3458,8 @@ export default function App() {
                 categories={settings.categories}
                 searchQuery={searchQuery}
                 pinned={settings.pinnedHeaders.history}
+                cardFilter={historyCardFilter}
+                onResetCardFilter={() => setHistoryCardFilter('all')}
                 onTogglePin={() => toggleViewPin('history')}
                 onDuplicateFromHistory={(h) => {
                   const hasDl = h.hasDeadline !== false && Boolean(h.dueDate);
@@ -3216,6 +3523,12 @@ export default function App() {
                 tasks={tasks}
                 internalBackups={internalBackups}
                 pushPermission={pushPermission}
+                onEditTask={(id) => {
+                  setEditingTaskId(id);
+                  setPrefillDate(null);
+                  setTaskPrefillDraft(null);
+                  setTaskModalOpen(true);
+                }}
                 onGoogleSignIn={handleGoogleSignIn}
                 onConnectGoogleCalendar={handleConnectGoogleCalendar}
                 onGoogleSignOut={handleGoogleSignOut}

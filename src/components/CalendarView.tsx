@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
+  CompletedHistoryItem,
   GoogleCalendarEvent,
   GoogleCalendarInfo,
   TaskItem,
@@ -20,15 +21,22 @@ import type {
 import {
   computeNextDueDate,
   formatDisplayDate,
+  formatShortDateTime,
   getPriorityMeta,
   hasValidDeadline,
   hasValidReminder,
+  parseDueTimestamp,
   toDateStr,
 } from '../lib/utils';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
+export type CalendarCardFilter = 'none' | 'active' | 'overdue' | 'upcoming' | 'completed';
+
 interface CalendarViewProps {
   tasks: TaskItem[];
+  completedHistory?: CompletedHistoryItem[];
+  activeCardFilter?: CalendarCardFilter;
+  onClearCardFilter?: () => void;
   calYear: number;
   calMonth: number;
   selectedDate: string;
@@ -69,6 +77,9 @@ interface DayTaskEntry {
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
   tasks,
+  completedHistory = [],
+  activeCardFilter = 'none',
+  onClearCardFilter,
   calYear,
   calMonth,
   selectedDate,
@@ -213,6 +224,87 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const dayTasks = taskEventsMap[selectedDate] || [];
   const dayGoogleEvents = googleEventsMap[selectedDate] || [];
 
+  // Filter items matching the active calendar month & clicked card filter
+  const cardFilterResult = useMemo(() => {
+    const startStr = toDateStr(new Date(calYear, calMonth, 1));
+    const endStr = toDateStr(new Date(calYear, calMonth + 1, 0));
+    const nowMs = Date.now();
+    const sevenMs = nowMs + 7 * 86400000;
+    const highlightedDates = new Set<string>();
+
+    if (activeCardFilter === 'none') {
+      return {
+        highlightedDates,
+        taskItems: [] as { dateStr: string; entry: DayTaskEntry }[],
+        completedItems: [] as { dateStr: string; item: CompletedHistoryItem }[],
+        label: '',
+      };
+    }
+
+    if (activeCardFilter === 'completed') {
+      const completedItems: { dateStr: string; item: CompletedHistoryItem }[] = [];
+      completedHistory.forEach((h) => {
+        const ds =
+          h.dueDate && h.dueDate >= startStr && h.dueDate <= endStr
+            ? h.dueDate
+            : h.completedAt
+            ? h.completedAt.slice(0, 10)
+            : '';
+        if (ds && ds >= startStr && ds <= endStr) {
+          highlightedDates.add(ds);
+          completedItems.push({ dateStr: ds, item: h });
+        }
+      });
+      completedItems.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
+      return {
+        highlightedDates,
+        taskItems: [],
+        completedItems,
+        label: 'Selesai di Kalender Ini',
+      };
+    }
+
+    const taskItems: { dateStr: string; entry: DayTaskEntry }[] = [];
+    Object.entries(taskEventsMap).forEach(([ds, entries]) => {
+      if (ds < startStr || ds > endStr) return;
+      entries.forEach((entry) => {
+        const t = entry.task;
+        if (activeCardFilter === 'active') {
+          highlightedDates.add(ds);
+          taskItems.push({ dateStr: ds, entry });
+        } else if (activeCardFilter === 'overdue') {
+          const ms = parseDueTimestamp(t);
+          if (!entry.isProjected && hasValidDeadline(t) && ms !== null && ms < nowMs) {
+            highlightedDates.add(ds);
+            taskItems.push({ dateStr: ds, entry });
+          }
+        } else if (activeCardFilter === 'upcoming') {
+          if (hasValidDeadline(t)) {
+            const timePart = t.dueTime || '09:00';
+            const entryMs = new Date(`${ds}T${timePart}:00`).getTime();
+            if (!Number.isNaN(entryMs) && entryMs >= nowMs && entryMs <= sevenMs) {
+              highlightedDates.add(ds);
+              taskItems.push({ dateStr: ds, entry });
+            }
+          }
+        }
+      });
+    });
+
+    taskItems.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
+    const labelMap: Record<Exclude<CalendarCardFilter, 'none' | 'completed'>, string> = {
+      active: 'Tugas Aktif di Kalender Ini',
+      overdue: 'Terlambat di Kalender Ini',
+      upcoming: '7 Hari Kedepan di Kalender Ini',
+    };
+    return {
+      highlightedDates,
+      taskItems,
+      completedItems: [],
+      label: labelMap[activeCardFilter],
+    };
+  }, [activeCardFilter, calYear, calMonth, taskEventsMap, completedHistory]);
+
   const handleSubmitNewEvent = (e: React.FormEvent) => {
     e.preventDefault();
     if (!evSummary.trim()) return;
@@ -329,23 +421,45 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               const totalCount = tEvts.length + gEvts.length;
               const isToday = c.dateStr === todayStr;
               const isSel = c.dateStr === selectedDate;
+              const isCardHighlighted =
+                activeCardFilter !== 'none' && cardFilterResult.highlightedDates.has(c.dateStr);
+              const highlightClass = isCardHighlighted
+                ? activeCardFilter === 'overdue'
+                  ? 'bg-rose-100/90 dark:bg-rose-950/60 border-rose-500 ring-2 ring-rose-500/35'
+                  : activeCardFilter === 'upcoming'
+                  ? 'bg-amber-100/90 dark:bg-amber-950/60 border-amber-500 ring-2 ring-amber-500/35'
+                  : activeCardFilter === 'completed'
+                  ? 'bg-emerald-100/90 dark:bg-emerald-950/60 border-emerald-500 ring-2 ring-emerald-500/35'
+                  : 'bg-indigo-100/90 dark:bg-indigo-950/60 border-indigo-500 ring-2 ring-indigo-500/35'
+                : '';
 
               return (
                 <button
                   type="button"
                   key={c.dateStr}
-                  onClick={() => onSelectDate(c.dateStr)}
+                  onClick={() => {
+                    onSelectDate(c.dateStr);
+                    if (activeCardFilter !== 'none' && onClearCardFilter) {
+                      onClearCardFilter();
+                    }
+                  }}
                   className={`min-h-[54px] sm:min-h-[88px] rounded-lg border p-1 sm:p-1.5 flex flex-col gap-1 text-left transition-colors overflow-hidden cursor-pointer ${
-                    isSel
+                    highlightClass
+                      ? highlightClass
+                      : isSel
                       ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-500'
                       : c.isSat
                       ? 'bg-blue-50/40 dark:bg-blue-950/20 border-blue-200/60 dark:border-blue-900/40 hover:border-indigo-400'
                       : c.isSun
                       ? 'bg-rose-50/40 dark:bg-rose-950/20 border-rose-200/60 dark:border-rose-900/40 hover:border-indigo-400'
                       : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
-                  } ${c.isOtherMonth ? 'opacity-45' : ''} ${
-                    isToday ? 'ring-1 ring-indigo-600' : ''
-                  }`}
+                  } ${
+                    activeCardFilter !== 'none' && !isCardHighlighted
+                      ? 'opacity-45'
+                      : c.isOtherMonth
+                      ? 'opacity-45'
+                      : ''
+                  } ${isToday ? 'ring-1 ring-indigo-600' : ''}`}
                 >
                   <div className="flex items-center justify-between w-full text-[11px] font-bold tabular-nums">
                     <span
@@ -451,38 +565,168 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         </div>
 
-        {/* Side Day Panel */}
+        {/* Side Day / Filtered Card Panel */}
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 shadow-xs space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                Jadwal Tanggal
+          {activeCardFilter !== 'none' ? (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wide">
+                    Ringkasan Kalender · {monthTitle}
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {cardFilterResult.label} (
+                    {activeCardFilter === 'completed'
+                      ? cardFilterResult.completedItems.length
+                      : cardFilterResult.taskItems.length}
+                    )
+                  </h3>
+                </div>
+                {onClearCardFilter && (
+                  <button
+                    type="button"
+                    onClick={onClearCardFilter}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 cursor-pointer shrink-0"
+                  >
+                    Lihat Tanggal
+                  </button>
+                )}
               </div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                {formatDisplayDate(selectedDate, null)}
-              </h3>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onAddTaskForDate(selectedDate)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[36px]"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Tugas
-              </button>
-              {isCalendarConnected && (
-                <button
-                  type="button"
-                  onClick={() => setShowAddEventForm((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer min-h-[36px]"
-                >
-                  <CalendarPlus className="w-3.5 h-3.5" />
-                  GCal
-                </button>
+
+              {activeCardFilter === 'completed' ? (
+                cardFilterResult.completedItems.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
+                    Tidak ada tugas selesai pada bulan kalender ini.
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-[520px] overflow-y-auto pr-0.5">
+                    {cardFilterResult.completedItems.map(({ dateStr, item }) => (
+                      <button
+                        key={`cal_comp_${item.id}`}
+                        type="button"
+                        onClick={() => {
+                          onSelectDate(dateStr);
+                          onClearCardFilter?.();
+                        }}
+                        className="w-full text-left p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 hover:border-emerald-400 cursor-pointer space-y-1 transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-800 dark:text-slate-100 line-through">
+                            {item.title}
+                          </span>
+                          <span className="text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
+                            {formatDisplayDate(dateStr, null)}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          {item.category || 'Umum'}
+                          {item.subcategory ? ` / ${item.subcategory}` : ''} · Selesai{' '}
+                          {formatShortDateTime(item.completedAt)}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )
+              ) : cardFilterResult.taskItems.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
+                  Tidak ada tugas yang cocok pada bulan kalender ini.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[520px] overflow-y-auto pr-0.5">
+                  {cardFilterResult.taskItems.map(({ dateStr, entry }, idx) => {
+                    const { task, isProjected, isReminder } = entry;
+                    const prio = getPriorityMeta(task.priority);
+                    const schedTime = isReminder
+                      ? task.reminderTime || '09:00'
+                      : task.dueTime || '09:00';
+                    return (
+                      <div
+                        key={`cal_flt_${task.id}_${dateStr}_${idx}`}
+                        className={`p-2.5 rounded-lg border space-y-1.5 ${
+                          isReminder
+                            ? 'border-teal-200 dark:border-teal-800/70 bg-teal-50/40 dark:bg-teal-950/20'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectDate(dateStr);
+                              onClearCardFilter?.();
+                            }}
+                            className="text-left text-xs font-bold text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                          >
+                            {task.title}
+                          </button>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${prio.badgeClass}`}
+                          >
+                            {prio.label}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          <span>
+                            {formatDisplayDate(dateStr, schedTime)} · {task.category}
+                            {isProjected ? ' · Berulang' : ''}
+                          </span>
+                          {!isProjected && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => onToggleComplete(task.id)}
+                                className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10.5px] font-semibold cursor-pointer"
+                              >
+                                Selesai
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onEditTask(task.id)}
+                                className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
-            </div>
-          </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Jadwal Tanggal
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {formatDisplayDate(selectedDate, null)}
+                  </h3>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onAddTaskForDate(selectedDate)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[36px]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tugas
+                  </button>
+                  {isCalendarConnected && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddEventForm((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer min-h-[36px]"
+                    >
+                      <CalendarPlus className="w-3.5 h-3.5" />
+                      GCal
+                    </button>
+                  )}
+                </div>
+              </div>
 
           {showAddEventForm && isCalendarConnected && (
             <form
@@ -703,6 +947,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               </>
             )}
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>

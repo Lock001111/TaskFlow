@@ -86,6 +86,34 @@ export function getPresetKindMeta(kind: QuickPresetKind) {
   }
 }
 
+export const KIND_GROUP_ORDER: QuickPresetKind[] = [
+  'deadline',
+  'reminder',
+  'priority',
+  'recurrence',
+  'category',
+  'tag',
+];
+
+export function sortPresetsByKindGroup(items: QuickPresetItem[]): QuickPresetItem[] {
+  const rankMap: Record<QuickPresetKind, number> = {
+    deadline: 0,
+    reminder: 1,
+    priority: 2,
+    recurrence: 3,
+    category: 4,
+    tag: 5,
+  };
+  return [...items]
+    .sort((a, b) => {
+      const ra = rankMap[a.kind] ?? 99;
+      const rb = rankMap[b.kind] ?? 99;
+      if (ra !== rb) return ra - rb;
+      return (a.order ?? 0) - (b.order ?? 0);
+    })
+    .map((it, idx) => ({ ...it, order: idx }));
+}
+
 export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
   open,
   presets,
@@ -95,7 +123,7 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
   onSavePresets,
 }) => {
   const [draft, setDraft] = useState<QuickPresetItem[]>(() =>
-    [...presets].sort((a, b) => a.order - b.order)
+    sortPresetsByKindGroup(presets)
   );
   const [label, setLabel] = useState('');
   const [trigger, setTrigger] = useState('');
@@ -104,7 +132,7 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
 
   React.useEffect(() => {
     if (open) {
-      setDraft([...presets].sort((a, b) => a.order - b.order));
+      setDraft(sortPresetsByKindGroup(presets));
       setLabel('');
       setTrigger('');
       setKind('deadline');
@@ -135,10 +163,18 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
     [trigger, kind, categories, knownTags]
   );
 
+  const groupedDraft = useMemo(() => {
+    return KIND_GROUP_ORDER.map((k) => ({
+      kind: k,
+      meta: getPresetKindMeta(k),
+      items: draft.filter((d) => d.kind === k),
+    })).filter((g) => g.items.length > 0);
+  }, [draft]);
+
   if (!open) return null;
 
   const normalizeOrders = (items: QuickPresetItem[]): QuickPresetItem[] =>
-    items.map((it, idx) => ({ ...it, order: idx }));
+    sortPresetsByKindGroup(items);
 
   const handleAddPreset = (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,13 +194,27 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
     setTrigger('');
   };
 
-  const handleMove = (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= draft.length) return;
-    const copy = [...draft];
-    const [item] = copy.splice(index, 1);
-    copy.splice(target, 0, item);
-    setDraft(normalizeOrders(copy));
+  const handleMoveWithinGroup = (id: string, delta: -1 | 1) => {
+    const targetItem = draft.find((d) => d.id === id);
+    if (!targetItem) return;
+    const sameKind = draft.filter((d) => d.kind === targetItem.kind);
+    const localIdx = sameKind.findIndex((d) => d.id === id);
+    const nextLocalIdx = localIdx + delta;
+    if (nextLocalIdx < 0 || nextLocalIdx >= sameKind.length) return;
+
+    const reorderedGroup = [...sameKind];
+    const [moved] = reorderedGroup.splice(localIdx, 1);
+    reorderedGroup.splice(nextLocalIdx, 0, moved);
+
+    const nextAll: QuickPresetItem[] = [];
+    for (const k of KIND_GROUP_ORDER) {
+      if (k === targetItem.kind) {
+        nextAll.push(...reorderedGroup);
+      } else {
+        nextAll.push(...draft.filter((d) => d.kind === k));
+      }
+    }
+    setDraft(nextAll.map((it, idx) => ({ ...it, order: idx })));
   };
 
   const handleToggleEnabled = (id: string) => {
@@ -175,20 +225,22 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
 
   const handleToggleScheduleKind = (id: string) => {
     setDraft((prev) =>
-      prev.map((it) => {
-        if (it.id !== id) return it;
-        if (it.kind === 'deadline') {
-          const nextTrig = /^ingatkan\s+/i.test(it.trigger)
-            ? it.trigger
-            : `ingatkan ${it.trigger.replace(/^(tanpa deadline|tanpa batas)$/i, 'hari ini 09:00')}`;
-          return { ...it, kind: 'reminder', trigger: nextTrig };
-        }
-        if (it.kind === 'reminder') {
-          const nextTrig = it.trigger.replace(/^(ingatkan|ingatin|reminder|pengingat|remind)\s+/i, '');
-          return { ...it, kind: 'deadline', trigger: nextTrig || 'hari ini' };
-        }
-        return it;
-      })
+      normalizeOrders(
+        prev.map((it) => {
+          if (it.id !== id) return it;
+          if (it.kind === 'deadline') {
+            const nextTrig = /^ingatkan\s+/i.test(it.trigger)
+              ? it.trigger
+              : `ingatkan ${it.trigger.replace(/^(tanpa deadline|tanpa batas)$/i, 'hari ini 09:00')}`;
+            return { ...it, kind: 'reminder', trigger: nextTrig };
+          }
+          if (it.kind === 'reminder') {
+            const nextTrig = it.trigger.replace(/^(ingatkan|ingatin|reminder|pengingat|remind)\s+/i, '');
+            return { ...it, kind: 'deadline', trigger: nextTrig || 'hari ini' };
+          }
+          return it;
+        })
+      )
     );
   };
 
@@ -372,15 +424,22 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
             </div>
           </form>
 
-          {/* Active Order & Customization List */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                Susunan Tombol Cepat ({draft.filter((d) => d.enabled).length} aktif / {draft.length} total)
-              </h3>
+          {/* Active Order & Customization List (Grouped by Type) */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  Susunan Tombol Cepat ({draft.filter((d) => d.enabled).length} aktif / {draft.length} total)
+                </h3>
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                  Tombol dikelompokkan otomatis sesuai tipe yang sama.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setDraft(JSON.parse(JSON.stringify(DEFAULT_QUICK_PRESETS)))}
+                onClick={() =>
+                  setDraft(sortPresetsByKindGroup(JSON.parse(JSON.stringify(DEFAULT_QUICK_PRESETS))))
+                }
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -388,88 +447,111 @@ export const QuickPresetModal: React.FC<QuickPresetModalProps> = ({
               </button>
             </div>
 
-            <div className="space-y-1.5">
-              {draft.map((item, idx) => {
-                const meta = getPresetKindMeta(item.kind);
-                const Icon = meta.icon;
-                const canToggleScheduleMode =
-                  item.kind === 'deadline' || item.kind === 'reminder';
-
+            <div className="space-y-3">
+              {groupedDraft.map((group) => {
+                const GroupIcon = group.meta.icon;
                 return (
                   <div
-                    key={item.id}
-                    className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 transition-colors ${
-                      item.enabled
-                        ? 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
-                        : 'border-dashed border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 opacity-65'
-                    }`}
+                    key={group.kind}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 p-2.5 space-y-2"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2 px-1">
                       <span
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10.5px] font-bold shrink-0 ${meta.badgeClass}`}
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-bold ${group.meta.badgeClass}`}
                       >
-                        <Icon className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">{meta.label}</span>
+                        <GroupIcon className="w-3.5 h-3.5" />
+                        <span>Grup {group.meta.label}</span>
                       </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                          {item.label}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
-                          {item.trigger}
-                        </div>
-                      </div>
+                      <span className="text-[10.5px] font-semibold text-slate-400 tabular-nums">
+                        {group.items.filter((i) => i.enabled).length}/{group.items.length} aktif
+                      </span>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      {canToggleScheduleMode && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleScheduleKind(item.id)}
-                          title="Ubah mode antara Deadline dan Pengingat tanpa deadline"
-                          className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-                        >
-                          {item.kind === 'deadline' ? '→ Pengingat' : '→ Deadline'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleMove(idx, -1)}
-                        disabled={idx === 0}
-                        aria-label="Naikkan urutan"
-                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 cursor-pointer text-slate-600 dark:text-slate-300"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleMove(idx, 1)}
-                        disabled={idx === draft.length - 1}
-                        aria-label="Turunkan urutan"
-                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 cursor-pointer text-slate-600 dark:text-slate-300"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleEnabled(item.id)}
-                        aria-label={item.enabled ? 'Sembunyikan tombol' : 'Tampilkan tombol'}
-                        className={`p-1.5 rounded-lg border cursor-pointer ${
-                          item.enabled
-                            ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-400'
-                        }`}
-                      >
-                        {item.enabled ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(item.id)}
-                        aria-label="Hapus tombol"
-                        className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="space-y-1.5">
+                      {group.items.map((item, localIdx) => {
+                        const meta = group.meta;
+                        const Icon = meta.icon;
+                        const canToggleScheduleMode =
+                          item.kind === 'deadline' || item.kind === 'reminder';
+
+                        return (
+                          <div
+                            key={item.id}
+                            className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 transition-colors ${
+                              item.enabled
+                                ? 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                                : 'border-dashed border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 opacity-65'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <Icon className="w-4 h-4 text-slate-400 shrink-0" />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                                  {item.label}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                                  {item.trigger}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {canToggleScheduleMode && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleScheduleKind(item.id)}
+                                  title="Ubah mode antara Deadline dan Pengingat tanpa deadline"
+                                  className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                                >
+                                  {item.kind === 'deadline' ? '→ Pengingat' : '→ Deadline'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleMoveWithinGroup(item.id, -1)}
+                                disabled={localIdx === 0}
+                                aria-label="Naikkan urutan"
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 cursor-pointer text-slate-600 dark:text-slate-300"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveWithinGroup(item.id, 1)}
+                                disabled={localIdx === group.items.length - 1}
+                                aria-label="Turunkan urutan"
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 cursor-pointer text-slate-600 dark:text-slate-300"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleEnabled(item.id)}
+                                aria-label={item.enabled ? 'Sembunyikan tombol' : 'Tampilkan tombol'}
+                                className={`p-1.5 rounded-lg border cursor-pointer ${
+                                  item.enabled
+                                    ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                                    : 'border-slate-200 dark:border-slate-700 text-slate-400'
+                                }`}
+                              >
+                                {item.enabled ? (
+                                  <Eye className="w-3.5 h-3.5" />
+                                ) : (
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(item.id)}
+                                aria-label="Hapus tombol"
+                                className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );

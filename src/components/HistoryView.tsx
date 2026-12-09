@@ -24,12 +24,16 @@ import {
   toDateStr,
 } from '../lib/utils';
 
+export type HistoryCardFilter = 'all' | 'ontime' | 'late' | 'last7';
+
 interface HistoryViewProps {
   completedHistory: CompletedHistoryItem[];
   activityLogs: ActivityLogItem[];
   categories: CategoryGroup[];
   searchQuery: string;
   pinned: boolean;
+  cardFilter?: HistoryCardFilter;
+  onResetCardFilter?: () => void;
   onTogglePin: () => void;
   onDuplicateFromHistory: (item: CompletedHistoryItem) => void;
 }
@@ -40,6 +44,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   categories,
   searchQuery,
   pinned,
+  cardFilter = 'all',
+  onResetCardFilter,
   onTogglePin,
   onDuplicateFromHistory,
 }) => {
@@ -49,16 +55,33 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [pageSize, setPageSize] = useState(25);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
 
+  React.useEffect(() => {
+    setPageHist(1);
+    if (cardFilter !== 'all') {
+      setActiveTab('completed');
+    }
+  }, [cardFilter]);
+
   const q = searchQuery.trim().toLowerCase();
   const qTag = q.replace(/^#+/, '');
 
-  const filteredHistory = completedHistory.filter(
-    (h) =>
-      !q ||
-      h.title.toLowerCase().includes(q) ||
-      (h.category || '').toLowerCase().includes(q) ||
-      (qTag && (h.tags || []).some((tg) => tg.toLowerCase().includes(qTag)))
-  );
+  const filteredHistory = useMemo(() => {
+    const sevenDaysAgoMs = Date.now() - 7 * 86400000;
+    return completedHistory.filter((h) => {
+      if (cardFilter === 'ontime' && (!h.dueDate || !h.wasOnTime)) return false;
+      if (cardFilter === 'late' && (!h.dueDate || h.wasOnTime)) return false;
+      if (cardFilter === 'last7') {
+        const ms = h.completedAt ? new Date(h.completedAt).getTime() : 0;
+        if (!ms || ms < sevenDaysAgoMs) return false;
+      }
+      if (!q) return true;
+      return (
+        h.title.toLowerCase().includes(q) ||
+        (h.category || '').toLowerCase().includes(q) ||
+        Boolean(qTag && (h.tags || []).some((tg) => tg.toLowerCase().includes(qTag)))
+      );
+    });
+  }, [completedHistory, cardFilter, q, qTag]);
   const filteredLogs = activityLogs.filter(
     (l) =>
       !q ||
@@ -252,6 +275,28 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
       {activeTab === 'completed' ? (
         <div className="space-y-3">
+          {cardFilter !== 'all' && (
+            <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/70 dark:bg-indigo-950/25 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-indigo-800 dark:text-indigo-200">
+                Filter Aktif:{' '}
+                {cardFilter === 'ontime'
+                  ? 'Selesai Tepat Waktu'
+                  : cardFilter === 'late'
+                  ? 'Terlambat Selesai'
+                  : 'Selesai 7 Hari Terakhir'}{' '}
+                ({filteredHistory.length})
+              </span>
+              {onResetCardFilter && (
+                <button
+                  type="button"
+                  onClick={onResetCardFilter}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 cursor-pointer"
+                >
+                  Tampilkan Semua
+                </button>
+              )}
+            </div>
+          )}
           {/* Mobile Cards (< sm) */}
           <div className="sm:hidden space-y-2.5">
             {pagedHistory.length === 0 ? (

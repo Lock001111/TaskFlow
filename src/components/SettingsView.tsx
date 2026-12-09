@@ -33,6 +33,12 @@ import type {
   WorkspaceSettings,
 } from '../types/taskflow';
 import type { ExportScope } from '../lib/exportImport';
+import {
+  formatDisplayDate,
+  getPriorityMeta,
+  hasValidDeadline,
+  hasValidReminder,
+} from '../lib/utils';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -97,6 +103,7 @@ interface SettingsViewProps {
   onDownloadInternalBackup: (id: string) => void;
   onDeleteInternalBackup: (id: string) => void;
   onImportJsonBackup: (file: File) => void;
+  onEditTask?: (taskId: string) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -146,11 +153,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDownloadInternalBackup,
   onDeleteInternalBackup,
   onImportJsonBackup,
+  onEditTask,
 }) => {
   const [newCatName, setNewCatName] = useState('');
   const [newCatColor, setNewCatColor] = useState('#4f46e5');
   const [subInputs, setSubInputs] = useState<Record<string, string>>({});
   const [tagInputs, setTagInputs] = useState<Record<string, string>>({});
+  const [detailCategoryName, setDetailCategoryName] = useState<string | null>(null);
   const [renamingCatId, setRenamingCatId] = useState<string | null>(null);
   const [renamingText, setRenamingText] = useState('');
 
@@ -493,9 +502,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             {c.name}
                           </span>
                         )}
-                        <span className="text-[11px] text-slate-500 tabular-nums">
-                          ({count} aktif)
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDetailCategoryName(c.name)}
+                          title="Lihat detail ringkas tugas aktif"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/30 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums hover:border-indigo-400 cursor-pointer shrink-0"
+                        >
+                          {count} aktif
+                        </button>
                       </div>
                       <div className="flex gap-1">
                         <button
@@ -764,8 +778,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             </button>
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                          {count} tugas
+                        <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setDetailCategoryName(c.name)}
+                            title="Klik untuk melihat detail ringkas tugas aktif kategori ini"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 text-xs font-bold hover:border-indigo-400 cursor-pointer"
+                          >
+                            {count} tugas
+                          </button>
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="flex gap-1">
@@ -794,6 +815,119 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </tbody>
               </table>
             </div>
+            {detailCategoryName && (() => {
+              const catObj = settings.categories.find((x) => x.name === detailCategoryName);
+              const catTasks = tasks.filter(
+                (t) => t.status === 'active' && t.category === detailCategoryName
+              );
+              return (
+                <div
+                  className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setDetailCategoryName(null);
+                  }}
+                >
+                  <div className="w-full sm:max-w-lg max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+                    <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: catObj?.color || '#64748b' }}
+                        />
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                            Tugas Aktif · {detailCategoryName}
+                          </h4>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            {catTasks.length} tugas aktif dalam kategori ini
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDetailCategoryName(null)}
+                        aria-label="Tutup"
+                        className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="p-4 overflow-y-auto space-y-2">
+                      {catTasks.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+                          Tidak ada tugas aktif dalam kategori {detailCategoryName}.
+                        </div>
+                      ) : (
+                        catTasks.map((t) => {
+                          const prio = getPriorityMeta(t.priority);
+                          const hasDl = hasValidDeadline(t);
+                          const hasRem = !hasDl && hasValidReminder(t);
+                          return (
+                            <div
+                              key={t.id}
+                              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 flex items-start justify-between gap-2"
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-bold text-slate-900 dark:text-slate-100 break-words">
+                                    {t.title}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${prio.badgeClass}`}
+                                  >
+                                    {prio.label}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                  {t.subcategory && (
+                                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                                      Sub: {t.subcategory}
+                                    </span>
+                                  )}
+                                  <span>
+                                    {hasDl
+                                      ? `Deadline: ${formatDisplayDate(t.dueDate, t.dueTime)}`
+                                      : hasRem
+                                      ? `Reminder: ${formatDisplayDate(t.reminderDate, t.reminderTime)}`
+                                      : 'Tanpa Deadline'}
+                                  </span>
+                                </div>
+                                {(t.tags || []).length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {(t.tags || []).map((tg) => (
+                                      <span
+                                        key={tg}
+                                        className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                      >
+                                        <Hash className="w-2.5 h-2.5" />
+                                        {tg}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                              {onEditTask && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDetailCategoryName(null);
+                                    onEditTask(t.id);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 cursor-pointer shrink-0"
+                                >
+                                  Edit
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
 

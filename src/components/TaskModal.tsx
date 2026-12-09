@@ -198,7 +198,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setNotifyOffsets(
         prefillDraft.notifyOffsets && prefillDraft.notifyOffsets.length > 0
           ? [...prefillDraft.notifyOffsets]
-          : templates.filter((t) => t.enabled && t.defaultChecked).map((t) => t.key)
+          : hasDl
+          ? templates.filter((t) => t.enabled && t.defaultChecked).map((t) => t.key)
+          : []
       );
       setCustomNotifs([...(prefillDraft.customNotifs || [])]);
       setSubtasks(
@@ -216,7 +218,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setSubcategory('');
       setPriority('medium');
       // Req #1: Default batas waktu adalah OFF! (Except if clicked directly on a specific Calendar date)
-      setHasDeadline(Boolean(prefillDate));
+      const initHasDl = Boolean(prefillDate);
+      setHasDeadline(initHasDl);
       setDueDate(prefillDate || toDateStr(new Date()));
       setDueTime('09:00');
       setHasReminder(false);
@@ -230,7 +233,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setAutoRegenerate(true);
       setResetSubtasksOnRepeat(true);
       setNotifyOffsets(
-        templates.filter((t) => t.enabled && t.defaultChecked).map((t) => t.key)
+        initHasDl
+          ? templates.filter((t) => t.enabled && t.defaultChecked).map((t) => t.key)
+          : []
       );
       setCustomNotifs([]);
       setSubtasks([]);
@@ -568,114 +573,144 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Grup Kategori
-              </label>
-              <select
-                ref={categoryRef}
-                value={category}
-                onChange={(e) => {
-                  const nextCat = e.target.value;
-                  setCategory(nextCat);
-                  setSubcategory('');
-                  const catObj = categories.find((c) => c.name === nextCat);
-                  if (catObj?.tags?.length) {
-                    setTags((prev) => sanitizeTagList([...prev, ...(catObj.tags || [])]));
-                  }
-                }}
-                onKeyDown={handleCategoryKeyDown}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-              >
-                {categories.map((c) => (
-                  <option key={c.id} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Subkategori (Opsional)
-              </label>
-              <select
-                ref={subcategoryRef}
-                value={subcategory}
-                onChange={(e) => setSubcategory(e.target.value)}
-                onKeyDown={handleSubcategoryKeyDown}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-              >
-                <option value="">-- Tanpa Subkategori --</option>
-                {availableSubs.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Prioritas
-              </label>
-              <select
-                value={priority}
-                onChange={(e) => {
-                  stopEnterFlow();
-                  setPriority(e.target.value as Priority);
-                }}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-              >
-                <option value="low">Rendah</option>
-                <option value="medium">Sedang</option>
-                <option value="high">Tinggi</option>
-                <option value="critical">Kritis (Push Mendesak)</option>
-              </select>
-            </div>
-
-            {/* Schedule Mode Selector: Deadline (default OFF) vs Reminder Without Deadline */}
-            <div className="space-y-2">
-              <label className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 cursor-pointer text-xs font-bold text-slate-800 dark:text-slate-100">
-                <input
-                  type="checkbox"
-                  checked={hasDeadline}
+            <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  Grup Kategori
+                </label>
+                <select
+                  ref={categoryRef}
+                  value={category}
                   onChange={(e) => {
-                    stopEnterFlow();
-                    const checked = e.target.checked;
-                    setHasDeadline(checked);
-                    if (checked) {
-                      if (!dueDate && reminderDate) setDueDate(reminderDate);
-                      if (!dueTime && reminderTime) setDueTime(reminderTime);
-                      setHasReminder(false);
+                    const nextCat = e.target.value;
+                    setCategory(nextCat);
+                    setSubcategory('');
+                    const catObj = categories.find((c) => c.name === nextCat);
+                    if (catObj?.tags?.length) {
+                      setTags((prev) => sanitizeTagList([...prev, ...(catObj.tags || [])]));
                     }
                   }}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                />
-                <CalendarClock className="w-4 h-4 text-indigo-500 shrink-0" />
-                <span>Memiliki Batas Waktu / Deadline</span>
-              </label>
+                  onKeyDown={handleCategoryKeyDown}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-              {!hasDeadline && (
-                <label className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border border-teal-200 dark:border-teal-800/80 bg-teal-50/70 dark:bg-teal-950/30 cursor-pointer text-xs font-bold text-teal-800 dark:text-teal-200">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  Subkategori (Opsional)
+                </label>
+                <select
+                  ref={subcategoryRef}
+                  value={subcategory}
+                  onChange={(e) => setSubcategory(e.target.value)}
+                  onKeyDown={handleSubcategoryKeyDown}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="">-- Tanpa Subkategori --</option>
+                  {availableSubs.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  Prioritas
+                </label>
+                <select
+                  value={priority}
+                  onChange={(e) => {
+                    stopEnterFlow();
+                    setPriority(e.target.value as Priority);
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="low">Rendah</option>
+                  <option value="medium">Sedang</option>
+                  <option value="high">Tinggi</option>
+                  <option value="critical">Kritis (Push Mendesak)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Schedule Mode Selector: Always display both Deadline & Reminder side-by-side */}
+            <div className="sm:col-span-2 space-y-1.5">
+              <span className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                Jenis Jadwal (Opsional)
+              </span>
+              <div className="grid grid-cols-2 gap-2.5">
+                <label
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg border cursor-pointer text-xs font-bold transition-colors ${
+                    hasDeadline
+                      ? 'border-indigo-500 bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-200 ring-1 ring-indigo-500/20'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:border-indigo-300'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={hasDeadline}
+                    onChange={(e) => {
+                      stopEnterFlow();
+                      const checked = e.target.checked;
+                      setHasDeadline(checked);
+                      if (checked) {
+                        if (!dueDate && reminderDate) setDueDate(reminderDate);
+                        if (!dueTime && reminderTime) setDueTime(reminderTime);
+                        setHasReminder(false);
+                        if (!editingTask && notifyOffsets.length === 0) {
+                          setNotifyOffsets(
+                            templates.filter((t) => t.enabled && t.defaultChecked).map((t) => t.key)
+                          );
+                        }
+                      }
+                    }}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <CalendarClock className="w-4 h-4 text-indigo-500 shrink-0" />
+                  <span>Deadline</span>
+                </label>
+
+                <label
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg border cursor-pointer text-xs font-bold transition-colors ${
+                    hasReminder
+                      ? 'border-teal-500 bg-teal-50/80 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200 ring-1 ring-teal-500/20'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:border-teal-300'
+                  }`}
+                >
                   <input
                     type="checkbox"
                     checked={hasReminder}
                     onChange={(e) => {
                       stopEnterFlow();
-                      setHasReminder(e.target.checked);
+                      const checked = e.target.checked;
+                      setHasReminder(checked);
+                      if (checked) {
+                        if (!reminderDate && dueDate) setReminderDate(dueDate);
+                        if (!reminderTime && dueTime) setReminderTime(dueTime);
+                        setHasDeadline(false);
+                        setNotifyOffsets([]);
+                        setCustomNotifs([]);
+                      }
                     }}
                     className="rounded border-teal-300 text-teal-600 focus:ring-teal-500"
                   />
                   <BellRing className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-                  <span>Pasang Pengingat Saja (Tanpa Deadline)</span>
+                  <span>Reminder</span>
                 </label>
-              )}
+              </div>
             </div>
 
             {!hasAnySchedule ? (
               <div className="sm:col-span-2 px-3 py-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400">
-                Tugas <strong>Tanpa Batas Waktu</strong> tidak memiliki deadline atau pengingat terjadwal. Centang salah satu opsi di atas jika ingin menambahkan deadline atau pengingat.
+                Tugas <strong>Tanpa Batas Waktu</strong> tidak memiliki deadline atau reminder terjadwal. Centang <strong>Deadline</strong> atau <strong>Reminder</strong> di atas jika ingin menambahkan jadwal.
               </div>
             ) : (
               <>
@@ -715,7 +750,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                   <>
                     <div>
                       <label className="block text-xs font-bold text-teal-700 dark:text-teal-300 mb-1">
-                        Tanggal Pengingat (Tanpa Deadline) *
+                        Tanggal Reminder *
                       </label>
                       <input
                         type="date"
@@ -730,7 +765,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
                     <div>
                       <label className="block text-xs font-bold text-teal-700 dark:text-teal-300 mb-1">
-                        Jam Pengingat
+                        Jam Reminder
                       </label>
                       <input
                         type="time"

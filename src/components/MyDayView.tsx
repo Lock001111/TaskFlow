@@ -38,7 +38,7 @@ import {
 } from '../lib/utils';
 import { QuickAddBar, type QuickAddSubmitPayload } from './QuickAddBar';
 
-export type MyDayFocusScope = 'all' | 'active' | 'overdue' | 'upcoming' | 'completed';
+export type MyDayFocusScope = 'all' | 'today' | 'active' | 'overdue' | 'upcoming' | 'completed';
 
 interface MyDayViewProps {
   tasks: TaskItem[];
@@ -124,10 +124,21 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
     [completedHistory, todayStr]
   );
 
-  // Scope lists matching the 4 summary cards so clicking cards keeps user in Fokus Hari Ini
+  // Scope lists matching the Fokus Hari Ini summary cards so clicking cards keeps user in Fokus Hari Ini
   const scopedTasks = useMemo(() => {
     const nowMs = Date.now();
     const sevenMs = nowMs + 7 * 86400000;
+    if (focusScope === 'today') {
+      return activeTasks.filter((t) => {
+        const ms = parseDueTimestamp(t);
+        const isOverdue = hasValidDeadline(t) && ms !== null && ms < nowMs;
+        if (isOverdue) return false;
+        return (
+          (hasValidDeadline(t) && t.dueDate === todayStr) ||
+          (!hasValidDeadline(t) && hasValidReminder(t) && t.reminderDate === todayStr)
+        );
+      });
+    }
     if (focusScope === 'active') return activeTasks;
     if (focusScope === 'overdue') {
       return activeTasks.filter((t) => {
@@ -142,7 +153,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
       });
     }
     return [];
-  }, [activeTasks, focusScope]);
+  }, [activeTasks, focusScope, todayStr]);
 
   const totalFocusCount = urgentOverdue.length + dueTodayOrReminder.length + completedToday.length;
   const progressPct =
@@ -463,8 +474,15 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
 
   const scopeMeta: Record<
     Exclude<MyDayFocusScope, 'all'>,
-    { title: string; subtitle: string; emptyText: string; icon: React.ReactNode; badge: 'scoped' | 'overdue' }
+    { title: string; subtitle: string; emptyText: string; icon: React.ReactNode; badge: 'scoped' | 'overdue' | 'today' }
   > = {
+    today: {
+      title: 'Tugas Aktif Hari Ini',
+      subtitle: 'Jadwal deadline dan reminder hari ini yang belum terlewat, dikelompokkan per kategori.',
+      emptyText: 'Belum ada jadwal deadline atau reminder aktif untuk hari ini.',
+      icon: <Sun className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
+      badge: 'today',
+    },
     active: {
       title: 'Semua Tugas Aktif',
       subtitle: 'Menampilkan seluruh tugas aktif dikelompokkan berdasarkan kategori & subkategori.',

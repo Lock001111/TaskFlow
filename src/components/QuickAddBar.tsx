@@ -29,7 +29,11 @@ import {
   sanitizeTagList,
   toDateStr,
 } from '../lib/utils';
-import { getPresetKindMeta } from './QuickPresetModal';
+import {
+  KIND_GROUP_ORDER,
+  getPresetKindMeta,
+  sortPresetsByKindGroup,
+} from './QuickPresetModal';
 
 export interface QuickAddSubmitPayload {
   title: string;
@@ -102,8 +106,18 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
 
   const activePresets = useMemo(() => {
     const base = quickPresets && quickPresets.length > 0 ? quickPresets : DEFAULT_QUICK_PRESETS;
-    return [...base].filter((p) => p.enabled).sort((a, b) => a.order - b.order);
+    return sortPresetsByKindGroup(base.filter((p) => p.enabled));
   }, [quickPresets]);
+
+  const groupedActivePresets = useMemo(
+    () =>
+      KIND_GROUP_ORDER.map((k) => ({
+        kind: k,
+        meta: getPresetKindMeta(k),
+        items: activePresets.filter((p) => p.kind === k),
+      })).filter((g) => g.items.length > 0),
+    [activePresets]
+  );
 
   const parsed = useMemo(
     () => parseQuickTaskInput(rawInput, categories),
@@ -310,17 +324,20 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
         </button>
       </div>
 
-      {/* Live Smart-Parse Preview Strip */}
+      {/* Live Smart-Parse Preview + Structured Quick Controls */}
       {(rawInput.trim() || expanded) && (
-        <div className="space-y-2 pt-0.5">
-          {rawInput.trim() && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 rounded-lg px-2.5 py-1.5">
+        <div className="space-y-2.5 pt-0.5">
+          {(rawInput.trim() ||
+            selectedPresetIds.length > 0 ||
+            manualTime ||
+            manualCategory) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 rounded-xl px-3 py-2">
               <span className="inline-flex items-center gap-1 font-bold text-indigo-700 dark:text-indigo-300">
                 <Sparkles className="w-3 h-3" />
                 Hasil:
               </span>
               <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[200px]">
-                “{resolved.title}”
+                “{resolved.title || 'Tugas Baru'}”
               </span>
               <span className="text-slate-400">·</span>
               {resolved.hasDeadline && resolved.dueDate ? (
@@ -331,7 +348,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
               ) : resolved.hasReminder && resolved.reminderDate ? (
                 <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 font-semibold tabular-nums">
                   <BellRing className="w-3 h-3 shrink-0" />
-                  Pengingat: {formatDisplayDate(resolved.reminderDate, resolved.reminderTime)}
+                  Reminder: {formatDisplayDate(resolved.reminderDate, resolved.reminderTime)}
                 </span>
               ) : (
                 <span className="text-slate-500 dark:text-slate-400">Tanpa Deadline</span>
@@ -363,155 +380,242 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
             </div>
           )}
 
-          {/* Customizable One-Tap Preset Chips (Grid Wrap, Deadline vs Reminder icon-distinguished) */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {activePresets.map((preset, idx) => {
-              const active = selectedPresetIds.includes(preset.id);
-              const meta = getPresetKindMeta(preset.kind);
-              const Icon = meta.icon;
-              const visibleOnMobile = showAllPresets || idx < 4 || active;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => togglePreset(preset)}
-                  title={`${meta.label}: ${preset.trigger}`}
-                  className={`${
-                    visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
-                  } items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    active
-                      ? preset.kind === 'reminder'
-                        ? 'bg-teal-600 border-teal-600 text-white'
-                        : preset.kind === 'priority'
-                        ? 'bg-amber-600 border-amber-600 text-white'
-                        : 'bg-indigo-600 border-indigo-600 text-white'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
-                  }`}
-                >
-                  <Icon
-                    className={`w-3 h-3 shrink-0 ${
-                      active
-                        ? 'text-white'
-                        : preset.kind === 'reminder'
-                        ? 'text-teal-600 dark:text-teal-400'
-                        : preset.kind === 'deadline'
-                        ? 'text-indigo-600 dark:text-indigo-400'
-                        : preset.kind === 'priority'
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : preset.kind === 'tag'
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  />
-                  <span>{preset.label}</span>
-                </button>
-              );
-            })}
-
-            {activePresets.length > 4 && (
-              <button
-                type="button"
-                onClick={() => setShowAllPresets((v) => !v)}
-                className="sm:hidden inline-flex items-center gap-0.5 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                {showAllPresets ? (
-                  <>
-                    <span>Ringkas</span>
-                    <ChevronUp className="w-3 h-3" />
-                  </>
-                ) : (
-                  <>
-                    <span>+{activePresets.length - 4} Lainnya</span>
-                    <ChevronDown className="w-3 h-3" />
-                  </>
+          {/* Section 1: Grouped Tombol Cepat */}
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5 sm:p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Tombol Cepat
+              </span>
+              <div className="flex items-center gap-1.5">
+                {variant === 'inline' && activePresets.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllPresets((v) => !v)}
+                    className="sm:hidden inline-flex items-center gap-0.5 px-2 py-1 rounded-md border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap"
+                  >
+                    {showAllPresets ? (
+                      <>
+                        <span>Ringkas</span>
+                        <ChevronUp className="w-3 h-3" />
+                      </>
+                    ) : (
+                      <>
+                        <span>+{activePresets.length - 4} Lainnya</span>
+                        <ChevronDown className="w-3 h-3" />
+                      </>
+                    )}
+                  </button>
                 )}
-              </button>
-            )}
+                {onOpenPresetModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenPresetModal}
+                    title="Atur susunan & kustom tombol catat cepat"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400 cursor-pointer whitespace-nowrap"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    <span>Atur</span>
+                  </button>
+                )}
+              </div>
+            </div>
 
-            {onOpenPresetModal && (
-              <button
-                type="button"
-                onClick={onOpenPresetModal}
-                title="Atur susunan & kustom tombol catat cepat"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Settings2 className="w-3 h-3" />
-                <span>Atur</span>
-              </button>
+            {variant === 'sheet' ? (
+              <div className="space-y-2">
+                {groupedActivePresets.map((grp) => (
+                  <div key={grp.kind} className="space-y-1">
+                    <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wide">
+                      {grp.meta.label}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {grp.items.map((preset) => {
+                        const active = selectedPresetIds.includes(preset.id);
+                        const Icon = grp.meta.icon;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => togglePreset(preset)}
+                            title={`${grp.meta.label}: ${preset.trigger}`}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                              active
+                                ? preset.kind === 'reminder'
+                                  ? 'bg-teal-600 border-teal-600 text-white'
+                                  : preset.kind === 'priority'
+                                  ? 'bg-amber-600 border-amber-600 text-white'
+                                  : 'bg-indigo-600 border-indigo-600 text-white'
+                                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                            }`}
+                          >
+                            <Icon
+                              className={`w-3 h-3 shrink-0 ${
+                                active
+                                  ? 'text-white'
+                                  : preset.kind === 'reminder'
+                                  ? 'text-teal-600 dark:text-teal-400'
+                                  : preset.kind === 'deadline'
+                                  ? 'text-indigo-600 dark:text-indigo-400'
+                                  : preset.kind === 'priority'
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : preset.kind === 'tag'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            />
+                            <span>{preset.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activePresets.map((preset, idx) => {
+                  const active = selectedPresetIds.includes(preset.id);
+                  const meta = getPresetKindMeta(preset.kind);
+                  const Icon = meta.icon;
+                  const visibleOnMobile = showAllPresets || idx < 4 || active;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => togglePreset(preset)}
+                      title={`${meta.label}: ${preset.trigger}`}
+                      className={`${
+                        visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
+                      } items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        active
+                          ? preset.kind === 'reminder'
+                            ? 'bg-teal-600 border-teal-600 text-white'
+                            : preset.kind === 'priority'
+                            ? 'bg-amber-600 border-amber-600 text-white'
+                            : 'bg-indigo-600 border-indigo-600 text-white'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                      }`}
+                    >
+                      <Icon
+                        className={`w-3 h-3 shrink-0 ${
+                          active
+                            ? 'text-white'
+                            : preset.kind === 'reminder'
+                            ? 'text-teal-600 dark:text-teal-400'
+                            : preset.kind === 'deadline'
+                            ? 'text-indigo-600 dark:text-indigo-400'
+                            : preset.kind === 'priority'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : preset.kind === 'tag'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      />
+                      <span>{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
 
-          {/* Time & Quick Category Strip (Grid Wrap) */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400 mr-0.5 inline-flex items-center gap-0.5 shrink-0">
-              <Clock className="w-3 h-3" />
-              Jam:
-            </span>
-            {['09:00', '13:00', '19:00'].map((tm) => {
-              const active = manualTime === tm;
-              return (
-                <button
-                  key={tm}
-                  type="button"
-                  onClick={() => setManualTime(active ? null : tm)}
-                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border tabular-nums cursor-pointer shrink-0 ${
-                    active
-                      ? 'bg-indigo-600 border-indigo-600 text-white'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
-                  }`}
-                >
-                  {tm}
-                </button>
-              );
-            })}
+          {/* Section 2: Jam Cepat & Kategori grouped cleanly side-by-side */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
+                  <Clock className="w-3 h-3" />
+                  Jam Cepat
+                </span>
+                {manualTime && (
+                  <button
+                    type="button"
+                    onClick={() => setManualTime(null)}
+                    className="text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    Reset Jam
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {['09:00', '13:00', '19:00'].map((tm) => {
+                  const active = manualTime === tm;
+                  return (
+                    <button
+                      key={tm}
+                      type="button"
+                      onClick={() => setManualTime(active ? null : tm)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border tabular-nums cursor-pointer shrink-0 ${
+                        active
+                          ? 'bg-indigo-600 border-indigo-600 text-white'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                      }`}
+                    >
+                      {tm}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-            <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-400 sm:ml-1 mr-0.5 inline-flex items-center gap-0.5 shrink-0">
-              <Tag className="w-3 h-3" />
-              Kategori:
-            </span>
-            {categories.slice(0, 6).map((c, idx) => {
-              const active = (manualCategory || parsed.category) === c.name;
-              const visibleOnMobile = showAllQuickCats || idx < 3 || active;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setManualCategory(manualCategory === c.name ? null : c.name)}
-                  className={`${
-                    visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
-                  } items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer shrink-0 ${
-                    active
-                      ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
-                  }`}
-                >
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: c.color }}
-                  />
-                  {c.name}
-                </button>
-              );
-            })}
-            {categories.length > 3 && (
-              <button
-                type="button"
-                onClick={() => setShowAllQuickCats((v) => !v)}
-                className="sm:hidden inline-flex items-center gap-0.5 px-2 py-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
-              >
-                {showAllQuickCats ? 'Ringkas' : `+${Math.min(categories.length, 6) - 3} Kategori`}
-              </button>
-            )}
+            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
+                  <Tag className="w-3 h-3" />
+                  Kategori
+                </span>
+                {categories.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllQuickCats((v) => !v)}
+                    className="sm:hidden text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400 cursor-pointer"
+                  >
+                    {showAllQuickCats ? 'Ringkas' : `+${Math.min(categories.length, 6) - 3} Lainnya`}
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {categories.slice(0, 6).map((c, idx) => {
+                  const active = (manualCategory || parsed.category) === c.name;
+                  const visibleOnMobile =
+                    variant === 'sheet' || showAllQuickCats || idx < 3 || active;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setManualCategory(manualCategory === c.name ? null : c.name)}
+                      className={`${
+                        visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
+                      } items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer shrink-0 ${
+                        active
+                          ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
+                      }`}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: c.color }}
+                      />
+                      {c.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           {variant === 'sheet' && (
-            <textarea
-              rows={2}
-              value={extraDesc}
-              onChange={(e) => setExtraDesc(e.target.value)}
-              placeholder="Catatan atau tautan tambahan (opsional)..."
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
-            />
+            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-2.5 space-y-1.5">
+              <label className="block text-[10.5px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Catatan Tambahan (Opsional)
+              </label>
+              <textarea
+                rows={2}
+                value={extraDesc}
+                onChange={(e) => setExtraDesc(e.target.value)}
+                placeholder="Tulis catatan atau tautan tambahan..."
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
           )}
         </div>
       )}
