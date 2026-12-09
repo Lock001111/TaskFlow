@@ -1,7 +1,14 @@
 import ExcelJS from 'exceljs';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import type { CompletedHistoryItem, TaskItem } from '../types/taskflow';
+import {
+  MAX_CATEGORY_LEN,
+  MAX_DESC_LEN,
+  MAX_SUBTASKS,
+  MAX_TITLE_LEN,
+  type CompletedHistoryItem,
+  type TaskItem,
+} from '../types/taskflow';
 import {
   downloadBlob,
   formatShortDateTime,
@@ -9,10 +16,25 @@ import {
   getPriorityMeta,
   getRecurrenceLabel,
   hasValidDeadline,
+  isValidDateStr,
+  isValidTimeStr,
   parseDueTimestamp,
   toDateStr,
   uid,
 } from './utils';
+
+const MAX_EXCEL_IMPORT_BYTES = 10 * 1024 * 1024;
+const MAX_EXCEL_IMPORT_ROWS = 1000;
+
+function escapeSpreadsheetCell(val: unknown): string {
+  const str = String(val ?? '');
+  if (!str || str === '-') return str;
+  const trimmedStart = str.replace(/^[\u0000-\u001F]+/, '');
+  if (/^[=+\-@\t\r]/.test(trimmedStart)) {
+    return `'${str}`;
+  }
+  return str;
+}
 
 export type ExportScope = 'all_with_history' | 'active_only' | 'filtered' | 'history_only';
 
@@ -91,17 +113,17 @@ export async function exportTasksToExcel(params: {
 
       const r = ws.addRow([
         i + 1,
-        t.title,
-        t.description || '-',
-        `${t.category || 'Umum'}${t.subcategory ? ` > ${t.subcategory}` : ''}`,
+        escapeSpreadsheetCell(t.title),
+        escapeSpreadsheetCell(t.description || '-'),
+        escapeSpreadsheetCell(`${t.category || 'Umum'}${t.subcategory ? ` > ${t.subcategory}` : ''}`),
         prio.label,
         hasDl ? t.dueDate : 'Tanpa Deadline',
         hasDl ? t.dueTime || '09:00' : '-',
         hasDl
           ? getRecurrenceLabel(t.recurrence, t.customIntervalValue || 1, t.customIntervalUnit)
           : '-',
-        hasDl ? formatTaskNotifySummary(t) || '-' : '-',
-        `${stLabel}\n${subT}`,
+        hasDl ? escapeSpreadsheetCell(formatTaskNotifySummary(t) || '-') : '-',
+        escapeSpreadsheetCell(`${stLabel}\n${subT}`),
       ]);
       r.eachCell((c, col) => {
         c.border = thin;
@@ -154,8 +176,8 @@ export async function exportTasksToExcel(params: {
       const r = wsH.addRow([
         i + 1,
         new Date(h.completedAt).toLocaleString('id-ID'),
-        h.title,
-        h.category || 'Umum',
+        escapeSpreadsheetCell(h.title),
+        escapeSpreadsheetCell(h.category || 'Umum'),
         h.dueDate || 'Tanpa Deadline',
         h.dueDate ? `#${h.cycleCount || 1}` : '-',
         !h.dueDate ? 'Tanpa Deadline' : h.wasOnTime ? 'Tepat Waktu' : 'Terlambat',
@@ -359,9 +381,15 @@ function extractCellText(v: unknown): string {
 }
 
 export async function parseExcelImportFile(file: File): Promise<TaskItem[]> {
+  if (file.size > MAX_EXCEL_IMPORT_BYTES) {
+    throw new Error('Ukuran file Excel melebihi batas maksimal 10 MB.');
+  }
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(await file.arrayBuffer());
   const ws = wb.worksheets[0];
+  if (!ws) {
+    throw new Error('File Excel kosong atau tidak memiliki lembar kerja yang valid.');
+  }
   let hIdx = 1;
   let mode: 'template' | 'export' = 'template';
   const imported: TaskItem[] = [];
@@ -380,33 +408,37 @@ export async function parseExcelImportFile(file: File): Promise<TaskItem[]> {
   });
 
   ws.eachRow((r, rn) => {
-    if (rn <= hIdx) return;
+    if (rn <= hIdx || imported.length >= MAX_EXCEL_IMPORT_ROWS) return;
     const o = mode === 'export' ? 1 : 0;
-    const title = extractCellText(r.getCell(1 + o).value);
+    const rawTitle = extractCellText(r.getCell(1 + o).value).replace(/^'/, '');
+    const title = rawTitle.trim().slice(0, MAX_TITLE_LEN);
     if (!title) return;
 
-    const desc = extractCellText(r.getCell(2 + o).value);
-    const [cat, sub] = (extractCellText(r.getCell(3 + o).value) || 'Umum')
+    const desc = extractCellText(r.getCell(2 + o).value).replace(/^'/, '').slice(0, MAX_DESC_LEN);
+    const [rawCat, rawSub] = (extractCellText(r.getCell(3 + o).value).replace(/^'/, '') || 'Umum')
       .split('>')
       .map((x) => x.trim());
+    const cat = (rawCat || 'Umum').slice(0, MAX_CATEGORY_LEN) || 'Umum';
+    const sub = (rawSub || '').slice(0, MAX_CATEGORY_LEN);
     const prioR = extractCellText(r.getCell(4 + o).value).toLowerCase();
     const dateR = extractCellText(r.getCell(5 + o).value);
-    const timeR = extractCellText(r.getCell(6 + o).value) || '09:00';
+    const timeR = extractCellText(r.getCell(6 + o).value).slice(0, 5) || '09:00';
     const recR = extractCellText(r.getCell(7 + o).value).toLowerCase();
-    const notifR = extractCellText(r.getCell(8 + o).value);
-    const subR = extractCellText(r.getCell(9 + o).value);
+    const notifR = extractCellText(r.getCell(8 + o).value).replace(/^'/, '');
+    const subR = extractCellText(r.getCell(9 + o).value).replace(/^'/, '');
 
     const hasDl = !(!dateR || dateR === '-' || dateR.toLowerCase().includes('tanpa'));
     const subs: TaskItem['subtasks'] = [];
     if (subR && subR !== '-') {
       (subR.includes('\n') ? subR.split('\n') : subR.split(';')).forEach((l) => {
-        const c = l.trim().replace(/^\[(v|✓|BELUM|\s)\]\s*/i, '').trim();
+        if (subs.length >= MAX_SUBTASKS) return;
+        const c = l.trim().replace(/^\[(v|✓|BELUM|\s)\]\s*/i, '').trim().slice(0, MAX_TITLE_LEN);
         if (c && !c.startsWith('[')) {
           subs.push({
             id: uid('sub'),
             title: c,
-            done: l.includes('[v]'),
-            completedAt: l.includes('[v]') ? nowIso : null,
+            done: l.includes('[v]') || l.includes('[✓]'),
+            completedAt: l.includes('[v]') || l.includes('[✓]') ? nowIso : null,
           });
         }
       });
@@ -416,8 +448,8 @@ export async function parseExcelImportFile(file: File): Promise<TaskItem[]> {
       id: uid('tsk'),
       title,
       description: desc === '-' ? '' : desc,
-      category: cat || 'Umum',
-      subcategory: sub || '',
+      category: cat,
+      subcategory: sub,
       priority: prioR.includes('kritis')
         ? 'critical'
         : prioR.includes('tinggi')
@@ -426,12 +458,8 @@ export async function parseExcelImportFile(file: File): Promise<TaskItem[]> {
         ? 'low'
         : 'medium',
       hasDeadline: hasDl,
-      dueDate: hasDl
-        ? /^\d{4}-\d{2}-\d{2}$/.test(dateR)
-          ? dateR
-          : toDateStr(new Date())
-        : null,
-      dueTime: hasDl ? (/^\d{2}:\d{2}/.test(timeR) ? timeR.slice(0, 5) : '09:00') : null,
+      dueDate: hasDl ? (isValidDateStr(dateR) ? dateR : toDateStr(new Date())) : null,
+      dueTime: hasDl ? (isValidTimeStr(timeR) ? timeR : '09:00') : null,
       recurrence: hasDl
         ? recR.includes('hari')
           ? 'daily'
@@ -451,8 +479,9 @@ export async function parseExcelImportFile(file: File): Promise<TaskItem[]> {
         ? notifR && notifR !== '-'
           ? notifR
               .split(',')
-              .map((x) => x.trim())
+              .map((x) => x.trim().slice(0, 40))
               .filter(Boolean)
+              .slice(0, 20)
           : ['H-1', 'on_time']
         : [],
       customNotifs: [],

@@ -16,36 +16,67 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
+  MAX_CATEGORIES,
   MAX_CATEGORY_LEN,
   MAX_DESC_LEN,
+  MAX_NOTIF_TEMPLATES,
+  MAX_QUICK_PRESETS,
   MAX_SUBTASKS,
+  MAX_TASK_TEMPLATES,
   MAX_TITLE_LEN,
   type ActivityLogItem,
+  type CategoryGroup,
   type CompletedHistoryItem,
+  type NotificationTemplate,
+  type PersistedAppPayload,
+  type QuickPresetItem,
   type TaskItem,
+  type TaskTemplate,
   type TrashedTaskItem,
   type WorkspaceSettings,
 } from '../types/taskflow';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { isValidDateStr, isValidTimeStr, sanitizeId, sanitizeTagList } from './utils';
 
-import { sanitizeTagList } from './utils';
+const ensuredWorkspaceUids = new Set<string>();
+
+export function resetFirestoreSyncSessionCache(): void {
+  ensuredWorkspaceUids.clear();
+}
+
+function sanitizeSubtaskForCloud(s: TaskItem['subtasks'][number]) {
+  return {
+    id: sanitizeId(s.id, 'sub'),
+    title: String(s.title || '').slice(0, MAX_TITLE_LEN),
+    done: Boolean(s.done),
+    completedAt: typeof s.completedAt === 'string' && s.completedAt ? s.completedAt.slice(0, 40) : null,
+  };
+}
 
 function sanitizeTaskForCreate(task: TaskItem, userId: string) {
-  const hasSchedule = Boolean(task.hasDeadline) || Boolean(task.hasReminder);
+  const hasDeadline = Boolean(task.hasDeadline) && isValidDateStr(task.dueDate);
+  const hasReminder = Boolean(task.hasReminder) && isValidDateStr(task.reminderDate);
+  const hasSchedule = hasDeadline || hasReminder;
+  const taskId = sanitizeId(task.id, 'tsk');
   return {
-    id: task.id.slice(0, 128),
+    id: taskId,
     ownerId: userId,
     title: (task.title || 'Tanpa Judul').trim().slice(0, MAX_TITLE_LEN) || 'Tanpa Judul',
     description: (task.description || '').slice(0, MAX_DESC_LEN),
     category: (task.category || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum',
     subcategory: (task.subcategory || '').trim().slice(0, MAX_CATEGORY_LEN),
     priority: task.priority || 'medium',
-    hasDeadline: Boolean(task.hasDeadline),
-    dueDate: task.hasDeadline && task.dueDate ? task.dueDate.slice(0, 20) : null,
-    dueTime: task.hasDeadline && task.dueTime ? task.dueTime.slice(0, 10) : null,
-    hasReminder: Boolean(task.hasReminder),
-    reminderDate: task.hasReminder && task.reminderDate ? task.reminderDate.slice(0, 20) : null,
-    reminderTime: task.hasReminder && task.reminderTime ? task.reminderTime.slice(0, 10) : null,
+    hasDeadline,
+    dueDate: hasDeadline && task.dueDate ? task.dueDate.slice(0, 20) : null,
+    dueTime: hasDeadline && isValidTimeStr(task.dueTime) ? task.dueTime.slice(0, 10) : hasDeadline ? '09:00' : null,
+    hasReminder,
+    reminderDate: hasReminder && task.reminderDate ? task.reminderDate.slice(0, 20) : null,
+    reminderTime:
+      hasReminder && isValidTimeStr(task.reminderTime)
+        ? task.reminderTime.slice(0, 10)
+        : hasReminder
+        ? '09:00'
+        : null,
     tags: sanitizeTagList(task.tags),
     recurrence: hasSchedule ? task.recurrence || 'none' : 'none',
     customIntervalValue: Math.max(1, Math.min(3650, Math.round(task.customIntervalValue || 1))),
@@ -54,15 +85,10 @@ function sanitizeTaskForCreate(task: TaskItem, userId: string) {
     resetSubtasksOnRepeat: task.resetSubtasksOnRepeat !== false,
     notifyOffsets: (task.notifyOffsets || []).slice(0, 20).map((s) => String(s).slice(0, 40)),
     customNotifs: (task.customNotifs || []).slice(0, 15).map((c) => ({
-      value: Math.max(1, Math.round(c.value || 1)),
+      value: Math.max(1, Math.min(3650, Math.round(c.value || 1))),
       unit: c.unit === 'hours' ? 'hours' : 'days',
     })),
-    subtasks: (task.subtasks || []).slice(0, MAX_SUBTASKS).map((s) => ({
-      id: String(s.id).slice(0, 128),
-      title: String(s.title || '').slice(0, 300),
-      done: Boolean(s.done),
-      completedAt: s.completedAt || null,
-    })),
+    subtasks: (task.subtasks || []).slice(0, MAX_SUBTASKS).map(sanitizeSubtaskForCloud),
     status: task.status === 'completed' ? 'completed' : 'active',
     cycleCount: Math.max(1, Math.min(100000, Math.round(task.cycleCount || 1))),
     googleCalendarEventId: (task.googleCalendarEventId || '').slice(0, 256),
@@ -73,6 +99,64 @@ function sanitizeTaskForCreate(task: TaskItem, userId: string) {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+}
+
+function sanitizeCategoriesForCloud(categories: CategoryGroup[] | undefined) {
+  return (categories || []).slice(0, MAX_CATEGORIES).map((c) => ({
+    id: sanitizeId(c.id, 'cat'),
+    name: (String(c.name || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum'),
+    color: String(c.color || '#64748b').slice(0, 24),
+    subcategories: (c.subcategories || [])
+      .slice(0, 50)
+      .map((s) => String(s).trim().slice(0, MAX_CATEGORY_LEN))
+      .filter(Boolean),
+    tags: sanitizeTagList(c.tags),
+  }));
+}
+
+function sanitizeNotifTemplatesForCloud(list: NotificationTemplate[] | undefined) {
+  return (list || []).slice(0, MAX_NOTIF_TEMPLATES).map((n) => ({
+    id: sanitizeId(n.id, 'nt'),
+    key: String(n.key || 'on_time').slice(0, 40),
+    label: String(n.label || 'Pengingat').slice(0, 120),
+    unit: n.unit === 'days' || n.unit === 'hours' || n.unit === 'minutes' ? n.unit : 'days',
+    value: Math.max(0, Math.min(3650, Math.round(Number(n.value) || 0))),
+    enabled: n.enabled !== false,
+    defaultChecked: Boolean(n.defaultChecked),
+    system: Boolean(n.system),
+  }));
+}
+
+function sanitizeTaskTemplatesForCloud(list: TaskTemplate[] | undefined) {
+  return (list || []).slice(0, MAX_TASK_TEMPLATES).map((t) => ({
+    id: sanitizeId(t.id, 'tpl'),
+    name: String(t.name || 'Template').slice(0, MAX_TITLE_LEN),
+    description: String(t.description || '').slice(0, MAX_DESC_LEN),
+    category: String(t.category || 'Umum').slice(0, MAX_CATEGORY_LEN),
+    subcategory: String(t.subcategory || '').slice(0, MAX_CATEGORY_LEN),
+    priority: t.priority || 'medium',
+    hasDeadline: Boolean(t.hasDeadline),
+    defaultTime: isValidTimeStr(t.defaultTime) ? t.defaultTime : '09:00',
+    recurrence: t.recurrence || 'none',
+    customIntervalValue: Math.max(1, Math.min(3650, Math.round(Number(t.customIntervalValue) || 1))),
+    customIntervalUnit: t.customIntervalUnit || 'days',
+    autoRegenerate: Boolean(t.autoRegenerate),
+    notifyOffsets: (t.notifyOffsets || []).slice(0, 20).map((s) => String(s).slice(0, 40)),
+    subtasks: (t.subtasks || []).slice(0, MAX_SUBTASKS).map((s) => String(s).slice(0, MAX_TITLE_LEN)),
+    tags: sanitizeTagList(t.tags),
+  }));
+}
+
+function sanitizeQuickPresetsForCloud(list: QuickPresetItem[] | undefined) {
+  return (list || []).slice(0, MAX_QUICK_PRESETS).map((p, idx) => ({
+    id: sanitizeId(p.id, 'qp'),
+    label: String(p.label || 'Preset').slice(0, 80),
+    trigger: String(p.trigger || '').slice(0, 120),
+    kind: p.kind || 'tag',
+    enabled: p.enabled !== false,
+    order: typeof p.order === 'number' ? p.order : idx,
+    system: Boolean(p.system),
+  }));
 }
 
 function sanitizeCategoryCalendarMap(map?: Record<string, string>): Record<string, string> {
@@ -96,6 +180,7 @@ export async function ensureWorkspaceDoc(
   userId: string,
   settings: WorkspaceSettings
 ): Promise<void> {
+  if (ensuredWorkspaceUids.has(userId)) return;
   const path = `users/${userId}`;
   const ref = doc(db, 'users', userId);
   try {
@@ -108,10 +193,10 @@ export async function ensureWorkspaceDoc(
         pushEnabled: settings.pushEnabled !== false,
         fcmEnabled: Boolean(settings.fcmEnabled),
         fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
-        categories: (settings.categories || []).slice(0, 50),
-        notificationTemplates: (settings.notificationTemplates || []).slice(0, 40),
-        taskTemplates: (settings.taskTemplates || []).slice(0, 30),
-        quickAddPresets: (settings.quickAddPresets || []).slice(0, 40),
+        categories: sanitizeCategoriesForCloud(settings.categories),
+        notificationTemplates: sanitizeNotifTemplatesForCloud(settings.notificationTemplates),
+        taskTemplates: sanitizeTaskTemplatesForCloud(settings.taskTemplates),
+        quickAddPresets: sanitizeQuickPresetsForCloud(settings.quickAddPresets),
         selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
         targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
         categoryCalendarMap: sanitizeCategoryCalendarMap(settings.categoryCalendarMap),
@@ -130,6 +215,7 @@ export async function ensureWorkspaceDoc(
         updatedAt: serverTimestamp(),
       });
     }
+    ensuredWorkspaceUids.add(userId);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -149,10 +235,10 @@ export async function syncWorkspaceSettingsToCloud(
       pushEnabled: settings.pushEnabled !== false,
       fcmEnabled: Boolean(settings.fcmEnabled),
       fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
-      categories: (settings.categories || []).slice(0, 50),
-      notificationTemplates: (settings.notificationTemplates || []).slice(0, 40),
-      taskTemplates: (settings.taskTemplates || []).slice(0, 30),
-      quickAddPresets: (settings.quickAddPresets || []).slice(0, 40),
+      categories: sanitizeCategoriesForCloud(settings.categories),
+      notificationTemplates: sanitizeNotifTemplatesForCloud(settings.notificationTemplates),
+      taskTemplates: sanitizeTaskTemplatesForCloud(settings.taskTemplates),
+      quickAddPresets: sanitizeQuickPresetsForCloud(settings.quickAddPresets),
       selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
       targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
       categoryCalendarMap: sanitizeCategoryCalendarMap(settings.categoryCalendarMap),
@@ -175,30 +261,39 @@ export async function syncWorkspaceSettingsToCloud(
 }
 
 export async function createTaskInCloud(userId: string, task: TaskItem): Promise<void> {
-  const path = `users/${userId}/tasks/${task.id}`;
+  const safeId = sanitizeId(task.id, 'tsk');
+  const path = `users/${userId}/tasks/${safeId}`;
   try {
-    await setDoc(doc(db, 'users', userId, 'tasks', task.id), sanitizeTaskForCreate(task, userId));
+    await setDoc(doc(db, 'users', userId, 'tasks', safeId), sanitizeTaskForCreate(task, userId));
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
 
 export async function updateTaskDetailsInCloud(userId: string, task: TaskItem): Promise<void> {
-  const path = `users/${userId}/tasks/${task.id}`;
-  const hasSchedule = Boolean(task.hasDeadline) || Boolean(task.hasReminder);
+  const safeId = sanitizeId(task.id, 'tsk');
+  const path = `users/${userId}/tasks/${safeId}`;
+  const hasDeadline = Boolean(task.hasDeadline) && isValidDateStr(task.dueDate);
+  const hasReminder = Boolean(task.hasReminder) && isValidDateStr(task.reminderDate);
+  const hasSchedule = hasDeadline || hasReminder;
   try {
-    await updateDoc(doc(db, 'users', userId, 'tasks', task.id), {
+    await updateDoc(doc(db, 'users', userId, 'tasks', safeId), {
       title: (task.title || 'Tanpa Judul').trim().slice(0, MAX_TITLE_LEN) || 'Tanpa Judul',
       description: (task.description || '').slice(0, MAX_DESC_LEN),
       category: (task.category || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum',
       subcategory: (task.subcategory || '').trim().slice(0, MAX_CATEGORY_LEN),
       priority: task.priority || 'medium',
-      hasDeadline: Boolean(task.hasDeadline),
-      dueDate: task.hasDeadline && task.dueDate ? task.dueDate.slice(0, 20) : null,
-      dueTime: task.hasDeadline && task.dueTime ? task.dueTime.slice(0, 10) : null,
-      hasReminder: Boolean(task.hasReminder),
-      reminderDate: task.hasReminder && task.reminderDate ? task.reminderDate.slice(0, 20) : null,
-      reminderTime: task.hasReminder && task.reminderTime ? task.reminderTime.slice(0, 10) : null,
+      hasDeadline,
+      dueDate: hasDeadline && task.dueDate ? task.dueDate.slice(0, 20) : null,
+      dueTime: hasDeadline && isValidTimeStr(task.dueTime) ? task.dueTime.slice(0, 10) : hasDeadline ? '09:00' : null,
+      hasReminder,
+      reminderDate: hasReminder && task.reminderDate ? task.reminderDate.slice(0, 20) : null,
+      reminderTime:
+        hasReminder && isValidTimeStr(task.reminderTime)
+          ? task.reminderTime.slice(0, 10)
+          : hasReminder
+          ? '09:00'
+          : null,
       tags: sanitizeTagList(task.tags),
       recurrence: hasSchedule ? task.recurrence || 'none' : 'none',
       customIntervalValue: Math.max(1, Math.min(3650, Math.round(task.customIntervalValue || 1))),
@@ -207,15 +302,10 @@ export async function updateTaskDetailsInCloud(userId: string, task: TaskItem): 
       resetSubtasksOnRepeat: task.resetSubtasksOnRepeat !== false,
       notifyOffsets: (task.notifyOffsets || []).slice(0, 20).map((s) => String(s).slice(0, 40)),
       customNotifs: (task.customNotifs || []).slice(0, 15).map((c) => ({
-        value: Math.max(1, Math.round(c.value || 1)),
+        value: Math.max(1, Math.min(3650, Math.round(c.value || 1))),
         unit: c.unit === 'hours' ? 'hours' : 'days',
       })),
-      subtasks: (task.subtasks || []).slice(0, MAX_SUBTASKS).map((s) => ({
-        id: String(s.id).slice(0, 128),
-        title: String(s.title || '').slice(0, 300),
-        done: Boolean(s.done),
-        completedAt: s.completedAt || null,
-      })),
+      subtasks: (task.subtasks || []).slice(0, MAX_SUBTASKS).map(sanitizeSubtaskForCloud),
       needsDetails: Boolean(task.needsDetails),
       updatedAt: serverTimestamp(),
     });
@@ -228,20 +318,18 @@ export async function updateTaskCycleOrCompleteInCloud(
   userId: string,
   task: TaskItem
 ): Promise<void> {
-  const path = `users/${userId}/tasks/${task.id}`;
+  const safeId = sanitizeId(task.id, 'tsk');
+  const path = `users/${userId}/tasks/${safeId}`;
+  const hasDeadline = Boolean(task.hasDeadline) && isValidDateStr(task.dueDate);
+  const hasReminder = Boolean(task.hasReminder) && isValidDateStr(task.reminderDate);
   try {
-    await updateDoc(doc(db, 'users', userId, 'tasks', task.id), {
+    await updateDoc(doc(db, 'users', userId, 'tasks', safeId), {
       status: task.status === 'completed' ? 'completed' : 'active',
       completedAt: task.completedAt ? task.completedAt.slice(0, 40) : null,
-      dueDate: task.hasDeadline && task.dueDate ? task.dueDate.slice(0, 20) : null,
-      reminderDate: task.hasReminder && task.reminderDate ? task.reminderDate.slice(0, 20) : null,
+      dueDate: hasDeadline && task.dueDate ? task.dueDate.slice(0, 20) : null,
+      reminderDate: hasReminder && task.reminderDate ? task.reminderDate.slice(0, 20) : null,
       cycleCount: Math.max(1, Math.min(100000, Math.round(task.cycleCount || 1))),
-      subtasks: (task.subtasks || []).slice(0, MAX_SUBTASKS).map((s) => ({
-        id: String(s.id).slice(0, 128),
-        title: String(s.title || '').slice(0, 300),
-        done: Boolean(s.done),
-        completedAt: s.completedAt || null,
-      })),
+      subtasks: (task.subtasks || []).slice(0, MAX_SUBTASKS).map(sanitizeSubtaskForCloud),
       needsDetails: Boolean(task.needsDetails),
       updatedAt: serverTimestamp(),
     });
@@ -339,12 +427,13 @@ export async function addCompletedHistoryToCloud(
   userId: string,
   item: CompletedHistoryItem
 ): Promise<void> {
-  const path = `users/${userId}/completedHistory/${item.id}`;
+  const safeId = sanitizeId(item.id, 'hist');
+  const path = `users/${userId}/completedHistory/${safeId}`;
   try {
-    await setDoc(doc(db, 'users', userId, 'completedHistory', item.id), {
-      id: item.id.slice(0, 128),
+    await setDoc(doc(db, 'users', userId, 'completedHistory', safeId), {
+      id: safeId,
       ownerId: userId,
-      taskId: item.taskId.slice(0, 128),
+      taskId: sanitizeId(item.taskId, 'tsk'),
       title: (item.title || '').slice(0, MAX_TITLE_LEN) || 'Tugas',
       category: (item.category || 'Umum').slice(0, MAX_CATEGORY_LEN),
       subcategory: (item.subcategory || '').slice(0, MAX_CATEGORY_LEN),
@@ -358,7 +447,7 @@ export async function addCompletedHistoryToCloud(
       customIntervalUnit: (item.customIntervalUnit || 'days').slice(0, 20),
       cycleCount: Math.max(1, Math.min(100000, Math.round(item.cycleCount || 1))),
       subtasksSummary: (item.subtasksSummary || '0/0').slice(0, 40),
-      subtasksSnapshot: (item.subtasksSnapshot || []).slice(0, MAX_SUBTASKS),
+      subtasksSnapshot: (item.subtasksSnapshot || []).slice(0, MAX_SUBTASKS).map(sanitizeSubtaskForCloud),
       completedAt: item.completedAt.slice(0, 40),
       wasOnTime: Boolean(item.wasOnTime),
       createdAt: serverTimestamp(),
@@ -384,12 +473,13 @@ export async function addArchivedHistoryToCloud(
   userId: string,
   item: CompletedHistoryItem
 ): Promise<void> {
-  const path = `users/${userId}/archivedHistory/${item.id}`;
+  const safeId = sanitizeId(item.id, 'hist');
+  const path = `users/${userId}/archivedHistory/${safeId}`;
   try {
-    await setDoc(doc(db, 'users', userId, 'archivedHistory', item.id), {
-      id: item.id.slice(0, 128),
+    await setDoc(doc(db, 'users', userId, 'archivedHistory', safeId), {
+      id: safeId,
       ownerId: userId,
-      taskId: item.taskId.slice(0, 128),
+      taskId: sanitizeId(item.taskId, 'tsk'),
       title: (item.title || '').slice(0, MAX_TITLE_LEN) || 'Tugas',
       category: (item.category || 'Umum').slice(0, MAX_CATEGORY_LEN),
       subcategory: (item.subcategory || '').slice(0, MAX_CATEGORY_LEN),
@@ -403,7 +493,7 @@ export async function addArchivedHistoryToCloud(
       customIntervalUnit: (item.customIntervalUnit || 'days').slice(0, 20),
       cycleCount: Math.max(1, Math.min(100000, Math.round(item.cycleCount || 1))),
       subtasksSummary: (item.subtasksSummary || '0/0').slice(0, 40),
-      subtasksSnapshot: (item.subtasksSnapshot || []).slice(0, MAX_SUBTASKS),
+      subtasksSnapshot: (item.subtasksSnapshot || []).slice(0, MAX_SUBTASKS).map(sanitizeSubtaskForCloud),
       completedAt: item.completedAt.slice(0, 40),
       wasOnTime: Boolean(item.wasOnTime),
       createdAt: serverTimestamp(),
@@ -429,10 +519,11 @@ export async function addActivityLogToCloud(
   userId: string,
   log: ActivityLogItem
 ): Promise<void> {
-  const path = `users/${userId}/activityLogs/${log.id}`;
+  const safeId = sanitizeId(log.id, 'log');
+  const path = `users/${userId}/activityLogs/${safeId}`;
   try {
-    await setDoc(doc(db, 'users', userId, 'activityLogs', log.id), {
-      id: log.id.slice(0, 128),
+    await setDoc(doc(db, 'users', userId, 'activityLogs', safeId), {
+      id: safeId,
       ownerId: userId,
       timestamp: log.timestamp.slice(0, 40),
       action: (log.action || 'Aktivitas').slice(0, 80),
@@ -482,37 +573,95 @@ export async function migrateLocalDataToCloud(
   userId: string,
   localTasks: TaskItem[],
   localHistory: CompletedHistoryItem[],
-  settings: WorkspaceSettings
+  settings: WorkspaceSettings,
+  deletedIds: Record<string, string> = {}
 ): Promise<void> {
   await ensureWorkspaceDoc(userId, settings);
-  const tasksPath = `users/${userId}/tasks`;
-  try {
-    const existingTasksSnap = await getDocs(
-      query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
-    );
-    const existingIds = new Set(existingTasksSnap.docs.map((d) => d.id));
-    for (const t of localTasks) {
-      if (!existingIds.has(t.id)) {
-        await createTaskInCloud(userId, t);
+  const safeTasks = localTasks.filter(
+    (t) => (!t.ownerId || t.ownerId === userId) && !deletedIds[t.id]
+  );
+  const safeHistory = localHistory.filter(
+    (h) => (!h.ownerId || h.ownerId === userId) && !deletedIds[h.id]
+  );
+
+  if (safeTasks.length > 0) {
+    const tasksPath = `users/${userId}/tasks`;
+    try {
+      const existingTasksSnap = await getDocs(
+        query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
+      );
+      const existingIds = new Set(existingTasksSnap.docs.map((d) => d.id));
+      for (const t of safeTasks) {
+        if (!existingIds.has(t.id)) {
+          await createTaskInCloud(userId, t);
+        }
       }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, tasksPath);
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, tasksPath);
   }
 
-  const histPath = `users/${userId}/completedHistory`;
-  try {
-    const existingHistSnap = await getDocs(
-      query(collection(db, 'users', userId, 'completedHistory'), where('ownerId', '==', userId))
-    );
-    const existingHistIds = new Set(existingHistSnap.docs.map((d) => d.id));
-    for (const h of localHistory.slice(0, 50)) {
-      if (!existingHistIds.has(h.id)) {
-        await addCompletedHistoryToCloud(userId, h);
+  if (safeHistory.length > 0) {
+    const histPath = `users/${userId}/completedHistory`;
+    try {
+      const existingHistSnap = await getDocs(
+        query(collection(db, 'users', userId, 'completedHistory'), where('ownerId', '==', userId))
+      );
+      const existingHistIds = new Set(existingHistSnap.docs.map((d) => d.id));
+      for (const h of safeHistory.slice(0, 50)) {
+        if (!existingHistIds.has(h.id)) {
+          await addCompletedHistoryToCloud(userId, h);
+        }
       }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, histPath);
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, histPath);
+  }
+}
+
+export async function syncRestoredWorkspaceToCloud(
+  userId: string,
+  restored: PersistedAppPayload,
+  settings: WorkspaceSettings
+): Promise<void> {
+  await syncWorkspaceSettingsToCloud(userId, settings);
+
+  const restoredTaskIds = new Set(restored.tasks.map((t) => sanitizeId(t.id, 'tsk')));
+  const existingTasksSnap = await getDocs(
+    query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
+  );
+  for (const docSnap of existingTasksSnap.docs) {
+    if (!restoredTaskIds.has(docSnap.id)) {
+      await deleteTaskFromCloud(userId, docSnap.id);
+    }
+  }
+  for (const t of restored.tasks) {
+    await createTaskInCloud(userId, t);
+  }
+
+  const restoredTrashList = restored.trashedTasks || [];
+  const restoredTrashIds = new Set(restoredTrashList.map((t) => sanitizeId(t.id, 'tsk')));
+  const existingTrashSnap = await getDocs(
+    query(collection(db, 'users', userId, 'trashedTasks'), where('ownerId', '==', userId))
+  );
+  for (const docSnap of existingTrashSnap.docs) {
+    if (!restoredTrashIds.has(docSnap.id)) {
+      await deleteTrashedTaskFromCloud(userId, docSnap.id);
+    }
+  }
+  for (const tr of restoredTrashList) {
+    const safeId = sanitizeId(tr.id, 'tsk');
+    await setDoc(doc(db, 'users', userId, 'trashedTasks', safeId), {
+      ...sanitizeTaskForCreate(tr, userId),
+      deletedAt: (tr.deletedAt || new Date().toISOString()).slice(0, 40),
+    });
+  }
+
+  for (const h of (restored.completedHistory || []).slice(0, 200)) {
+    await addCompletedHistoryToCloud(userId, h);
+  }
+  for (const a of (restored.archivedHistory || []).slice(0, 200)) {
+    await addArchivedHistoryToCloud(userId, a);
   }
 }
 
@@ -545,7 +694,7 @@ function mapDocToTaskItem(id: string, d: Record<string, unknown>, nowIso: string
     recurrence: (d.recurrence as TaskItem['recurrence']) || 'none',
     customIntervalValue: typeof d.customIntervalValue === 'number' ? d.customIntervalValue : 1,
     customIntervalUnit: (d.customIntervalUnit as TaskItem['customIntervalUnit']) || 'days',
-    autoRegenerate: d.autoRegenerate !== false,
+    autoRegenerate: Boolean(d.autoRegenerate),
     resetSubtasksOnRepeat: d.resetSubtasksOnRepeat !== false,
     notifyOffsets: Array.isArray(d.notifyOffsets) ? (d.notifyOffsets as string[]) : [],
     customNotifs: Array.isArray(d.customNotifs) ? (d.customNotifs as TaskItem['customNotifs']) : [],

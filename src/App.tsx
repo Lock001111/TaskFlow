@@ -46,6 +46,10 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  MAX_CATEGORIES,
+  MAX_CATEGORY_LEN,
+  MAX_NOTIF_TEMPLATES,
+  MAX_TASK_TEMPLATES,
   type ActivityLogItem,
   type AppView,
   type CompletedHistoryItem,
@@ -84,8 +88,10 @@ import {
   moveTaskToTrashInCloud,
   registerPushDeviceInCloud,
   reopenTaskInCloud,
+  resetFirestoreSyncSessionCache,
   restoreTaskFromTrashInCloud,
   subscribeToUserCloudData,
+  syncRestoredWorkspaceToCloud,
   syncWorkspaceSettingsToCloud,
   updateTaskCalendarLinkInCloud,
   updateTaskCycleOrCompleteInCloud,
@@ -110,17 +116,19 @@ import {
   subscribeForegroundFcm,
 } from './lib/notifications';
 import {
+  createCleanGuestPayload,
   createDefaultSettings,
-  createInitialSeedPayload,
   loadLocalState,
   MAX_INTERNAL_BACKUPS,
   purgeExpiredTrashedTasks,
+  sanitizeImportedPayload,
   saveBackupDirHandle,
   saveLocalBackups,
   saveLocalState,
 } from './lib/storage';
 import { parseQuickTaskInput } from './lib/quickParse';
 import {
+  clearNativeBridgeData,
   consumePendingNativeQuickAdds,
   publishWidgetFocusSnapshot,
   registerNativeBridgeGlobals,
@@ -135,6 +143,7 @@ import {
   groupItemsByCategoryAndSubcategory,
   hasValidDeadline,
   hasValidReminder,
+  isValidDateStr,
   normalizeTag,
   parseDueTimestamp,
   parseEffectiveScheduleTimestamp,
@@ -298,9 +307,13 @@ export default function App() {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const migratedUidRef = useRef<string | null>(null);
+  const lastOwnerUidRef = useRef<string | null>(null);
   const handledUrlParamsRef = useRef(false);
+  const pendingUrlActionsRef = useRef<{ completeTaskId?: string | null; snoozeTaskId?: string | null }>({});
   const autoArchivedOnceRef = useRef(false);
   const initBackupTriggeredRef = useRef(false);
+  const snoozeTimersRef = useRef<number[]>([]);
+  const lastCloudErrorToastRef = useRef<number>(0);
   const sentNotificationsRef = useRef<Record<string, string>>(sentNotifications);
   sentNotificationsRef.current = sentNotifications;
 
@@ -324,17 +337,48 @@ export default function App() {
         },
       ]);
       const delay = options?.durationMs ?? (options?.onAction ? 6500 : 4000);
-      setTimeout(() => {
+      window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, delay);
     },
     []
   );
 
+  const clearAllSnoozeTimers = useCallback(() => {
+    snoozeTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    snoozeTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearAllSnoozeTimers();
+    };
+  }, [clearAllSnoozeTimers]);
+
+  const trackCloudWrite = useCallback(
+    (promise: Promise<unknown>, context = 'Sinkronisasi Cloud') => {
+      promise.catch((err) => {
+        console.error(`${context}:`, err);
+        setCloudStatus('error');
+        const now = Date.now();
+        if (now - lastCloudErrorToastRef.current > 8000) {
+          lastCloudErrorToastRef.current = now;
+          showToast(
+            'Sinkronisasi Cloud Tertunda',
+            'Perubahan tetap tersimpan lokal dan akan disinkronkan saat koneksi & izin pulih.',
+            'warning'
+          );
+        }
+      });
+    },
+    [showToast]
+  );
+
   const buildPayload = useCallback(
     (overrides?: Partial<PersistedAppPayload>): PersistedAppPayload => ({
       appVersion: '5.0',
       exportedAt: new Date().toISOString(),
+      lastOwnerUid: user?.uid ?? lastOwnerUidRef.current ?? null,
       tasks,
       trashedTasks,
       completedHistory,
@@ -347,6 +391,7 @@ export default function App() {
       ...overrides,
     }),
     [
+      user?.uid,
       tasks,
       trashedTasks,
       completedHistory,
@@ -363,16 +408,17 @@ export default function App() {
     (action: string, description: string) => {
       const entry: ActivityLogItem = {
         id: uid('log'),
+        ...(user ? { ownerId: user.uid } : {}),
         timestamp: new Date().toISOString(),
         action,
         description,
       };
       setActivityLogs((prev) => [entry, ...prev].slice(0, 500));
       if (user) {
-        addActivityLogToCloud(user.uid, entry).catch(console.error);
+        trackCloudWrite(addActivityLogToCloud(user.uid, entry), 'Log aktivitas cloud');
       }
     },
-    [user]
+    [user, trackCloudWrite]
   );
 
   // 1. Initial Load (Local IndexedDB + Connection Check)
@@ -382,6 +428,7 @@ export default function App() {
       testFirestoreConnection();
       const { payload, backups, dirHandle } = await loadLocalState();
       if (!active) return;
+      lastOwnerUidRef.current = payload.lastOwnerUid ?? null;
       setTasks(payload.tasks);
       setTrashedTasks(purgeExpiredTrashedTasks(payload.trashedTasks || []));
       setCompletedHistory(payload.completedHistory);
@@ -423,6 +470,40 @@ export default function App() {
     }
   }, [settings.theme]);
 
+  const resetWorkspaceForAccountSwitch = useCallback(
+    (nextOwnerUid: string | null) => {
+      clearAllSnoozeTimers();
+      clearNativeBridgeData();
+      resetFirestoreSyncSessionCache();
+
+      const cleanPayload = createCleanGuestPayload(settings.theme);
+      cleanPayload.lastOwnerUid = nextOwnerUid;
+      lastOwnerUidRef.current = nextOwnerUid;
+      autoArchivedOnceRef.current = false;
+      initBackupTriggeredRef.current = false;
+      sentNotificationsRef.current = {};
+
+      setTasks([]);
+      setTrashedTasks([]);
+      setCompletedHistory([]);
+      setArchivedHistory([]);
+      setActivityLogs([]);
+      setDeletedIds({});
+      setSentNotifications({});
+      setInAppNotifications([]);
+      setSelectedTaskIds([]);
+      setFilterCategory('all');
+      setFilterSubcategory('all');
+      setFilterTag('all');
+      setSettings(cleanPayload.settings);
+      setInternalBackups([]);
+      saveLocalState(cleanPayload).catch(console.error);
+      saveLocalBackups([]).catch(console.error);
+      return cleanPayload;
+    },
+    [clearAllSnoozeTimers, settings.theme]
+  );
+
   // 4. Subscribe to Firebase Auth & Real-time Firestore Listeners
   useEffect(() => {
     const unsubAuth = subscribeAuthState((authUser, token) => {
@@ -430,6 +511,7 @@ export default function App() {
       setCalendarAccessToken(token);
       if (!authUser) {
         migratedUidRef.current = null;
+        resetFirestoreSyncSessionCache();
         setCloudStatus('local');
         setCalendars([]);
         setGoogleEvents([]);
@@ -443,11 +525,38 @@ export default function App() {
     let unsubCloud: (() => void) | null = null;
     let cancelled = false;
 
+    const isCrossAccountSwitch = Boolean(
+      lastOwnerUidRef.current && lastOwnerUidRef.current !== user.uid
+    );
+    const activePayloadForMigration = isCrossAccountSwitch
+      ? resetWorkspaceForAccountSwitch(user.uid)
+      : null;
+
+    if (!isCrossAccountSwitch) {
+      lastOwnerUidRef.current = user.uid;
+    }
+
     (async () => {
       try {
         setCloudStatus('syncing');
         if (migratedUidRef.current !== user.uid) {
-          await migrateLocalDataToCloud(user.uid, tasks, completedHistory, settings);
+          if (isCrossAccountSwitch && activePayloadForMigration) {
+            await migrateLocalDataToCloud(
+              user.uid,
+              [],
+              [],
+              activePayloadForMigration.settings,
+              {}
+            );
+          } else {
+            await migrateLocalDataToCloud(
+              user.uid,
+              tasks,
+              completedHistory,
+              settings,
+              deletedIds
+            );
+          }
           migratedUidRef.current = user.uid;
         }
         if (cancelled) return;
@@ -472,7 +581,17 @@ export default function App() {
             setCloudStatus('synced');
           },
           onTrashUpdate: (cloudTrash) => {
-            setTrashedTasks(purgeExpiredTrashedTasks(cloudTrash));
+            const validTrash = purgeExpiredTrashedTasks(cloudTrash);
+            const validIds = new Set(validTrash.map((item) => item.id));
+            cloudTrash.forEach((item) => {
+              if (!validIds.has(item.id)) {
+                trackCloudWrite(
+                  deleteTrashedTaskFromCloud(user.uid, item.id),
+                  'Bersihkan sampah kedaluwarsa'
+                );
+              }
+            });
+            setTrashedTasks(validTrash);
           },
           onHistoryUpdate: (cloudHistory) => {
             setCompletedHistory(cloudHistory);
@@ -587,14 +706,18 @@ export default function App() {
         id: uid('bkp'),
         createdAt: new Date().toISOString(),
         trigger,
-        taskCount: tasks.length,
-        historyCount: completedHistory.length,
+        taskCount: snap.tasks.length,
+        historyCount: snap.completedHistory.length,
         sizeLabel: `${(new Blob([json]).size / 1024).toFixed(1)} KB`,
         snapshot: snap,
       };
-      const updated = [entry, ...internalBackups].slice(0, MAX_INTERNAL_BACKUPS);
-      setInternalBackups(updated);
-      await saveLocalBackups(updated);
+      let slotCount = 1;
+      setInternalBackups((prev) => {
+        const updated = [entry, ...prev].slice(0, MAX_INTERNAL_BACKUPS);
+        slotCount = updated.length;
+        saveLocalBackups(updated).catch(console.error);
+        return updated;
+      });
 
       if (writeLocal) {
         const fn = `TaskFlow_Backup_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16)}.json`;
@@ -629,18 +752,21 @@ export default function App() {
       }
 
       addLog('Backup', `Snapshot backup (${trigger}) tersimpan.`);
-      showToast('Backup Berhasil', `Slot internal: ${updated.length}/${MAX_INTERNAL_BACKUPS}`, 'success');
+      showToast('Backup Berhasil', `Slot internal: ${slotCount}/${MAX_INTERNAL_BACKUPS}`, 'success');
     },
-    [buildPayload, tasks.length, completedHistory.length, internalBackups, backupDirHandle, addLog, showToast]
+    [buildPayload, backupDirHandle, addLog, showToast]
   );
+
+  const runFullBackupRef = useRef(runFullBackup);
+  runFullBackupRef.current = runFullBackup;
 
   useEffect(() => {
     if (!hydrated) return;
     if (internalBackups.length === 0 && !initBackupTriggeredRef.current) {
       initBackupTriggeredRef.current = true;
-      runFullBackup('Inisialisasi Awal', false);
+      runFullBackupRef.current('Inisialisasi Awal', false);
     }
-    const timer = setInterval(() => {
+    const timer = window.setInterval(() => {
       if (!settings.autoBackupEnabled) return;
       const intervalMs = (Number(settings.autoBackupIntervalMinutes) || 60) * 60000;
       const lastMs = settings.lastAutoBackupAt
@@ -648,10 +774,10 @@ export default function App() {
         : 0;
       if (Date.now() - lastMs >= intervalMs) {
         setSettings((prev) => ({ ...prev, lastAutoBackupAt: new Date().toISOString() }));
-        runFullBackup('Otomatis Terjadwal', settings.autoBackupWriteLocal !== false);
+        runFullBackupRef.current('Otomatis Terjadwal', settings.autoBackupWriteLocal !== false);
       }
     }, 30000);
-    return () => clearInterval(timer);
+    return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, settings.autoBackupEnabled, settings.autoBackupIntervalMinutes, settings.lastAutoBackupAt]);
 
@@ -731,17 +857,20 @@ export default function App() {
     setCalendars([]);
     setGoogleEvents([]);
     setCloudStatus('local');
-    showToast('Keluar dari Akun Cloud', 'Aplikasi tetap berjalan dalam mode lokal.', 'info');
+    resetWorkspaceForAccountSwitch(null);
+    showToast(
+      'Keluar dari Akun Cloud',
+      'Sesi lokal telah dibersihkan agar data akun sebelumnya tetap aman.',
+      'info'
+    );
   };
 
   const handleUpdateSettings = (partial: Partial<WorkspaceSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...partial };
-      if (user) {
-        syncWorkspaceSettingsToCloud(user.uid, next).catch(console.error);
-      }
-      return next;
-    });
+    const next = { ...settings, ...partial };
+    setSettings(next);
+    if (user) {
+      trackCloudWrite(syncWorkspaceSettingsToCloud(user.uid, next), 'Sinkronisasi pengaturan');
+    }
   };
 
   const toggleTheme = () => {
@@ -763,26 +892,27 @@ export default function App() {
     const nowIso = new Date().toISOString();
     if (editingId) {
       const target = tasks.find((t) => t.id === editingId);
-      if (target?.status === 'completed') {
+      if (!target) return;
+      if (target.status === 'completed') {
         showToast('Tugas Sudah Selesai', 'Aktifkan kembali tugas sebelum mengubah detailnya.', 'warning');
         return;
       }
-      let updatedTask: TaskItem | null = null;
-      setTasks((prev) =>
-        prev.map((t) => {
-          if (t.id !== editingId) return t;
-          updatedTask = { ...t, ...data, updatedAt: nowIso };
-          return updatedTask;
-        })
-      );
-      if (updatedTask && user) {
-        updateTaskDetailsInCloud(user.uid, updatedTask).catch(console.error);
+      const updatedTask: TaskItem = {
+        ...target,
+        ...data,
+        ...(user ? { ownerId: target.ownerId || user.uid } : {}),
+        updatedAt: nowIso,
+      };
+      setTasks((prev) => prev.map((t) => (t.id === editingId ? updatedTask : t)));
+      if (user) {
+        trackCloudWrite(updateTaskDetailsInCloud(user.uid, updatedTask), 'Perbarui tugas');
       }
       addLog('Edit Tugas', `Memperbarui "${data.title}"`);
       showToast('Tugas diperbarui', data.title, 'success');
     } else {
       const newTask: TaskItem = {
         id: uid('tsk'),
+        ...(user ? { ownerId: user.uid } : {}),
         ...data,
         status: 'active',
         cycleCount: 1,
@@ -792,7 +922,7 @@ export default function App() {
       };
       setTasks((prev) => [newTask, ...prev]);
       if (user) {
-        createTaskInCloud(user.uid, newTask).catch(console.error);
+        trackCloudWrite(createTaskInCloud(user.uid, newTask), 'Simpan tugas baru');
       }
       addLog('Tugas Baru', `Menambahkan "${data.title}"`);
       showToast('Tugas ditambahkan', data.title, 'success');
@@ -1009,48 +1139,38 @@ export default function App() {
     const target = tasks.find((t) => t.id === taskId);
     if (!target || target.status === 'completed') return;
     const nowIso = new Date().toISOString();
-    let updated: TaskItem | null = null;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        updated = {
-          ...t,
-          subtasks: (t.subtasks || []).map((s) =>
-            s.id === subId
-              ? { ...s, done: !s.done, completedAt: !s.done ? nowIso : null }
-              : s
-          ),
-          updatedAt: nowIso,
-        };
-        return updated;
-      })
-    );
-    if (updated && user) {
-      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+    const updated: TaskItem = {
+      ...target,
+      subtasks: (target.subtasks || []).map((s) =>
+        s.id === subId
+          ? { ...s, done: !s.done, completedAt: !s.done ? nowIso : null }
+          : s
+      ),
+      updatedAt: nowIso,
+    };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    if (user) {
+      trackCloudWrite(updateTaskDetailsInCloud(user.uid, updated), 'Update subtask');
     }
   };
 
   const handleAddSubtask = (taskId: string, subTitle: string) => {
     const target = tasks.find((t) => t.id === taskId);
     if (!target || target.status === 'completed') return;
+    const cleanTitle = subTitle.trim().slice(0, 300);
+    if (!cleanTitle) return;
     const nowIso = new Date().toISOString();
-    let updated: TaskItem | null = null;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        updated = {
-          ...t,
-          subtasks: [
-            ...(t.subtasks || []),
-            { id: uid('sub'), title: subTitle.slice(0, 300), done: false, completedAt: null },
-          ],
-          updatedAt: nowIso,
-        };
-        return updated;
-      })
-    );
-    if (updated && user) {
-      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+    const updated: TaskItem = {
+      ...target,
+      subtasks: [
+        ...(target.subtasks || []),
+        { id: uid('sub'), title: cleanTitle, done: false, completedAt: null },
+      ],
+      updatedAt: nowIso,
+    };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    if (user) {
+      trackCloudWrite(updateTaskDetailsInCloud(user.uid, updated), 'Tambah subtask');
     }
   };
 
@@ -1058,25 +1178,23 @@ export default function App() {
     const target = tasks.find((t) => t.id === taskId);
     if (!target || target.status === 'completed') return;
     const nowIso = new Date().toISOString();
-    let updated: TaskItem | null = null;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        updated = {
-          ...t,
-          subtasks: (t.subtasks || []).filter((s) => s.id !== subId),
-          updatedAt: nowIso,
-        };
-        return updated;
-      })
-    );
-    if (updated && user) {
-      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+    const updated: TaskItem = {
+      ...target,
+      subtasks: (target.subtasks || []).filter((s) => s.id !== subId),
+      updatedAt: nowIso,
+    };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    if (user) {
+      trackCloudWrite(updateTaskDetailsInCloud(user.uid, updated), 'Hapus subtask');
     }
   };
 
   // Google Calendar Mutations (ALL guarded by explicit ConfirmModal or CalendarSyncPlanModal)
   const handleSyncTaskToCalendar = (task: TaskItem) => {
+    if (task.status === 'completed') {
+      showToast('Tugas Sudah Selesai', 'Aktifkan kembali tugas sebelum sinkronisasi ke Google Calendar.', 'warning');
+      return;
+    }
     if (!calendarAccessToken) {
       showToast('Perlu Izin Google Calendar', 'Silakan masuk / hubungkan Google Calendar terlebih dahulu.', 'warning');
       return;
@@ -1209,13 +1327,12 @@ export default function App() {
       );
       if (g2tMap.size > 0) {
         const nowIso = new Date().toISOString();
-        const changedTasks: TaskItem[] = [];
-        setTasks((prev) =>
-          prev.map((t) => {
-            const item = g2tMap.get(t.id);
-            if (!item) return t;
+        const changedTasks: TaskItem[] = tasks
+          .filter((t) => g2tMap.has(t.id))
+          .map((t) => {
+            const item = g2tMap.get(t.id)!;
             const useReminder = !hasValidDeadline(t) && hasValidReminder(t);
-            const nextTask: TaskItem = {
+            return {
               ...t,
               title: item.nextTitle,
               hasDeadline: !useReminder,
@@ -1228,10 +1345,9 @@ export default function App() {
               googleCalendarUpdatedAt: item.event.updated || nowIso,
               updatedAt: nowIso,
             };
-            changedTasks.push(nextTask);
-            return nextTask;
-          })
-        );
+          });
+        const changedMap = new Map(changedTasks.map((nt) => [nt.id, nt]));
+        setTasks((prev) => prev.map((t) => changedMap.get(t.id) || t));
         if (user) {
           for (const nt of changedTasks) {
             await updateTaskDetailsInCloud(user.uid, nt).catch(console.error);
@@ -1244,7 +1360,7 @@ export default function App() {
             ).catch(console.error);
           }
         }
-        updatedLocalCount = g2tMap.size;
+        updatedLocalCount = changedTasks.length;
       }
 
       // 2. TaskFlow -> Google Calendar updates
@@ -1469,15 +1585,17 @@ export default function App() {
     if (!notif) return;
     setInAppNotifications((prev) => prev.filter((n) => n.id !== notifId));
     showToast(`Ditunda ${minutes} menit`, notif.title, 'info');
-    setTimeout(() => {
-      playChime(settings.soundEnabled !== false);
+    const tid = window.setTimeout(() => {
+      snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
+      playChime(runtimeHandlersRef.current.soundEnabled);
       dispatchSystemPushNotification(`Pengingat Tunda: ${notif.title}`, notif.body, uid('snooze'), true, notif.taskId);
       setInAppNotifications((prev) => [
         { ...notif, id: uid('ntf'), createdAt: new Date().toISOString(), read: false },
         ...prev,
       ]);
       showToast(`Pengingat Tunda`, notif.title, 'warning');
-    }, minutes * 60000);
+    }, Math.max(1, minutes) * 60000);
+    snoozeTimersRef.current.push(tid);
   };
 
   const handleActivateBackgroundPush = async () => {
@@ -1502,8 +1620,9 @@ export default function App() {
       handleUpdateSettings(updates);
 
       if (res.fcmToken && user) {
-        registerPushDeviceInCloud(user.uid, deviceId, res.fcmToken, navigator.userAgent.slice(0, 32)).catch(
-          console.error
+        trackCloudWrite(
+          registerPushDeviceInCloud(user.uid, deviceId, res.fcmToken, navigator.userAgent.slice(0, 32)),
+          'Daftarkan perangkat push'
         );
       }
       showToast(
@@ -1534,6 +1653,7 @@ export default function App() {
 
     const newTask: TaskItem = {
       id: uid('tsk'),
+      ...(user ? { ownerId: user.uid } : {}),
       title: payload.title,
       description: payload.description || '',
       category: payload.category || settings.categories[0]?.name || 'Umum',
@@ -1564,7 +1684,7 @@ export default function App() {
     };
     setTasks((prev) => [newTask, ...prev]);
     if (user) {
-      createTaskInCloud(user.uid, newTask).catch(console.error);
+      trackCloudWrite(createTaskInCloud(user.uid, newTask), 'Simpan tugas cepat');
     }
     addLog('Catat Cepat', `Menambahkan "${newTask.title}"`);
     showToast(
@@ -1676,39 +1796,45 @@ export default function App() {
     label: string
   ) => {
     if (updates.length === 0) return;
-    const updateMap = new Map(updates.map((u) => [u.taskId, u.targetDate]));
+    const updateMap = new Map(
+      updates
+        .filter((u) => isValidDateStr(u.targetDate))
+        .map((u) => [u.taskId, u.targetDate])
+    );
+    if (updateMap.size === 0) return;
     const prevMap = new Map<string, TaskItem>();
     const changed: TaskItem[] = [];
     const nowIso = new Date().toISOString();
 
-    setTasks((prev) =>
-      prev.map((t) => {
-        const nextDate = updateMap.get(t.id);
-        if (!nextDate) return t;
-        prevMap.set(t.id, JSON.parse(JSON.stringify(t)));
-        const useRem = !hasValidDeadline(t) && hasValidReminder(t);
-        const updated: TaskItem = useRem
-          ? {
-              ...t,
-              hasReminder: true,
-              reminderDate: nextDate,
-              reminderTime: t.reminderTime || '09:00',
-              updatedAt: nowIso,
-            }
-          : {
-              ...t,
-              hasDeadline: true,
-              dueDate: nextDate,
-              dueTime: t.dueTime || '09:00',
-              updatedAt: nowIso,
-            };
-        changed.push(updated);
-        return updated;
-      })
-    );
+    for (const t of tasks) {
+      const nextDate = updateMap.get(t.id);
+      if (!nextDate) continue;
+      prevMap.set(t.id, JSON.parse(JSON.stringify(t)));
+      const useRem = !hasValidDeadline(t) && hasValidReminder(t);
+      const updated: TaskItem = useRem
+        ? {
+            ...t,
+            hasReminder: true,
+            reminderDate: nextDate,
+            reminderTime: t.reminderTime || '09:00',
+            updatedAt: nowIso,
+          }
+        : {
+            ...t,
+            hasDeadline: true,
+            dueDate: nextDate,
+            dueTime: t.dueTime || '09:00',
+            updatedAt: nowIso,
+          };
+      changed.push(updated);
+    }
+
+    if (changed.length === 0) return;
+    const changedMap = new Map(changed.map((nt) => [nt.id, nt]));
+    setTasks((prev) => prev.map((t) => changedMap.get(t.id) || t));
 
     if (user) {
-      changed.forEach((nt) => updateTaskDetailsInCloud(user.uid, nt).catch(console.error));
+      changed.forEach((nt) => trackCloudWrite(updateTaskDetailsInCloud(user.uid, nt), 'Smart reschedule'));
     }
     addLog('Smart Reschedule', `${changed.length} tugas (${label})`);
     showToast('Jadwal Ulang Diterapkan', `${changed.length} tugas -> ${label}`, 'success', {
@@ -1716,7 +1842,9 @@ export default function App() {
       onAction: () => {
         setTasks((prev) => prev.map((t) => prevMap.get(t.id) || t));
         if (user) {
-          prevMap.forEach((pt) => updateTaskDetailsInCloud(user.uid, pt).catch(console.error));
+          prevMap.forEach((pt) =>
+            trackCloudWrite(updateTaskDetailsInCloud(user.uid, pt), 'Urungkan reschedule')
+          );
         }
       },
     });
@@ -1909,27 +2037,27 @@ export default function App() {
 
   const handleBulkChangeCategory = (catName: string, subName: string) => {
     if (!catName || selectedTaskIds.length === 0) return;
+    const selectedSet = new Set(selectedTaskIds);
     const prevMap = new Map<string, TaskItem>();
     const changed: TaskItem[] = [];
     const nowIso = new Date().toISOString();
 
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (!selectedTaskIds.includes(t.id)) return t;
-        prevMap.set(t.id, JSON.parse(JSON.stringify(t)));
-        const next: TaskItem = {
-          ...t,
-          category: catName,
-          subcategory: subName.trim(),
-          updatedAt: nowIso,
-        };
-        changed.push(next);
-        return next;
-      })
-    );
+    for (const t of tasks) {
+      if (!selectedSet.has(t.id)) continue;
+      prevMap.set(t.id, JSON.parse(JSON.stringify(t)));
+      changed.push({
+        ...t,
+        category: catName,
+        subcategory: subName.trim(),
+        updatedAt: nowIso,
+      });
+    }
+    if (changed.length === 0) return;
+    const changedMap = new Map(changed.map((nt) => [nt.id, nt]));
+    setTasks((prev) => prev.map((t) => changedMap.get(t.id) || t));
     setSelectedTaskIds([]);
     if (user) {
-      changed.forEach((nt) => updateTaskDetailsInCloud(user.uid, nt).catch(console.error));
+      changed.forEach((nt) => trackCloudWrite(updateTaskDetailsInCloud(user.uid, nt), 'Ubah kategori massal'));
     }
     addLog('Aksi Massal', `${changed.length} tugas dipindah ke ${catName}`);
     showToast('Kategori Diperbarui', `${changed.length} tugas -> ${catName}`, 'success', {
@@ -1937,7 +2065,9 @@ export default function App() {
       onAction: () => {
         setTasks((prev) => prev.map((t) => prevMap.get(t.id) || t));
         if (user) {
-          prevMap.forEach((pt) => updateTaskDetailsInCloud(user.uid, pt).catch(console.error));
+          prevMap.forEach((pt) =>
+            trackCloudWrite(updateTaskDetailsInCloud(user.uid, pt), 'Urungkan kategori massal')
+          );
         }
       },
     });
@@ -1946,27 +2076,27 @@ export default function App() {
   const handleBulkAddTag = (rawTag: string) => {
     const clean = normalizeTag(rawTag);
     if (!clean || selectedTaskIds.length === 0) return;
+    const selectedSet = new Set(selectedTaskIds);
     const prevMap = new Map<string, TaskItem>();
     const changed: TaskItem[] = [];
     const nowIso = new Date().toISOString();
 
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (!selectedTaskIds.includes(t.id)) return t;
-        prevMap.set(t.id, JSON.parse(JSON.stringify(t)));
-        const next: TaskItem = {
-          ...t,
-          tags: sanitizeTagList([...(t.tags || []), clean]),
-          updatedAt: nowIso,
-        };
-        changed.push(next);
-        return next;
-      })
-    );
+    for (const t of tasks) {
+      if (!selectedSet.has(t.id)) continue;
+      prevMap.set(t.id, JSON.parse(JSON.stringify(t)));
+      changed.push({
+        ...t,
+        tags: sanitizeTagList([...(t.tags || []), clean]),
+        updatedAt: nowIso,
+      });
+    }
+    if (changed.length === 0) return;
+    const changedMap = new Map(changed.map((nt) => [nt.id, nt]));
+    setTasks((prev) => prev.map((t) => changedMap.get(t.id) || t));
     setBulkAddTag('');
     setSelectedTaskIds([]);
     if (user) {
-      changed.forEach((nt) => updateTaskDetailsInCloud(user.uid, nt).catch(console.error));
+      changed.forEach((nt) => trackCloudWrite(updateTaskDetailsInCloud(user.uid, nt), 'Tambah tag massal'));
     }
     addLog('Aksi Massal', `Menambahkan #${clean} ke ${changed.length} tugas`);
     showToast(`#${clean} Ditambahkan`, `Ke ${changed.length} tugas`, 'success', {
@@ -1974,7 +2104,9 @@ export default function App() {
       onAction: () => {
         setTasks((prev) => prev.map((t) => prevMap.get(t.id) || t));
         if (user) {
-          prevMap.forEach((pt) => updateTaskDetailsInCloud(user.uid, pt).catch(console.error));
+          prevMap.forEach((pt) =>
+            trackCloudWrite(updateTaskDetailsInCloud(user.uid, pt), 'Urungkan tag massal')
+          );
         }
       },
     });
@@ -2056,17 +2188,13 @@ export default function App() {
   );
 
   const handleMarkDetailsReady = (taskId: string) => {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
     const nowIso = new Date().toISOString();
-    let updated: TaskItem | null = null;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        updated = { ...t, needsDetails: false, updatedAt: nowIso };
-        return updated;
-      })
-    );
-    if (updated && user) {
-      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+    const updated: TaskItem = { ...target, needsDetails: false, updatedAt: nowIso };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    if (user) {
+      trackCloudWrite(updateTaskDetailsInCloud(user.uid, updated), 'Tandai detail siap');
     }
     showToast('Detail Tugas Siap', 'Dikeluarkan dari antrean Inbox Cepat.', 'success');
   };
@@ -2090,7 +2218,7 @@ export default function App() {
       tags: sanitizeTagList(task.tags),
     };
     handleUpdateSettings({
-      taskTemplates: [newTpl, ...(settings.taskTemplates || [])].slice(0, 50),
+      taskTemplates: [newTpl, ...(settings.taskTemplates || [])].slice(0, MAX_TASK_TEMPLATES),
     });
     addLog('Template Tugas', `Menyimpan template "${newTpl.name}"`);
     showToast('Disimpan sebagai Template', newTpl.name, 'success');
@@ -2224,6 +2352,8 @@ export default function App() {
       const target = tasks.find((t) => t.id === completeTaskId && t.status === 'active');
       if (target) {
         handleToggleTaskComplete(completeTaskId);
+      } else {
+        pendingUrlActionsRef.current.completeTaskId = completeTaskId;
       }
       touched = true;
     }
@@ -2232,7 +2362,8 @@ export default function App() {
       const target = tasks.find((t) => t.id === snoozeTaskId);
       if (target) {
         showToast('Pengingat Ditunda 15 Menit', target.title, 'info');
-        setTimeout(() => {
+        const tid = window.setTimeout(() => {
+          snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
           playChime(runtimeHandlersRef.current.soundEnabled);
           dispatchSystemPushNotification(
             `Pengingat Tunda: ${target.title}`,
@@ -2242,6 +2373,9 @@ export default function App() {
             target.id
           );
         }, 15 * 60000);
+        snoozeTimersRef.current.push(tid);
+      } else {
+        pendingUrlActionsRef.current.snoozeTaskId = snoozeTaskId;
       }
       touched = true;
     }
@@ -2251,6 +2385,40 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated]);
+
+  // Execute deferred deep-link notification actions once cloud tasks arrive
+  useEffect(() => {
+    if (!hydrated || tasks.length === 0) return;
+    const pendingCompleteId = pendingUrlActionsRef.current.completeTaskId;
+    if (pendingCompleteId) {
+      const target = tasks.find((t) => t.id === pendingCompleteId && t.status === 'active');
+      if (target) {
+        pendingUrlActionsRef.current.completeTaskId = null;
+        handleToggleTaskComplete(pendingCompleteId);
+      }
+    }
+    const pendingSnoozeId = pendingUrlActionsRef.current.snoozeTaskId;
+    if (pendingSnoozeId) {
+      const target = tasks.find((t) => t.id === pendingSnoozeId);
+      if (target) {
+        pendingUrlActionsRef.current.snoozeTaskId = null;
+        showToast('Pengingat Ditunda 15 Menit', target.title, 'info');
+        const tid = window.setTimeout(() => {
+          snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
+          playChime(runtimeHandlersRef.current.soundEnabled);
+          dispatchSystemPushNotification(
+            `Pengingat Tunda: ${target.title}`,
+            `Jadwal: ${target.dueDate || 'Fleksibel'} ${target.dueTime || ''}`,
+            uid('snooze'),
+            true,
+            target.id
+          );
+        }, 15 * 60000);
+        snoozeTimersRef.current.push(tid);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, tasks]);
 
   // 10. Service Worker Action Messages & Foreground FCM Subscription
   useEffect(() => {
@@ -2267,7 +2435,8 @@ export default function App() {
         const target = currentTasks.find((t) => t.id === data.taskId);
         if (target) {
           toastFn('Pengingat Ditunda 15 Menit', target.title, 'info');
-          setTimeout(() => {
+          const tid = window.setTimeout(() => {
+            snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
             playChime(soundEnabled);
             dispatchSystemPushNotification(
               `Pengingat Tunda: ${target.title}`,
@@ -2277,6 +2446,7 @@ export default function App() {
               target.id
             );
           }, 15 * 60000);
+          snoozeTimersRef.current.push(tid);
         }
       }
     };
@@ -4912,11 +5082,26 @@ export default function App() {
                 onGoogleSignOut={handleGoogleSignOut}
                 onForceCloudSync={async () => {
                   if (!user) return;
-                  setCloudStatus('syncing');
-                  await migrateLocalDataToCloud(user.uid, tasks, completedHistory, settings);
-                  await syncWorkspaceSettingsToCloud(user.uid, settings);
-                  setCloudStatus('synced');
-                  showToast('Sinkronisasi Cloud Selesai', '', 'success');
+                  try {
+                    setCloudStatus('syncing');
+                    await migrateLocalDataToCloud(
+                      user.uid,
+                      tasks,
+                      completedHistory,
+                      settings,
+                      deletedIds
+                    );
+                    await syncWorkspaceSettingsToCloud(user.uid, settings);
+                    setCloudStatus('synced');
+                    showToast('Sinkronisasi Cloud Selesai', '', 'success');
+                  } catch (err) {
+                    setCloudStatus('error');
+                    showToast(
+                      'Gagal Sinkronisasi Cloud',
+                      err instanceof Error ? err.message : 'Cek koneksi internet Anda.',
+                      'danger'
+                    );
+                  }
                 }}
                 onToggleCalendarSelection={(calId) => {
                   const cur = settings.selectedCalendarIds || ['primary'];
@@ -4932,39 +5117,73 @@ export default function App() {
                 }
                 onRefreshCalendars={() => refreshGoogleCalendarData()}
                 onAddCategory={(name, color) => {
+                  const cleanName = name.trim().slice(0, MAX_CATEGORY_LEN);
+                  if (!cleanName) return;
+                  if (settings.categories.length >= MAX_CATEGORIES) {
+                    showToast('Batas Kategori Tercapai', `Maksimal ${MAX_CATEGORIES} kategori.`, 'warning');
+                    return;
+                  }
                   if (
                     settings.categories.some(
-                      (c) => c.name.toLowerCase() === name.toLowerCase()
+                      (c) => c.name.toLowerCase() === cleanName.toLowerCase()
                     )
                   ) {
-                    showToast('Kategori sudah ada', name, 'warning');
+                    showToast('Kategori sudah ada', cleanName, 'warning');
                     return;
                   }
                   handleUpdateSettings({
                     categories: [
                       ...settings.categories,
-                      { id: uid('cat'), name, color, subcategories: [] },
+                      { id: uid('cat'), name: cleanName, color, subcategories: [], tags: [] },
                     ],
                   });
-                  addLog('Kategori', `Tambah "${name}"`);
-                  showToast('Kategori ditambahkan', name, 'success');
+                  addLog('Kategori', `Tambah "${cleanName}"`);
+                  showToast('Kategori ditambahkan', cleanName, 'success');
                 }}
                 onRenameCategory={(catId, newName) => {
+                  const cleanNew = newName.trim().slice(0, MAX_CATEGORY_LEN);
+                  if (!cleanNew) {
+                    showToast('Nama kategori tidak boleh kosong', '', 'warning');
+                    return;
+                  }
                   const target = settings.categories.find((c) => c.id === catId);
                   if (!target) return;
                   const oldName = target.name;
+                  if (cleanNew === oldName) return;
+                  if (
+                    settings.categories.some(
+                      (c) => c.id !== catId && c.name.toLowerCase() === cleanNew.toLowerCase()
+                    )
+                  ) {
+                    showToast('Nama Kategori Duplikat', cleanNew, 'warning');
+                    return;
+                  }
+                  const nextCalMap = { ...(settings.categoryCalendarMap || {}) };
+                  if (nextCalMap[oldName]) {
+                    nextCalMap[cleanNew] = nextCalMap[oldName];
+                    delete nextCalMap[oldName];
+                  }
                   handleUpdateSettings({
                     categories: settings.categories.map((c) =>
-                      c.id === catId ? { ...c, name: newName } : c
+                      c.id === catId ? { ...c, name: cleanNew } : c
                     ),
+                    categoryCalendarMap: nextCalMap,
                   });
-                  setTasks((prev) =>
-                    prev.map((t) =>
-                      t.category === oldName
-                        ? { ...t, category: newName, updatedAt: new Date().toISOString() }
-                        : t
-                    )
-                  );
+                  const nowIso = new Date().toISOString();
+                  const affected = tasks
+                    .filter((t) => t.category === oldName)
+                    .map((t) => ({ ...t, category: cleanNew, updatedAt: nowIso }));
+                  if (affected.length > 0) {
+                    const affectedMap = new Map(affected.map((t) => [t.id, t]));
+                    setTasks((prev) => prev.map((t) => affectedMap.get(t.id) || t));
+                    if (user) {
+                      affected.forEach((nt) =>
+                        trackCloudWrite(updateTaskDetailsInCloud(user.uid, nt), 'Update kategori tugas')
+                      );
+                    }
+                  }
+                  addLog('Kategori', `Ubah "${oldName}" menjadi "${cleanNew}"`);
+                  showToast('Kategori Diperbarui', `${oldName} -> ${cleanNew}`, 'success');
                 }}
                 onDeleteCategory={(catId) => {
                   if (settings.categories.length <= 1) {
@@ -4982,31 +5201,44 @@ export default function App() {
                     onConfirm: () => {
                       const remaining = settings.categories.filter((c) => c.id !== catId);
                       const fallback = remaining[0].name;
-                      handleUpdateSettings({ categories: remaining });
-                      setTasks((prev) =>
-                        prev.map((t) =>
-                          t.category === target.name
-                            ? {
-                                ...t,
-                                category: fallback,
-                                subcategory: '',
-                                updatedAt: new Date().toISOString(),
-                              }
-                            : t
-                        )
-                      );
+                      const nextCalMap = { ...(settings.categoryCalendarMap || {}) };
+                      delete nextCalMap[target.name];
+                      handleUpdateSettings({
+                        categories: remaining,
+                        categoryCalendarMap: nextCalMap,
+                      });
+                      const nowIso = new Date().toISOString();
+                      const affected = tasks
+                        .filter((t) => t.category === target.name)
+                        .map((t) => ({
+                          ...t,
+                          category: fallback,
+                          subcategory: '',
+                          updatedAt: nowIso,
+                        }));
+                      if (affected.length > 0) {
+                        const affectedMap = new Map(affected.map((t) => [t.id, t]));
+                        setTasks((prev) => prev.map((t) => affectedMap.get(t.id) || t));
+                        if (user) {
+                          affected.forEach((nt) =>
+                            trackCloudWrite(updateTaskDetailsInCloud(user.uid, nt), 'Pindah kategori hapus')
+                          );
+                        }
+                      }
                     },
                   });
                 }}
                 onAddSubcategory={(catId, subName) => {
+                  const cleanSub = subName.trim().slice(0, MAX_CATEGORY_LEN);
+                  if (!cleanSub) return;
                   handleUpdateSettings({
                     categories: settings.categories.map((c) =>
                       c.id === catId
                         ? {
                             ...c,
                             subcategories: Array.from(
-                              new Set([...(c.subcategories || []), subName])
-                            ),
+                              new Set([...(c.subcategories || []), cleanSub])
+                            ).slice(0, 50),
                           }
                         : c
                     ),
@@ -5027,13 +5259,19 @@ export default function App() {
                     ),
                   });
                   if (cat) {
-                    setTasks((prev) =>
-                      prev.map((t) =>
-                        t.category === cat.name && t.subcategory === subName
-                          ? { ...t, subcategory: '', updatedAt: new Date().toISOString() }
-                          : t
-                      )
-                    );
+                    const nowIso = new Date().toISOString();
+                    const affected = tasks
+                      .filter((t) => t.category === cat.name && t.subcategory === subName)
+                      .map((t) => ({ ...t, subcategory: '', updatedAt: nowIso }));
+                    if (affected.length > 0) {
+                      const affectedMap = new Map(affected.map((t) => [t.id, t]));
+                      setTasks((prev) => prev.map((t) => affectedMap.get(t.id) || t));
+                      if (user) {
+                        affected.forEach((nt) =>
+                          trackCloudWrite(updateTaskDetailsInCloud(user.uid, nt), 'Hapus subkategori')
+                        );
+                      }
+                    }
                   }
                 }}
                 onAddCategoryTag={(catId, rawTag) => {
@@ -5058,13 +5296,18 @@ export default function App() {
                   });
                 }}
                 onAddNotifTemplate={(val, unit) => {
-                  const key = `${unit === 'days' ? 'H-' : ''}${val}${
+                  if (settings.notificationTemplates.length >= MAX_NOTIF_TEMPLATES) {
+                    showToast('Batas Template Pengingat', `Maksimal ${MAX_NOTIF_TEMPLATES} template.`, 'warning');
+                    return;
+                  }
+                  const safeVal = Math.max(1, Math.min(3650, Math.round(val || 1)));
+                  const key = `${unit === 'days' ? 'H-' : ''}${safeVal}${
                     unit === 'days' ? '' : unit === 'hours' ? 'h' : 'm'
                   }`;
                   const label =
                     unit === 'days'
-                      ? `H-${val} (${val} Hari Sebelum)`
-                      : `${val} ${unit === 'hours' ? 'Jam' : 'Menit'} Sebelum`;
+                      ? `H-${safeVal} (${safeVal} Hari Sebelum)`
+                      : `${safeVal} ${unit === 'hours' ? 'Jam' : 'Menit'} Sebelum`;
                   if (settings.notificationTemplates.some((t) => t.key === key)) {
                     showToast('Template sudah ada', label, 'warning');
                     return;
@@ -5077,7 +5320,7 @@ export default function App() {
                         key,
                         label,
                         unit,
-                        value: val,
+                        value: safeVal,
                         enabled: true,
                         defaultChecked: false,
                         system: false,
@@ -5113,11 +5356,16 @@ export default function App() {
                 onDownloadExcelTemplate={downloadExcelImportTemplate}
                 onImportExcelFile={async (file) => {
                   try {
-                    const imported = await parseExcelImportFile(file);
+                    const parsedTasks = await parseExcelImportFile(file);
+                    const imported = user
+                      ? parsedTasks.map((t) => ({ ...t, ownerId: user.uid }))
+                      : parsedTasks;
                     setTasks((prev) => [...imported, ...prev]);
                     if (user) {
                       for (const t of imported) {
-                        await createTaskInCloud(user.uid, t);
+                        await createTaskInCloud(user.uid, t).catch((err) =>
+                          trackCloudWrite(Promise.reject(err), 'Impor Excel ke Cloud')
+                        );
                       }
                     }
                     showToast('Impor Excel Berhasil', `${imported.length} tugas ditambahkan.`, 'success');
@@ -5166,11 +5414,29 @@ export default function App() {
                     confirmLabel: 'Restore Data',
                     onConfirm: async () => {
                       await runFullBackup('Sebelum Restore', false);
-                      const snap = b.snapshot || createInitialSeedPayload();
-                      setTasks(snap.tasks || []);
-                      setCompletedHistory(snap.completedHistory || []);
-                      setActivityLogs(snap.activityLogs || []);
-                      if (snap.settings) handleUpdateSettings(snap.settings);
+                      const sanitized = sanitizeImportedPayload(b.snapshot, user?.uid ?? null);
+                      setTasks(sanitized.tasks);
+                      setTrashedTasks(sanitized.trashedTasks || []);
+                      setCompletedHistory(sanitized.completedHistory);
+                      setArchivedHistory(sanitized.archivedHistory || []);
+                      setActivityLogs(sanitized.activityLogs);
+                      setDeletedIds(sanitized.deletedIds);
+                      setSentNotifications(sanitized.sentNotifications);
+                      setInAppNotifications(sanitized.inAppNotifications);
+                      setSettings(sanitized.settings);
+                      if (user) {
+                        setCloudStatus('syncing');
+                        try {
+                          await syncRestoredWorkspaceToCloud(
+                            user.uid,
+                            sanitized,
+                            sanitized.settings
+                          );
+                          setCloudStatus('synced');
+                        } catch (err) {
+                          trackCloudWrite(Promise.reject(err), 'Restore ke Cloud');
+                        }
+                      }
                       showToast('Restore Berhasil', '', 'success');
                     },
                   });
@@ -5192,18 +5458,47 @@ export default function App() {
                 }}
                 onImportJsonBackup={async (file) => {
                   try {
-                    const parsed = JSON.parse(await file.text()) as PersistedAppPayload;
-                    if (!Array.isArray(parsed.tasks)) throw new Error('Format file JSON tidak valid');
-                    await runFullBackup('Sebelum Restore File', false);
-                    setTasks(parsed.tasks);
-                    setCompletedHistory(parsed.completedHistory || []);
-                    setActivityLogs(parsed.activityLogs || []);
-                    if (parsed.settings) handleUpdateSettings(parsed.settings);
-                    showToast('Restore File Berhasil', '', 'success');
+                    if (file.size > 10 * 1024 * 1024) {
+                      throw new Error('Ukuran file JSON melebihi batas maksimal 10 MB.');
+                    }
+                    const rawParsed = JSON.parse(await file.text()) as unknown;
+                    const sanitized = sanitizeImportedPayload(rawParsed, user?.uid ?? null);
+                    setConfirmDialog({
+                      open: true,
+                      title: 'Pulihkan dari File Backup JSON?',
+                      description: `Data saat ini akan diganti dengan ${sanitized.tasks.length} tugas dan ${sanitized.completedHistory.length} riwayat selesai dari file JSON. Snapshot data saat ini akan disimpan otomatis sebelum restore.`,
+                      confirmLabel: 'Restore File JSON',
+                      onConfirm: async () => {
+                        await runFullBackup('Sebelum Restore File', false);
+                        setTasks(sanitized.tasks);
+                        setTrashedTasks(sanitized.trashedTasks || []);
+                        setCompletedHistory(sanitized.completedHistory);
+                        setArchivedHistory(sanitized.archivedHistory || []);
+                        setActivityLogs(sanitized.activityLogs);
+                        setDeletedIds(sanitized.deletedIds);
+                        setSentNotifications(sanitized.sentNotifications);
+                        setInAppNotifications(sanitized.inAppNotifications);
+                        setSettings(sanitized.settings);
+                        if (user) {
+                          setCloudStatus('syncing');
+                          try {
+                            await syncRestoredWorkspaceToCloud(
+                              user.uid,
+                              sanitized,
+                              sanitized.settings
+                            );
+                            setCloudStatus('synced');
+                          } catch (err) {
+                            trackCloudWrite(Promise.reject(err), 'Restore JSON ke Cloud');
+                          }
+                        }
+                        showToast('Restore File Berhasil', '', 'success');
+                      },
+                    });
                   } catch (err) {
                     showToast(
                       'Gagal Restore File',
-                      err instanceof Error ? err.message : '',
+                      err instanceof Error ? err.message : 'Format JSON tidak valid.',
                       'danger'
                     );
                   }
@@ -5268,7 +5563,7 @@ export default function App() {
         onUseTemplateInEditor={handleUseTemplateInEditor}
         onSaveTemplate={(tpl) => {
           handleUpdateSettings({
-            taskTemplates: [tpl, ...(settings.taskTemplates || [])].slice(0, 50),
+            taskTemplates: [tpl, ...(settings.taskTemplates || [])].slice(0, MAX_TASK_TEMPLATES),
           });
           showToast('Template Disimpan', tpl.name, 'success');
         }}

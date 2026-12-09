@@ -25,6 +25,8 @@ import {
   getPriorityMeta,
   hasValidDeadline,
   hasValidReminder,
+  isSafeHttpUrl,
+  isValidDateStr,
   parseDueTimestamp,
   toDateStr,
 } from '../lib/utils';
@@ -487,7 +489,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     try {
                       const raw = ev.dataTransfer.getData('text/plain');
                       const parsed = JSON.parse(raw) as { taskId?: string; isReminder?: boolean };
-                      if (parsed.taskId) {
+                      if (
+                        parsed &&
+                        typeof parsed.taskId === 'string' &&
+                        parsed.taskId.trim() &&
+                        isValidDateStr(c.dateStr)
+                      ) {
                         onRescheduleTaskDate(parsed.taskId, c.dateStr, Boolean(parsed.isReminder));
                       }
                     } catch {
@@ -988,11 +995,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       >
                         Jadikan Tugas
                       </button>
-                      {ev.htmlLink && (
+                      {ev.htmlLink && isSafeHttpUrl(ev.htmlLink) && (
                         <a
                           href={ev.htmlLink}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
                         >
                           <span>Buka</span>

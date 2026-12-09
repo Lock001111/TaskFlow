@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Bell,
@@ -23,14 +23,17 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type {
-  CategoryGroup,
-  GoogleCalendarInfo,
-  InternalBackupEntry,
-  NotificationTemplate,
-  SettingsTab,
-  TaskItem,
-  WorkspaceSettings,
+import {
+  MAX_CATEGORIES,
+  MAX_CATEGORY_LEN,
+  MAX_NOTIF_TEMPLATES,
+  type CategoryGroup,
+  type GoogleCalendarInfo,
+  type InternalBackupEntry,
+  type NotificationTemplate,
+  type SettingsTab,
+  type TaskItem,
+  type WorkspaceSettings,
 } from '../types/taskflow';
 import type { ExportScope } from '../lib/exportImport';
 import {
@@ -176,11 +179,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newTplVal, setNewTplVal] = useState(5);
   const [newTplUnit, setNewTplUnit] = useState<'days' | 'hours' | 'minutes'>('days');
 
+  const defaultAuthor = user?.displayName || user?.email || 'Pengguna TaskFlow Pro';
+  const lastAutoAuthorRef = useRef<string>(defaultAuthor);
   const [exportTitle, setExportTitle] = useState('Laporan Jadwal & Tugas TaskFlow Pro');
   const [exportScope, setExportScope] = useState<ExportScope>('all_with_history');
-  const [exportAuthor, setExportAuthor] = useState(
-    user?.displayName || user?.email || 'Pengguna TaskFlow Pro'
-  );
+  const [exportAuthor, setExportAuthor] = useState(defaultAuthor);
+
+  useEffect(() => {
+    const nextAuto = user?.displayName || user?.email || 'Pengguna TaskFlow Pro';
+    setExportAuthor((prev) =>
+      !prev || prev === lastAutoAuthorRef.current || prev === 'Pengguna TaskFlow Pro'
+        ? nextAuto
+        : prev
+    );
+    lastAutoAuthorRef.current = nextAuto;
+  }, [user?.uid, user?.displayName, user?.email]);
 
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
     { id: 'sync', label: 'Cloud Sync & PWA', icon: <Cloud className="w-3.5 h-3.5" /> },
@@ -552,6 +565,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
+                maxLength={MAX_CATEGORY_LEN}
                 value={newCatName}
                 onChange={(e) => setNewCatName(e.target.value)}
                 placeholder="Nama kategori baru..."
@@ -565,16 +579,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
               <button
                 type="button"
+                disabled={settings.categories.length >= MAX_CATEGORIES}
                 onClick={() => {
-                  if (newCatName.trim()) {
-                    onAddCategory(newCatName.trim(), newCatColor);
+                  const trimmed = newCatName.trim().slice(0, MAX_CATEGORY_LEN);
+                  if (trimmed) {
+                    onAddCategory(trimmed, newCatColor);
                     setNewCatName('');
                   }
                 }}
-                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[40px] sm:min-h-[36px]"
+                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer min-h-[40px] sm:min-h-[36px]"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Tambah Kategori
+                Tambah Kategori ({settings.categories.length}/{MAX_CATEGORIES})
               </button>
             </div>
 
@@ -1183,8 +1199,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <input
                 type="number"
                 min={1}
+                max={3650}
                 value={newTplVal}
-                onChange={(e) => setNewTplVal(Number(e.target.value) || 1)}
+                onChange={(e) =>
+                  setNewTplVal(Math.max(1, Math.min(3650, Math.round(Number(e.target.value) || 1))))
+                }
                 className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs min-h-[38px] sm:min-h-[34px]"
               />
               <select
@@ -1200,8 +1219,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </select>
               <button
                 type="button"
+                disabled={settings.notificationTemplates.length >= MAX_NOTIF_TEMPLATES}
                 onClick={() => onAddNotifTemplate(newTplVal, newTplUnit)}
-                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[38px] sm:min-h-[34px]"
+                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer min-h-[38px] sm:min-h-[34px]"
               >
                 + Tambah
               </button>

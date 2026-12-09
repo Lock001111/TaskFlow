@@ -3,11 +3,38 @@ import {
   DEFAULT_NOTIF_TEMPLATES,
   DEFAULT_QUICK_PRESETS,
   DEFAULT_TASK_TEMPLATES,
+  MAX_CATEGORIES,
+  MAX_CATEGORY_LEN,
+  MAX_DESC_LEN,
+  MAX_NOTIF_TEMPLATES,
+  MAX_QUICK_PRESETS,
+  MAX_SUBTASKS,
+  MAX_TASK_TEMPLATES,
+  MAX_TITLE_LEN,
+  type ActivityLogItem,
+  type CategoryGroup,
+  type CompletedHistoryItem,
+  type CustomIntervalUnit,
+  type InAppNotification,
   type InternalBackupEntry,
+  type NotificationTemplate,
   type PersistedAppPayload,
+  type Priority,
+  type QuickPresetItem,
+  type RecurrenceType,
+  type TaskItem,
+  type TaskTemplate,
+  type TrashedTaskItem,
   type WorkspaceSettings,
 } from '../types/taskflow';
-import { toDateStr, uid } from './utils';
+import {
+  isValidDateStr,
+  isValidTimeStr,
+  sanitizeId,
+  sanitizeTagList,
+  toDateStr,
+  uid,
+} from './utils';
 
 const DB_NAME = 'TaskFlowProDB_v5';
 const DB_VERSION = 1;
@@ -69,6 +96,460 @@ async function idbPut(storeName: string, key: string, value: unknown): Promise<b
   });
 }
 
+function stripUnsafeKeys(val: unknown, depth = 0): unknown {
+  if (depth > 12 || val === null || typeof val !== 'object') {
+    return val;
+  }
+  if (Array.isArray(val)) {
+    return val.map((item) => stripUnsafeKeys(item, depth + 1));
+  }
+  const src = val as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(src)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      continue;
+    }
+    out[key] = stripUnsafeKeys(src[key], depth + 1);
+  }
+  return out;
+}
+
+const VALID_PRIORITIES: Priority[] = ['low', 'medium', 'high', 'critical'];
+const VALID_RECURRENCES: RecurrenceType[] = ['none', 'daily', 'weekly', 'monthly', 'yearly', 'custom'];
+const VALID_UNITS: CustomIntervalUnit[] = ['days', 'weeks', 'months', 'years'];
+
+function sanitizeTaskRecord(
+  raw: unknown,
+  ownerId: string | null | undefined,
+  fallbackIso: string
+): TaskItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const title = String(r.title || '').trim().slice(0, MAX_TITLE_LEN);
+  if (!title) return null;
+
+  const hasDeadline = Boolean(r.hasDeadline) && isValidDateStr(r.dueDate);
+  const hasReminder = Boolean(r.hasReminder) && isValidDateStr(r.reminderDate);
+  const hasSchedule = hasDeadline || hasReminder;
+
+  const priority: Priority = VALID_PRIORITIES.includes(r.priority as Priority)
+    ? (r.priority as Priority)
+    : 'medium';
+  const recurrence: RecurrenceType =
+    hasSchedule && VALID_RECURRENCES.includes(r.recurrence as RecurrenceType)
+      ? (r.recurrence as RecurrenceType)
+      : 'none';
+  const customIntervalUnit: CustomIntervalUnit = VALID_UNITS.includes(
+    r.customIntervalUnit as CustomIntervalUnit
+  )
+    ? (r.customIntervalUnit as CustomIntervalUnit)
+    : 'days';
+
+  const subtasksRaw = Array.isArray(r.subtasks) ? r.subtasks : [];
+  const subtasks = subtasksRaw
+    .slice(0, MAX_SUBTASKS)
+    .map((s) => {
+      if (!s || typeof s !== 'object') return null;
+      const so = s as Record<string, unknown>;
+      const sTitle = String(so.title || '').trim().slice(0, MAX_TITLE_LEN);
+      if (!sTitle) return null;
+      return {
+        id: sanitizeId(so.id, 'sub'),
+        title: sTitle,
+        done: Boolean(so.done),
+        completedAt: typeof so.completedAt === 'string' ? so.completedAt.slice(0, 40) : null,
+      };
+    })
+    .filter((s): s is NonNullable<typeof s> => s !== null);
+
+  const customNotifsRaw = Array.isArray(r.customNotifs) ? r.customNotifs : [];
+  const customNotifs = customNotifsRaw
+    .slice(0, 15)
+    .map((c) => {
+      if (!c || typeof c !== 'object') return null;
+      const co = c as Record<string, unknown>;
+      return {
+        value: Math.max(1, Math.min(3650, Math.round(Number(co.value) || 1))),
+        unit: (co.unit === 'hours' ? 'hours' : 'days') as 'days' | 'hours',
+      };
+    })
+    .filter((c): c is NonNullable<typeof c> => c !== null);
+
+  return {
+    id: sanitizeId(r.id, 'tsk'),
+    ...(ownerId ? { ownerId } : {}),
+    title,
+    description: String(r.description || '').slice(0, MAX_DESC_LEN),
+    category: (String(r.category || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum'),
+    subcategory: String(r.subcategory || '').trim().slice(0, MAX_CATEGORY_LEN),
+    priority,
+    hasDeadline,
+    dueDate: hasDeadline ? String(r.dueDate) : null,
+    dueTime: hasDeadline ? (isValidTimeStr(r.dueTime) ? String(r.dueTime) : '09:00') : null,
+    hasReminder,
+    reminderDate: hasReminder ? String(r.reminderDate) : null,
+    reminderTime: hasReminder ? (isValidTimeStr(r.reminderTime) ? String(r.reminderTime) : '09:00') : null,
+    tags: sanitizeTagList(Array.isArray(r.tags) ? (r.tags as string[]) : []),
+    recurrence,
+    customIntervalValue: Math.max(1, Math.min(3650, Math.round(Number(r.customIntervalValue) || 1))),
+    customIntervalUnit,
+    autoRegenerate: hasSchedule ? Boolean(r.autoRegenerate) : false,
+    resetSubtasksOnRepeat: r.resetSubtasksOnRepeat !== false,
+    notifyOffsets: Array.isArray(r.notifyOffsets)
+      ? r.notifyOffsets.slice(0, 20).map((x) => String(x).slice(0, 40)).filter(Boolean)
+      : [],
+    customNotifs,
+    subtasks,
+    status: r.status === 'completed' ? 'completed' : 'active',
+    cycleCount: Math.max(1, Math.min(100000, Math.round(Number(r.cycleCount) || 1))),
+    googleCalendarEventId:
+      typeof r.googleCalendarEventId === 'string' && r.googleCalendarEventId
+        ? r.googleCalendarEventId.slice(0, 256)
+        : undefined,
+    googleCalendarId:
+      typeof r.googleCalendarId === 'string' && r.googleCalendarId
+        ? r.googleCalendarId.slice(0, 256)
+        : undefined,
+    googleCalendarUpdatedAt:
+      typeof r.googleCalendarUpdatedAt === 'string' && r.googleCalendarUpdatedAt
+        ? r.googleCalendarUpdatedAt.slice(0, 40)
+        : undefined,
+    needsDetails: Boolean(r.needsDetails),
+    createdAt: typeof r.createdAt === 'string' ? r.createdAt.slice(0, 40) : fallbackIso,
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt.slice(0, 40) : fallbackIso,
+    completedAt: typeof r.completedAt === 'string' ? r.completedAt.slice(0, 40) : null,
+  };
+}
+
+function sanitizeHistoryRecord(
+  raw: unknown,
+  ownerId: string | null | undefined,
+  fallbackIso: string
+): CompletedHistoryItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const title = String(r.title || '').trim().slice(0, MAX_TITLE_LEN);
+  if (!title) return null;
+  const hasDl = Boolean(r.hasDeadline) && isValidDateStr(r.dueDate);
+  const subsRaw = Array.isArray(r.subtasksSnapshot) ? r.subtasksSnapshot : [];
+
+  return {
+    id: sanitizeId(r.id, 'hist'),
+    ...(ownerId ? { ownerId } : {}),
+    taskId: sanitizeId(r.taskId, 'tsk'),
+    title,
+    category: (String(r.category || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum'),
+    subcategory: String(r.subcategory || '').trim().slice(0, MAX_CATEGORY_LEN),
+    priority: VALID_PRIORITIES.includes(r.priority as Priority) ? (r.priority as Priority) : 'medium',
+    hasDeadline: hasDl,
+    dueDate: hasDl ? String(r.dueDate) : null,
+    dueTime: hasDl ? (isValidTimeStr(r.dueTime) ? String(r.dueTime) : '09:00') : null,
+    tags: sanitizeTagList(Array.isArray(r.tags) ? (r.tags as string[]) : []),
+    recurrence: String(r.recurrence || 'none').slice(0, 20),
+    customIntervalValue: Math.max(1, Math.min(3650, Math.round(Number(r.customIntervalValue) || 1))),
+    customIntervalUnit: String(r.customIntervalUnit || 'days').slice(0, 20),
+    cycleCount: Math.max(1, Math.min(100000, Math.round(Number(r.cycleCount) || 1))),
+    subtasksSummary: String(r.subtasksSummary || '0/0').slice(0, 40),
+    subtasksSnapshot: subsRaw
+      .slice(0, MAX_SUBTASKS)
+      .map((s) => {
+        if (!s || typeof s !== 'object') return null;
+        const so = s as Record<string, unknown>;
+        return {
+          id: sanitizeId(so.id, 'sub'),
+          title: String(so.title || '').slice(0, MAX_TITLE_LEN),
+          done: Boolean(so.done),
+          completedAt: typeof so.completedAt === 'string' ? so.completedAt.slice(0, 40) : null,
+        };
+      })
+      .filter((s): s is NonNullable<typeof s> => s !== null),
+    completedAt: typeof r.completedAt === 'string' ? r.completedAt.slice(0, 40) : fallbackIso,
+    wasOnTime: Boolean(r.wasOnTime),
+  };
+}
+
+export function sanitizeWorkspaceSettings(
+  rawSettings: Partial<WorkspaceSettings> | null | undefined,
+  defSettings: WorkspaceSettings = createDefaultSettings()
+): WorkspaceSettings {
+  const s = (rawSettings || {}) as Partial<WorkspaceSettings>;
+  const safeCategories: CategoryGroup[] =
+    Array.isArray(s.categories) && s.categories.length > 0
+      ? s.categories
+          .slice(0, MAX_CATEGORIES)
+          .map((c) => ({
+            id: sanitizeId(c.id, 'cat'),
+            name: (String(c.name || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum'),
+            color: /^#[0-9a-fA-F]{3,8}$/.test(String(c.color || ''))
+              ? String(c.color)
+              : '#64748b',
+            subcategories: Array.isArray(c.subcategories)
+              ? c.subcategories.slice(0, 50).map((sub) => String(sub).trim().slice(0, MAX_CATEGORY_LEN)).filter(Boolean)
+              : [],
+            tags: sanitizeTagList(c.tags),
+          }))
+      : defSettings.categories;
+
+  const safeNotifs: NotificationTemplate[] =
+    Array.isArray(s.notificationTemplates) && s.notificationTemplates.length > 0
+      ? s.notificationTemplates.slice(0, MAX_NOTIF_TEMPLATES).map((n) => ({
+          id: sanitizeId(n.id, 'nt'),
+          key: String(n.key || 'on_time').slice(0, 40),
+          label: String(n.label || 'Pengingat').slice(0, 120),
+          unit: n.unit === 'days' || n.unit === 'hours' || n.unit === 'minutes' ? n.unit : 'days',
+          value: Math.max(0, Math.min(3650, Math.round(Number(n.value) || 0))),
+          enabled: n.enabled !== false,
+          defaultChecked: Boolean(n.defaultChecked),
+          system: Boolean(n.system),
+        }))
+      : defSettings.notificationTemplates;
+
+  const safeTaskTemplates: TaskTemplate[] =
+    Array.isArray(s.taskTemplates) && s.taskTemplates.length > 0
+      ? s.taskTemplates.slice(0, MAX_TASK_TEMPLATES).map((tpl) => ({
+          id: sanitizeId(tpl.id, 'tpl'),
+          name: String(tpl.name || 'Template').slice(0, MAX_TITLE_LEN),
+          description: String(tpl.description || '').slice(0, MAX_DESC_LEN),
+          category: String(tpl.category || 'Umum').slice(0, MAX_CATEGORY_LEN),
+          subcategory: String(tpl.subcategory || '').slice(0, MAX_CATEGORY_LEN),
+          priority: VALID_PRIORITIES.includes(tpl.priority) ? tpl.priority : 'medium',
+          hasDeadline: Boolean(tpl.hasDeadline),
+          defaultTime: isValidTimeStr(tpl.defaultTime) ? tpl.defaultTime : '09:00',
+          recurrence: VALID_RECURRENCES.includes(tpl.recurrence) ? tpl.recurrence : 'none',
+          customIntervalValue: Math.max(1, Math.min(3650, Math.round(Number(tpl.customIntervalValue) || 1))),
+          customIntervalUnit: VALID_UNITS.includes(tpl.customIntervalUnit) ? tpl.customIntervalUnit : 'days',
+          autoRegenerate: Boolean(tpl.autoRegenerate),
+          notifyOffsets: Array.isArray(tpl.notifyOffsets)
+            ? tpl.notifyOffsets.slice(0, 20).map((x) => String(x).slice(0, 40))
+            : ['H-1', 'on_time'],
+          subtasks: Array.isArray(tpl.subtasks)
+            ? tpl.subtasks.slice(0, MAX_SUBTASKS).map((x) => String(x).slice(0, MAX_TITLE_LEN))
+            : [],
+          tags: sanitizeTagList(tpl.tags),
+        }))
+      : defSettings.taskTemplates;
+
+  const safeQuickPresets: QuickPresetItem[] =
+    Array.isArray(s.quickAddPresets) && s.quickAddPresets.length > 0
+      ? s.quickAddPresets.slice(0, MAX_QUICK_PRESETS).map((p, idx) => ({
+          id: sanitizeId(p.id, 'qp'),
+          label: String(p.label || 'Preset').slice(0, 80),
+          trigger: String(p.trigger || '').slice(0, 120),
+          kind:
+            p.kind === 'deadline' ||
+            p.kind === 'reminder' ||
+            p.kind === 'priority' ||
+            p.kind === 'category' ||
+            p.kind === 'recurrence' ||
+            p.kind === 'tag'
+              ? p.kind
+              : 'tag',
+          enabled: p.enabled !== false,
+          order: typeof p.order === 'number' ? p.order : idx,
+          system: Boolean(p.system),
+        }))
+      : defSettings.quickAddPresets;
+
+  const rawCalMap =
+    s.categoryCalendarMap && typeof s.categoryCalendarMap === 'object' ? s.categoryCalendarMap : {};
+  const categoryCalendarMap: Record<string, string> = {};
+  Object.entries(rawCalMap)
+    .slice(0, 50)
+    .forEach(([k, v]) => {
+      if (k && typeof v === 'string' && v.trim()) {
+        categoryCalendarMap[k.slice(0, MAX_CATEGORY_LEN)] = v.trim().slice(0, 256);
+      }
+    });
+
+  return {
+    ...defSettings,
+    theme: s.theme === 'dark' ? 'dark' : 'light',
+    soundEnabled: s.soundEnabled !== false,
+    pushEnabled: s.pushEnabled !== false,
+    fcmEnabled: Boolean(s.fcmEnabled),
+    fcmVapidKey: typeof s.fcmVapidKey === 'string' ? s.fcmVapidKey.slice(0, 256) : '',
+    fcmToken: typeof s.fcmToken === 'string' ? s.fcmToken.slice(0, 512) : '',
+    fcmDeviceId: typeof s.fcmDeviceId === 'string' ? s.fcmDeviceId.slice(0, 128) : '',
+    lastSyncAt: typeof s.lastSyncAt === 'string' ? s.lastSyncAt.slice(0, 40) : null,
+    categories: safeCategories,
+    notificationTemplates: safeNotifs,
+    taskTemplates: safeTaskTemplates,
+    quickAddPresets: safeQuickPresets,
+    selectedCalendarIds:
+      Array.isArray(s.selectedCalendarIds) && s.selectedCalendarIds.length > 0
+        ? s.selectedCalendarIds.slice(0, 30).map((id) => String(id).slice(0, 256))
+        : ['primary'],
+    targetCalendarId:
+      typeof s.targetCalendarId === 'string' && s.targetCalendarId
+        ? s.targetCalendarId.slice(0, 256)
+        : 'primary',
+    categoryCalendarMap,
+    twoWayCalendarSync: s.twoWayCalendarSync !== false,
+    autoArchiveDays:
+      typeof s.autoArchiveDays === 'number' && !Number.isNaN(s.autoArchiveDays)
+        ? Math.max(0, Math.min(3650, Math.round(s.autoArchiveDays)))
+        : 180,
+    defaultTaskDensity: s.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
+    defaultTaskViewMode: s.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
+    autoBackupEnabled: Boolean(s.autoBackupEnabled),
+    autoBackupIntervalMinutes:
+      typeof s.autoBackupIntervalMinutes === 'number' && s.autoBackupIntervalMinutes > 0
+        ? Math.max(5, Math.min(43200, Math.round(s.autoBackupIntervalMinutes)))
+        : 60,
+    autoBackupWriteLocal: s.autoBackupWriteLocal !== false,
+    lastAutoBackupAt: typeof s.lastAutoBackupAt === 'string' ? s.lastAutoBackupAt.slice(0, 40) : null,
+    backupFolderName: typeof s.backupFolderName === 'string' ? s.backupFolderName.slice(0, 120) : '',
+    pinnedHeaders: {
+      myday: Boolean(s.pinnedHeaders?.myday),
+      tasks: Boolean(s.pinnedHeaders?.tasks),
+      calendar: Boolean(s.pinnedHeaders?.calendar),
+      history: Boolean(s.pinnedHeaders?.history),
+      settings: Boolean(s.pinnedHeaders?.settings),
+    },
+  };
+}
+
+export function sanitizeImportedPayload(
+  rawInput: unknown,
+  currentUid?: string | null
+): PersistedAppPayload {
+  const cleaned = stripUnsafeKeys(rawInput);
+  if (!cleaned || typeof cleaned !== 'object' || Array.isArray(cleaned)) {
+    throw new Error('Format JSON backup tidak valid.');
+  }
+  const src = cleaned as Record<string, unknown>;
+  if (!Array.isArray(src.tasks)) {
+    throw new Error('File backup tidak memiliki daftar tugas yang valid.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const tasks: TaskItem[] = [];
+  const seenTaskIds = new Set<string>();
+  for (const item of src.tasks.slice(0, 2500)) {
+    const t = sanitizeTaskRecord(item, currentUid, nowIso);
+    if (t && !seenTaskIds.has(t.id)) {
+      seenTaskIds.add(t.id);
+      tasks.push(t);
+    }
+  }
+
+  const trashedRaw = Array.isArray(src.trashedTasks) ? src.trashedTasks : [];
+  const trashedParsed: TrashedTaskItem[] = [];
+  const seenTrashIds = new Set<string>();
+  for (const item of trashedRaw.slice(0, 500)) {
+    const base = sanitizeTaskRecord(item, currentUid, nowIso);
+    if (base && !seenTrashIds.has(base.id) && !seenTaskIds.has(base.id)) {
+      seenTrashIds.add(base.id);
+      const rawObj = item as Record<string, unknown>;
+      trashedParsed.push({
+        ...base,
+        deletedAt: typeof rawObj.deletedAt === 'string' ? rawObj.deletedAt.slice(0, 40) : nowIso,
+      });
+    }
+  }
+  const trashedTasks = purgeExpiredTrashedTasks(trashedParsed);
+
+  const completedHistory: CompletedHistoryItem[] = [];
+  const seenHistIds = new Set<string>();
+  const histRaw = Array.isArray(src.completedHistory) ? src.completedHistory : [];
+  for (const item of histRaw.slice(0, 2000)) {
+    const h = sanitizeHistoryRecord(item, currentUid, nowIso);
+    if (h && !seenHistIds.has(h.id)) {
+      seenHistIds.add(h.id);
+      completedHistory.push(h);
+    }
+  }
+
+  const archivedHistory: CompletedHistoryItem[] = [];
+  const seenArchIds = new Set<string>();
+  const archRaw = Array.isArray(src.archivedHistory) ? src.archivedHistory : [];
+  for (const item of archRaw.slice(0, 2000)) {
+    const h = sanitizeHistoryRecord(item, currentUid, nowIso);
+    if (h && !seenArchIds.has(h.id) && !seenHistIds.has(h.id)) {
+      seenArchIds.add(h.id);
+      archivedHistory.push(h);
+    }
+  }
+
+  const activityLogs: ActivityLogItem[] = [];
+  const logsRaw = Array.isArray(src.activityLogs) ? src.activityLogs : [];
+  for (const item of logsRaw.slice(0, 500)) {
+    if (!item || typeof item !== 'object') continue;
+    const l = item as Record<string, unknown>;
+    activityLogs.push({
+      id: sanitizeId(l.id, 'log'),
+      ...(currentUid ? { ownerId: currentUid } : {}),
+      timestamp: typeof l.timestamp === 'string' ? l.timestamp.slice(0, 40) : nowIso,
+      action: String(l.action || 'Aktivitas').slice(0, 80),
+      description: String(l.description || '').slice(0, 500),
+    });
+  }
+
+  const deletedIds: Record<string, string> = {};
+  if (src.deletedIds && typeof src.deletedIds === 'object' && !Array.isArray(src.deletedIds)) {
+    Object.entries(src.deletedIds as Record<string, unknown>)
+      .slice(0, 2000)
+      .forEach(([k, v]) => {
+        if (k && typeof v === 'string') {
+          deletedIds[sanitizeId(k, 'del')] = v.slice(0, 40);
+        }
+      });
+  }
+
+  const sentNotifications: Record<string, string> = {};
+  if (
+    src.sentNotifications &&
+    typeof src.sentNotifications === 'object' &&
+    !Array.isArray(src.sentNotifications)
+  ) {
+    Object.entries(src.sentNotifications as Record<string, unknown>)
+      .slice(0, 2000)
+      .forEach(([k, v]) => {
+        if (k && typeof v === 'string') {
+          sentNotifications[k.slice(0, 200)] = v.slice(0, 40);
+        }
+      });
+  }
+
+  const inAppNotifications: InAppNotification[] = [];
+  const notifRaw = Array.isArray(src.inAppNotifications) ? src.inAppNotifications : [];
+  for (const item of notifRaw.slice(0, 100)) {
+    if (!item || typeof item !== 'object') continue;
+    const n = item as Record<string, unknown>;
+    inAppNotifications.push({
+      id: sanitizeId(n.id, 'notif'),
+      title: String(n.title || 'Pengingat').slice(0, 200),
+      body: String(n.body || '').slice(0, 400),
+      taskId: sanitizeId(n.taskId, 'tsk'),
+      urgent: Boolean(n.urgent),
+      createdAt: typeof n.createdAt === 'string' ? n.createdAt.slice(0, 40) : nowIso,
+      read: Boolean(n.read),
+      snoozedUntil: typeof n.snoozedUntil === 'string' ? n.snoozedUntil.slice(0, 40) : null,
+    });
+  }
+
+  const settings = sanitizeWorkspaceSettings(
+    src.settings && typeof src.settings === 'object'
+      ? (src.settings as Partial<WorkspaceSettings>)
+      : undefined
+  );
+
+  return {
+    appVersion: typeof src.appVersion === 'string' ? src.appVersion.slice(0, 20) : '5.0',
+    exportedAt: typeof src.exportedAt === 'string' ? src.exportedAt.slice(0, 40) : nowIso,
+    lastOwnerUid: currentUid ?? null,
+    tasks,
+    trashedTasks,
+    completedHistory,
+    archivedHistory,
+    activityLogs,
+    deletedIds,
+    sentNotifications,
+    inAppNotifications,
+    settings,
+  };
+}
+
 export function createDefaultSettings(): WorkspaceSettings {
   const prefersDark =
     typeof window !== 'undefined' &&
@@ -102,12 +583,35 @@ export function createDefaultSettings(): WorkspaceSettings {
   };
 }
 
+export function createCleanGuestPayload(preserveTheme?: 'light' | 'dark'): PersistedAppPayload {
+  const nowIso = new Date().toISOString();
+  const def = createDefaultSettings();
+  if (preserveTheme === 'light' || preserveTheme === 'dark') {
+    def.theme = preserveTheme;
+  }
+  return {
+    appVersion: '5.0',
+    exportedAt: nowIso,
+    lastOwnerUid: null,
+    tasks: [],
+    trashedTasks: [],
+    completedHistory: [],
+    archivedHistory: [],
+    activityLogs: [],
+    deletedIds: {},
+    sentNotifications: {},
+    inAppNotifications: [],
+    settings: def,
+  };
+}
+
 export function createInitialSeedPayload(): PersistedAppPayload {
   const tomorrow = new Date(Date.now() + 86400000);
   const nowIso = new Date().toISOString();
   return {
     appVersion: '5.0',
     exportedAt: nowIso,
+    lastOwnerUid: null,
     tasks: [
       {
         id: uid('tsk'),
@@ -201,35 +705,10 @@ export async function loadLocalState(): Promise<{
     saved = createInitialSeedPayload();
   } else {
     const defSettings = createDefaultSettings();
+    saved.lastOwnerUid = typeof saved.lastOwnerUid === 'string' ? saved.lastOwnerUid : null;
     saved.trashedTasks = purgeExpiredTrashedTasks(Array.isArray(saved.trashedTasks) ? saved.trashedTasks : []);
     saved.archivedHistory = Array.isArray(saved.archivedHistory) ? saved.archivedHistory : [];
-    saved.settings = {
-      ...defSettings,
-      ...(saved.settings || {}),
-      categories: saved.settings?.categories?.length
-        ? saved.settings.categories.map((c) => ({
-            ...c,
-            subcategories: c.subcategories || [],
-            tags: c.tags || [],
-          }))
-        : defSettings.categories,
-      notificationTemplates: saved.settings?.notificationTemplates?.length
-        ? saved.settings.notificationTemplates
-        : defSettings.notificationTemplates,
-      taskTemplates: saved.settings?.taskTemplates?.length
-        ? saved.settings.taskTemplates
-        : defSettings.taskTemplates,
-      quickAddPresets: saved.settings?.quickAddPresets?.length
-        ? saved.settings.quickAddPresets
-        : defSettings.quickAddPresets,
-      categoryCalendarMap: saved.settings?.categoryCalendarMap || {},
-      twoWayCalendarSync: saved.settings?.twoWayCalendarSync !== false,
-      autoArchiveDays:
-        typeof saved.settings?.autoArchiveDays === 'number' ? saved.settings.autoArchiveDays : 180,
-      defaultTaskDensity: saved.settings?.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
-      defaultTaskViewMode: saved.settings?.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
-      pinnedHeaders: { ...defSettings.pinnedHeaders, ...(saved.settings?.pinnedHeaders || {}) },
-    };
+    saved.settings = sanitizeWorkspaceSettings(saved.settings, defSettings);
   }
 
   return { payload: saved, backups, dirHandle };

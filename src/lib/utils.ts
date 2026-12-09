@@ -10,7 +10,53 @@ import {
 } from '../types/taskflow';
 
 export function uid(prefix = 'id'): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '') || 'id';
+  try {
+    if (typeof crypto !== 'undefined') {
+      if (typeof crypto.randomUUID === 'function') {
+        return `${safePrefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+      }
+      if (typeof crypto.getRandomValues === 'function') {
+        const bytes = new Uint8Array(7);
+        crypto.getRandomValues(bytes);
+        const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        return `${safePrefix}_${Date.now().toString(36)}_${hex}`;
+      }
+    }
+  } catch {
+    // Fallback below if Web Crypto unavailable
+  }
+  return `${safePrefix}_${Date.now().toString(36)}_${performance.now().toString(36).replace('.', '')}`;
+}
+
+export function sanitizeId(raw: unknown, fallbackPrefix = 'id'): string {
+  if (typeof raw !== 'string') return uid(fallbackPrefix);
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  return cleaned.length > 0 ? cleaned : uid(fallbackPrefix);
+}
+
+export function isValidDateStr(s: unknown): s is string {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+export function isValidTimeStr(s: unknown): s is string {
+  if (typeof s !== 'string' || !/^\d{2}:\d{2}$/.test(s)) return false;
+  const [h, m] = s.split(':').map(Number);
+  return h >= 0 && h <= 23 && m >= 0 && m <= 59;
+}
+
+export function isSafeHttpUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || !raw.trim()) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
 }
 
 export type TaskGroupByMode =
@@ -175,7 +221,8 @@ export function collectKnownTags(
 }
 
 export function toDateStr(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  return `${safe.getFullYear()}-${String(safe.getMonth() + 1).padStart(2, '0')}-${String(safe.getDate()).padStart(2, '0')}`;
 }
 
 export function addDays(date: Date, days: number): Date {
@@ -185,13 +232,13 @@ export function addDays(date: Date, days: number): Date {
 }
 
 export function hasValidDeadline(t: Pick<TaskItem, 'hasDeadline' | 'dueDate'> | null | undefined): boolean {
-  return Boolean(t && t.hasDeadline !== false && t.dueDate);
+  return Boolean(t && t.hasDeadline !== false && isValidDateStr(t.dueDate));
 }
 
 export function hasValidReminder(
   t: Pick<TaskItem, 'hasReminder' | 'reminderDate'> | null | undefined
 ): boolean {
-  return Boolean(t && t.hasReminder === true && t.reminderDate);
+  return Boolean(t && t.hasReminder === true && isValidDateStr(t.reminderDate));
 }
 
 export function hasActiveSchedule(
@@ -204,25 +251,33 @@ export function getTaskScheduleInfo(
   t: Pick<TaskItem, 'hasDeadline' | 'dueDate' | 'dueTime' | 'hasReminder' | 'reminderDate' | 'reminderTime'> | null | undefined
 ): { mode: 'deadline' | 'reminder'; date: string; time: string } | null {
   if (!t) return null;
-  if (hasValidDeadline(t) && t.dueDate) {
-    return { mode: 'deadline', date: t.dueDate, time: t.dueTime || '09:00' };
+  if (hasValidDeadline(t) && isValidDateStr(t.dueDate)) {
+    return { mode: 'deadline', date: t.dueDate, time: isValidTimeStr(t.dueTime) ? t.dueTime : '09:00' };
   }
-  if (hasValidReminder(t) && t.reminderDate) {
-    return { mode: 'reminder', date: t.reminderDate, time: t.reminderTime || '09:00' };
+  if (hasValidReminder(t) && isValidDateStr(t.reminderDate)) {
+    return {
+      mode: 'reminder',
+      date: t.reminderDate,
+      time: isValidTimeStr(t.reminderTime) ? t.reminderTime : '09:00',
+    };
   }
   return null;
 }
 
 export function parseDueTimestamp(t: Pick<TaskItem, 'hasDeadline' | 'dueDate' | 'dueTime'>): number | null {
-  if (!hasValidDeadline(t) || !t.dueDate) return null;
-  return new Date(`${t.dueDate}T${t.dueTime || '09:00'}:00`).getTime();
+  if (!hasValidDeadline(t) || !isValidDateStr(t.dueDate)) return null;
+  const safeTime = isValidTimeStr(t.dueTime) ? t.dueTime : '09:00';
+  const ms = new Date(`${t.dueDate}T${safeTime}:00`).getTime();
+  return Number.isNaN(ms) ? null : ms;
 }
 
 export function parseReminderTimestamp(
   t: Pick<TaskItem, 'hasReminder' | 'reminderDate' | 'reminderTime'>
 ): number | null {
-  if (!hasValidReminder(t) || !t.reminderDate) return null;
-  return new Date(`${t.reminderDate}T${t.reminderTime || '09:00'}:00`).getTime();
+  if (!hasValidReminder(t) || !isValidDateStr(t.reminderDate)) return null;
+  const safeTime = isValidTimeStr(t.reminderTime) ? t.reminderTime : '09:00';
+  const ms = new Date(`${t.reminderDate}T${safeTime}:00`).getTime();
+  return Number.isNaN(ms) ? null : ms;
 }
 
 export function parseEffectiveScheduleTimestamp(
@@ -236,19 +291,23 @@ export function formatDisplayDate(
   tStr?: string | null,
   fallback = 'Tanpa Deadline'
 ): string {
-  if (!dStr) return fallback;
-  const f = new Date(`${dStr}T00:00:00`).toLocaleDateString('id-ID', {
+  if (!isValidDateStr(dStr)) return fallback;
+  const parsed = new Date(`${dStr}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return fallback;
+  const f = parsed.toLocaleDateString('id-ID', {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
     year: 'numeric',
   });
-  return tStr ? `${f} · ${tStr}` : f;
+  return isValidTimeStr(tStr) ? `${f} · ${tStr}` : f;
 }
 
 export function formatShortDateTime(iso: string | null | undefined): string {
   if (!iso) return '';
-  return new Date(iso).toLocaleString('id-ID', {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '';
+  return dt.toLocaleString('id-ID', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -312,10 +371,11 @@ export function computeNextDueDate(
   customVal = 1,
   customUnit: CustomIntervalUnit | string = 'days'
 ): string | null {
-  if (!currentDateStr) return null;
+  if (!isValidDateStr(currentDateStr)) return null;
   const [y, m, d] = currentDateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
-  const n = Math.max(1, Number(customVal) || 1);
+  if (Number.isNaN(dt.getTime())) return null;
+  const n = Math.max(1, Math.min(3650, Number(customVal) || 1));
   const addMonths = (mAdd: number) => {
     dt.setDate(1);
     dt.setMonth(dt.getMonth() + mAdd);
@@ -466,6 +526,7 @@ export function getTaskDeadlineVisualState(
 
   const nowMs = Date.now();
   const targetMs = new Date(`${sched.date}T${sched.time}:00`).getTime();
+  if (Number.isNaN(targetMs)) return 'normal';
   if (sched.mode === 'deadline' && nowMs > targetMs) return 'overdue';
 
   const todayStr = toDateStr(new Date());
@@ -474,7 +535,7 @@ export function getTaskDeadlineVisualState(
       const [y, m, d] = sched.date.split('-').map(Number);
       const td = new Date(y, m - 1, d);
       td.setDate(td.getDate() - tr.daysCount);
-      if (todayStr >= toDateStr(td)) return 'in_notif';
+      if (!Number.isNaN(td.getTime()) && todayStr >= toDateStr(td)) return 'in_notif';
     } else if (nowMs >= targetMs - tr.leadMs) {
       return 'in_notif';
     }

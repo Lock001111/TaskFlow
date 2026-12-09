@@ -3,7 +3,7 @@ import type {
   GoogleCalendarInfo,
   TaskItem,
 } from '../types/taskflow';
-import { hasValidDeadline, toDateStr } from './utils';
+import { hasValidDeadline, isSafeHttpUrl, isValidDateStr, isValidTimeStr, toDateStr } from './utils';
 
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
 
@@ -33,16 +33,18 @@ function parseGoogleDateTime(dtObj: { date?: string; dateTime?: string } | undef
   if (!dtObj) {
     return { date: toDateStr(new Date()), time: null, isAllDay: true };
   }
-  if (dtObj.date) {
+  if (dtObj.date && isValidDateStr(dtObj.date)) {
     return { date: dtObj.date, time: null, isAllDay: true };
   }
   if (dtObj.dateTime) {
     const d = new Date(dtObj.dateTime);
-    return {
-      date: toDateStr(d),
-      time: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`,
-      isAllDay: false,
-    };
+    if (!Number.isNaN(d.getTime())) {
+      return {
+        date: toDateStr(d),
+        time: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`,
+        isAllDay: false,
+      };
+    }
   }
   return { date: toDateStr(new Date()), time: null, isAllDay: true };
 }
@@ -87,7 +89,7 @@ export async function fetchCalendarEventsForMonth(
           summary: String(ev.summary || '(Tanpa Judul)'),
           description: ev.description ? String(ev.description) : undefined,
           location: ev.location ? String(ev.location) : undefined,
-          htmlLink: ev.htmlLink ? String(ev.htmlLink) : undefined,
+          htmlLink: isSafeHttpUrl(ev.htmlLink) ? ev.htmlLink : undefined,
           updated: ev.updated ? String(ev.updated) : undefined,
           startDate: startParsed.date,
           startTime: startParsed.time,
@@ -114,19 +116,22 @@ export function resolveTargetCalendarForTask(
 }
 
 function buildEventPayloadFromTask(task: TaskItem) {
-  const date =
+  const rawDate =
     hasValidDeadline(task) && task.dueDate
       ? task.dueDate
       : task.hasReminder && task.reminderDate
       ? task.reminderDate
       : toDateStr(new Date());
-  const time =
+  const date = isValidDateStr(rawDate) ? rawDate : toDateStr(new Date());
+  const rawTime =
     hasValidDeadline(task) && task.dueTime
       ? task.dueTime
       : task.hasReminder && task.reminderTime
       ? task.reminderTime
       : '09:00';
-  const startDt = new Date(`${date}T${time}:00`);
+  const time = isValidTimeStr(rawTime) ? rawTime : '09:00';
+  const parsedStart = new Date(`${date}T${time}:00`);
+  const startDt = Number.isNaN(parsedStart.getTime()) ? new Date() : parsedStart;
   const endDt = new Date(startDt.getTime() + 60 * 60 * 1000);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
 
@@ -225,7 +230,10 @@ export async function createStandaloneCalendarEvent(
     durationMinutes: number;
   }
 ): Promise<{ eventId: string }> {
-  const startDt = new Date(`${payload.date}T${payload.startTime || '09:00'}:00`);
+  const safeDate = isValidDateStr(payload.date) ? payload.date : toDateStr(new Date());
+  const safeTime = isValidTimeStr(payload.startTime) ? payload.startTime : '09:00';
+  const parsedStart = new Date(`${safeDate}T${safeTime}:00`);
+  const startDt = Number.isNaN(parsedStart.getTime()) ? new Date() : parsedStart;
   const endDt = new Date(startDt.getTime() + Math.max(15, payload.durationMinutes) * 60000);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
 

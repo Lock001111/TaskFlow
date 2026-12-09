@@ -33,6 +33,10 @@ export const MAX_CATEGORY_LEN = 80;
 export const MAX_SUBTASKS = 100;
 export const MAX_TAGS = 20;
 export const MAX_TAG_LEN = 40;
+export const MAX_TASK_TEMPLATES = 30;
+export const MAX_NOTIF_TEMPLATES = 40;
+export const MAX_CATEGORIES = 50;
+export const MAX_QUICK_PRESETS = 40;
 
 export interface SubtaskItem {
   id: string;
@@ -201,6 +205,7 @@ export interface WorkspaceSettings {
 export interface PersistedAppPayload {
   appVersion: string;
   exportedAt: string;
+  lastOwnerUid?: string | null;
   tasks: TaskItem[];
   trashedTasks?: TrashedTaskItem[];
   completedHistory: CompletedHistoryItem[];

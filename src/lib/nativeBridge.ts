@@ -1,5 +1,5 @@
 import type { Priority, TaskItem } from '../types/taskflow';
-import { hasValidDeadline, hasValidReminder, parseDueTimestamp, toDateStr } from './utils';
+import { hasValidDeadline, hasValidReminder, parseDueTimestamp, toDateStr, uid } from './utils';
 
 export type AppRuntimeMode = 'capacitor-native' | 'pwa-standalone' | 'pwa-browser';
 
@@ -40,6 +40,7 @@ interface CapacitorLikeWindow extends Window {
     Plugins?: {
       Preferences?: {
         set?: (opts: { key: string; value: string }) => Promise<void>;
+        remove?: (opts: { key: string }) => Promise<void>;
       };
     };
   };
@@ -162,7 +163,11 @@ export function getStoredWidgetSnapshot(): WidgetFocusSnapshot | null {
   try {
     const raw = localStorage.getItem(WIDGET_SNAPSHOT_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as WidgetFocusSnapshot;
+    const parsed = JSON.parse(raw) as Partial<WidgetFocusSnapshot>;
+    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1 || !Array.isArray(parsed.topTasks)) {
+      return null;
+    }
+    return parsed as WidgetFocusSnapshot;
   } catch {
     return null;
   }
@@ -175,9 +180,10 @@ export function enqueueNativeQuickCapture(
   if (typeof window === 'undefined' || !rawText.trim()) return;
   try {
     const existingRaw = localStorage.getItem(QUICK_QUEUE_KEY);
-    const list: NativeQuickCaptureItem[] = existingRaw ? JSON.parse(existingRaw) : [];
+    const parsedExisting = existingRaw ? (JSON.parse(existingRaw) as unknown) : [];
+    const list: NativeQuickCaptureItem[] = Array.isArray(parsedExisting) ? parsedExisting : [];
     list.push({
-      id: `nqc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: uid('nqc'),
       rawText: rawText.trim().slice(0, 300),
       receivedAt: new Date().toISOString(),
       source,
@@ -195,8 +201,28 @@ export function consumePendingNativeQuickAdds(): NativeQuickCaptureItem[] {
   try {
     const raw = localStorage.getItem(QUICK_QUEUE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as NativeQuickCaptureItem[];
-      if (Array.isArray(parsed)) collected.push(...parsed);
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (
+            item &&
+            typeof item === 'object' &&
+            typeof (item as NativeQuickCaptureItem).rawText === 'string' &&
+            (item as NativeQuickCaptureItem).rawText.trim()
+          ) {
+            const it = item as NativeQuickCaptureItem;
+            collected.push({
+              id: typeof it.id === 'string' && it.id ? it.id.slice(0, 64) : uid('nqc'),
+              rawText: it.rawText.trim().slice(0, 300),
+              receivedAt: typeof it.receivedAt === 'string' ? it.receivedAt : new Date().toISOString(),
+              source:
+                it.source === 'widget' || it.source === 'share-target' || it.source === 'deep-link'
+                  ? it.source
+                  : 'deep-link',
+            });
+          }
+        }
+      }
       localStorage.removeItem(QUICK_QUEUE_KEY);
     }
   } catch {
@@ -208,7 +234,7 @@ export function consumePendingNativeQuickAdds(): NativeQuickCaptureItem[] {
     const qcParam = params.get('quickcapture') || params.get('text') || params.get('title');
     if (qcParam && qcParam.trim()) {
       collected.push({
-        id: `url_${Date.now()}`,
+        id: uid('url'),
         rawText: qcParam.trim().slice(0, 300),
         receivedAt: new Date().toISOString(),
         source: params.get('quickcapture') ? 'deep-link' : 'share-target',
@@ -225,6 +251,32 @@ export function consumePendingNativeQuickAdds(): NativeQuickCaptureItem[] {
   }
 
   return collected;
+}
+
+export function clearNativeBridgeData(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(WIDGET_SNAPSHOT_KEY);
+    localStorage.removeItem(QUICK_QUEUE_KEY);
+  } catch {
+    // Ignore storage removal errors
+  }
+  const w = window as CapacitorLikeWindow;
+  try {
+    w.AndroidBridge?.updateWidgetSnapshot?.('');
+  } catch {
+    // Optional bridge
+  }
+  try {
+    const prefs = w.Capacitor?.Plugins?.Preferences;
+    if (prefs?.remove) {
+      void prefs.remove({ key: WIDGET_SNAPSHOT_KEY });
+    } else if (prefs?.set) {
+      void prefs.set({ key: WIDGET_SNAPSHOT_KEY, value: '' });
+    }
+  } catch {
+    // Optional Capacitor Preferences plugin
+  }
 }
 
 export function registerNativeBridgeGlobals(): void {
