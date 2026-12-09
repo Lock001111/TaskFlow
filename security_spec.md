@@ -1,13 +1,13 @@
 # Security Specification: TaskFlow Pro Firestore Rules
 
 ## 1. Data Invariants
-1. Every document under `/users/{userId}` and its subcollections (`tasks`, `completedHistory`, `activityLogs`, `pushDevices`) belongs strictly to the authenticated, email-verified user matching `userId == request.auth.uid` and `ownerId == request.auth.uid`.
-2. A subcollection document (`tasks`, `completedHistory`, `activityLogs`, `pushDevices`) cannot be created or updated unless the parent `/users/{userId}` workspace document exists and is owned by `request.auth.uid`.
+1. Every document under `/users/{userId}` and its subcollections (`tasks`, `trashedTasks`, `completedHistory`, `archivedHistory`, `activityLogs`, `pushDevices`) belongs strictly to the authenticated, email-verified user matching `userId == request.auth.uid` and `ownerId == request.auth.uid`.
+2. A subcollection document (`tasks`, `trashedTasks`, `completedHistory`, `archivedHistory`, `activityLogs`, `pushDevices`) cannot be created or updated unless the parent `/users/{userId}` workspace document exists and is owned by `request.auth.uid`.
 3. `createdAt` and `ownerId` are immutable once created, and timestamps (`createdAt`, `updatedAt`) must strictly equal `request.time`.
 4. All document IDs (`userId`, `taskId`, `historyId`, `logId`) must match `^[a-zA-Z0-9_\-]+$` and be at most 128 characters.
 5. No shadow/ghost keys are permitted on create (`hasOnly`) or update (`affectedKeys().hasOnly()`).
 6. List queries enforce `resource.data.ownerId == request.auth.uid` without `get()`/`exists()` inside `allow list`.
-7. Completed history entries and activity logs are append-only/deletable by owner and cannot be mutated after creation.
+7. Completed history, archived history, trashed tasks, and activity logs are immutable/append-only or deletable by owner (restore/unarchive/purge) and cannot be modified in place after creation.
 8. Task hashtags (`tags`) are bounded to at most 20 string entries, `quickAddPresets` to at most 40 entries, and reminder-only schedules (`hasReminder`, `reminderDate`, `reminderTime`) obey the same length and key allowlists as deadlines.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads

@@ -39,6 +39,10 @@ import {
   hasValidDeadline,
   hasValidReminder,
 } from '../lib/utils';
+import {
+  detectAppRuntimeMode,
+  getStoredWidgetSnapshot,
+} from '../lib/nativeBridge';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -104,6 +108,9 @@ interface SettingsViewProps {
   onDeleteInternalBackup: (id: string) => void;
   onImportJsonBackup: (file: File) => void;
   onEditTask?: (taskId: string) => void;
+  trashedCount?: number;
+  onOpenTrash?: () => void;
+  onRunAutoArchiveNow?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -154,6 +161,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDeleteInternalBackup,
   onImportJsonBackup,
   onEditTask,
+  trashedCount = 0,
+  onOpenTrash,
+  onRunAutoArchiveNow,
 }) => {
   const [newCatName, setNewCatName] = useState('');
   const [newCatColor, setNewCatColor] = useState('#4f46e5');
@@ -294,6 +304,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <PWAInstallButton variant="settings" />
               </div>
             </div>
+
+            {/* Native Companion & Android Widget Bridge Readiness */}
+            {(() => {
+              const runtimeMode = detectAppRuntimeMode();
+              const snap = getStoredWidgetSnapshot();
+              return (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                        <Smartphone className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                        Kesiapan Native Companion & Widget Android
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        Bridge snapshot fokus harian & antrean quick-capture sudah aktif agar siap dibungkus ke aplikasi native (Capacitor/Android Widget) di masa mendatang.
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                      Mode:{' '}
+                      {runtimeMode === 'capacitor-native'
+                        ? 'Native Container'
+                        : runtimeMode === 'pwa-standalone'
+                        ? 'PWA Standalone'
+                        : 'PWA Browser'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                      <div className="text-[11px] text-slate-500">Fokus Hari Ini</div>
+                      <div className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                        {snap ? snap.todayActiveCount : 0} tugas
+                      </div>
+                    </div>
+                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                      <div className="text-[11px] text-slate-500">Terlambat</div>
+                      <div className="font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                        {snap ? snap.overdueCount : 0} tugas
+                      </div>
+                    </div>
+                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                      <div className="text-[11px] text-slate-500">Inbox Cepat</div>
+                      <div className="font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                        {snap ? snap.inboxPendingCount : 0} tugas
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -379,6 +438,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           </label>
                         );
                       })}
+                    </div>
+                  </div>
+
+                  {/* Two-Way Sync & Per-Category Calendar Mapping */}
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-3">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={settings.twoWayCalendarSync !== false}
+                        onChange={(e) =>
+                          onUpdateSettings({ twoWayCalendarSync: e.target.checked })
+                        }
+                        className="rounded border-slate-300 text-indigo-600"
+                      />
+                      <span>
+                        Aktifkan mode perbandingan sinkronisasi 2 arah (deteksi perubahan tanggal/judul dari Google Calendar)
+                      </span>
+                    </label>
+
+                    <div className="space-y-2">
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Pemetaan Kalender Target per Kategori (Opsional):
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {settings.categories.map((cat) => (
+                          <div
+                            key={cat.id}
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                          >
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100 truncate">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: cat.color }}
+                              />
+                              {cat.name}
+                            </span>
+                            <select
+                              value={settings.categoryCalendarMap?.[cat.name] || ''}
+                              onChange={(e) => {
+                                const nextMap = { ...(settings.categoryCalendarMap || {}) };
+                                if (e.target.value) nextMap[cat.name] = e.target.value;
+                                else delete nextMap[cat.name];
+                                onUpdateSettings({ categoryCalendarMap: nextMap });
+                              }}
+                              className="max-w-[170px] px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
+                            >
+                              <option value="">Default Target</option>
+                              {calendars
+                                .filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer')
+                                .map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.summary}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1382,6 +1499,51 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }}
                   />
                 </label>
+              </div>
+            </div>
+
+            {/* Auto-Archive & Trash Shortcut */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1 flex-1 min-w-[220px]">
+                <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Pengarsipan Otomatis Riwayat & Tempat Sampah
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pindahkan riwayat selesai yang sudah lama ke tab Arsip agar aplikasi tetap ringan.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={settings.autoArchiveDays ?? 180}
+                  onChange={(e) =>
+                    onUpdateSettings({ autoArchiveDays: Number(e.target.value) })
+                  }
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  <option value={0}>Arsip Otomatis: Nonaktif</option>
+                  <option value={90}>Arsipkan &gt; 90 Hari</option>
+                  <option value={180}>Arsipkan &gt; 180 Hari</option>
+                  <option value={365}>Arsipkan &gt; 365 Hari</option>
+                </select>
+                {onRunAutoArchiveNow && (
+                  <button
+                    type="button"
+                    onClick={onRunAutoArchiveNow}
+                    className="px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-semibold cursor-pointer"
+                  >
+                    Arsipkan Sekarang
+                  </button>
+                )}
+                {onOpenTrash && (
+                  <button
+                    type="button"
+                    onClick={onOpenTrash}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Tempat Sampah ({trashedCount})
+                  </button>
+                )}
               </div>
             </div>
 

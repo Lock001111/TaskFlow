@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -22,6 +23,7 @@ import {
   type ActivityLogItem,
   type CompletedHistoryItem,
   type TaskItem,
+  type TrashedTaskItem,
   type WorkspaceSettings,
 } from '../types/taskflow';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -65,11 +67,23 @@ function sanitizeTaskForCreate(task: TaskItem, userId: string) {
     cycleCount: Math.max(1, Math.min(100000, Math.round(task.cycleCount || 1))),
     googleCalendarEventId: (task.googleCalendarEventId || '').slice(0, 256),
     googleCalendarId: (task.googleCalendarId || '').slice(0, 256),
+    googleCalendarUpdatedAt: (task.googleCalendarUpdatedAt || '').slice(0, 40),
     completedAt: task.completedAt ? task.completedAt.slice(0, 40) : null,
     needsDetails: Boolean(task.needsDetails),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+}
+
+function sanitizeCategoryCalendarMap(map?: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!map || typeof map !== 'object') return out;
+  Object.entries(map).slice(0, 50).forEach(([k, v]) => {
+    if (k && typeof v === 'string' && v.trim()) {
+      out[k.slice(0, 80)] = v.trim().slice(0, 256);
+    }
+  });
+  return out;
 }
 
 function fromFirestoreTime(val: unknown, fallbackIso: string): string {
@@ -100,6 +114,11 @@ export async function ensureWorkspaceDoc(
         quickAddPresets: (settings.quickAddPresets || []).slice(0, 40),
         selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
         targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
+        categoryCalendarMap: sanitizeCategoryCalendarMap(settings.categoryCalendarMap),
+        twoWayCalendarSync: settings.twoWayCalendarSync !== false,
+        autoArchiveDays: Math.max(0, Math.min(3650, Math.round(settings.autoArchiveDays ?? 180))),
+        defaultTaskDensity: settings.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
+        defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
         pinnedHeaders: settings.pinnedHeaders || {
           myday: false,
           tasks: false,
@@ -136,6 +155,11 @@ export async function syncWorkspaceSettingsToCloud(
       quickAddPresets: (settings.quickAddPresets || []).slice(0, 40),
       selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
       targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
+      categoryCalendarMap: sanitizeCategoryCalendarMap(settings.categoryCalendarMap),
+      twoWayCalendarSync: settings.twoWayCalendarSync !== false,
+      autoArchiveDays: Math.max(0, Math.min(3650, Math.round(settings.autoArchiveDays ?? 180))),
+      defaultTaskDensity: settings.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
+      defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
       pinnedHeaders: settings.pinnedHeaders || {
         myday: false,
         tasks: false,
@@ -243,13 +267,15 @@ export async function updateTaskCalendarLinkInCloud(
   userId: string,
   taskId: string,
   googleCalendarEventId: string,
-  googleCalendarId: string
+  googleCalendarId: string,
+  googleCalendarUpdatedAt?: string
 ): Promise<void> {
   const path = `users/${userId}/tasks/${taskId}`;
   try {
     await updateDoc(doc(db, 'users', userId, 'tasks', taskId), {
       googleCalendarEventId: googleCalendarEventId.slice(0, 256),
       googleCalendarId: googleCalendarId.slice(0, 256),
+      googleCalendarUpdatedAt: (googleCalendarUpdatedAt || '').slice(0, 40),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -261,6 +287,49 @@ export async function deleteTaskFromCloud(userId: string, taskId: string): Promi
   const path = `users/${userId}/tasks/${taskId}`;
   try {
     await deleteDoc(doc(db, 'users', userId, 'tasks', taskId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function moveTaskToTrashInCloud(
+  userId: string,
+  trashed: TrashedTaskItem
+): Promise<void> {
+  const trashPath = `users/${userId}/trashedTasks/${trashed.id}`;
+  try {
+    await setDoc(doc(db, 'users', userId, 'trashedTasks', trashed.id), {
+      ...sanitizeTaskForCreate(trashed, userId),
+      deletedAt: (trashed.deletedAt || new Date().toISOString()).slice(0, 40),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, trashPath);
+  }
+  const taskPath = `users/${userId}/tasks/${trashed.id}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'tasks', trashed.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, taskPath);
+  }
+}
+
+export async function restoreTaskFromTrashInCloud(
+  userId: string,
+  task: TaskItem
+): Promise<void> {
+  await createTaskInCloud(userId, task);
+  const trashPath = `users/${userId}/trashedTasks/${task.id}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'trashedTasks', task.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, trashPath);
+  }
+}
+
+export async function deleteTrashedTaskFromCloud(userId: string, taskId: string): Promise<void> {
+  const path = `users/${userId}/trashedTasks/${taskId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'trashedTasks', taskId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -296,6 +365,63 @@ export async function addCompletedHistoryToCloud(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCompletedHistoryFromCloud(
+  userId: string,
+  historyId: string
+): Promise<void> {
+  const path = `users/${userId}/completedHistory/${historyId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'completedHistory', historyId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function addArchivedHistoryToCloud(
+  userId: string,
+  item: CompletedHistoryItem
+): Promise<void> {
+  const path = `users/${userId}/archivedHistory/${item.id}`;
+  try {
+    await setDoc(doc(db, 'users', userId, 'archivedHistory', item.id), {
+      id: item.id.slice(0, 128),
+      ownerId: userId,
+      taskId: item.taskId.slice(0, 128),
+      title: (item.title || '').slice(0, MAX_TITLE_LEN) || 'Tugas',
+      category: (item.category || 'Umum').slice(0, MAX_CATEGORY_LEN),
+      subcategory: (item.subcategory || '').slice(0, MAX_CATEGORY_LEN),
+      priority: item.priority || 'medium',
+      hasDeadline: Boolean(item.hasDeadline),
+      dueDate: item.dueDate ? item.dueDate.slice(0, 20) : null,
+      dueTime: item.dueTime ? item.dueTime.slice(0, 10) : null,
+      tags: sanitizeTagList(item.tags),
+      recurrence: (item.recurrence || 'none').slice(0, 20),
+      customIntervalValue: Math.max(1, Math.min(3650, Math.round(item.customIntervalValue || 1))),
+      customIntervalUnit: (item.customIntervalUnit || 'days').slice(0, 20),
+      cycleCount: Math.max(1, Math.min(100000, Math.round(item.cycleCount || 1))),
+      subtasksSummary: (item.subtasksSummary || '0/0').slice(0, 40),
+      subtasksSnapshot: (item.subtasksSnapshot || []).slice(0, MAX_SUBTASKS),
+      completedAt: item.completedAt.slice(0, 40),
+      wasOnTime: Boolean(item.wasOnTime),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteArchivedHistoryFromCloud(
+  userId: string,
+  historyId: string
+): Promise<void> {
+  const path = `users/${userId}/archivedHistory/${historyId}`;
+  try {
+    await deleteDoc(doc(db, 'users', userId, 'archivedHistory', historyId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
@@ -393,9 +519,82 @@ export async function migrateLocalDataToCloud(
 export interface CloudListenersCallbacks {
   onWorkspaceUpdate: (partial: Partial<WorkspaceSettings>) => void;
   onTasksUpdate: (tasks: TaskItem[]) => void;
+  onTrashUpdate?: (trashed: TrashedTaskItem[]) => void;
   onHistoryUpdate: (history: CompletedHistoryItem[]) => void;
+  onArchiveUpdate?: (archived: CompletedHistoryItem[]) => void;
   onLogsUpdate: (logs: ActivityLogItem[]) => void;
   onError: (err: unknown) => void;
+}
+
+function mapDocToTaskItem(id: string, d: Record<string, unknown>, nowIso: string): TaskItem {
+  return {
+    id,
+    ownerId: typeof d.ownerId === 'string' ? d.ownerId : undefined,
+    title: typeof d.title === 'string' ? d.title : '',
+    description: typeof d.description === 'string' ? d.description : '',
+    category: typeof d.category === 'string' ? d.category : 'Umum',
+    subcategory: typeof d.subcategory === 'string' ? d.subcategory : '',
+    priority: (d.priority as TaskItem['priority']) || 'medium',
+    hasDeadline: d.hasDeadline !== false,
+    dueDate: typeof d.dueDate === 'string' ? d.dueDate : null,
+    dueTime: typeof d.dueTime === 'string' ? d.dueTime : null,
+    hasReminder: Boolean(d.hasReminder),
+    reminderDate: typeof d.reminderDate === 'string' ? d.reminderDate : null,
+    reminderTime: typeof d.reminderTime === 'string' ? d.reminderTime : null,
+    tags: Array.isArray(d.tags) ? (d.tags as string[]) : [],
+    recurrence: (d.recurrence as TaskItem['recurrence']) || 'none',
+    customIntervalValue: typeof d.customIntervalValue === 'number' ? d.customIntervalValue : 1,
+    customIntervalUnit: (d.customIntervalUnit as TaskItem['customIntervalUnit']) || 'days',
+    autoRegenerate: d.autoRegenerate !== false,
+    resetSubtasksOnRepeat: d.resetSubtasksOnRepeat !== false,
+    notifyOffsets: Array.isArray(d.notifyOffsets) ? (d.notifyOffsets as string[]) : [],
+    customNotifs: Array.isArray(d.customNotifs) ? (d.customNotifs as TaskItem['customNotifs']) : [],
+    subtasks: Array.isArray(d.subtasks) ? (d.subtasks as TaskItem['subtasks']) : [],
+    status: d.status === 'completed' ? 'completed' : 'active',
+    cycleCount: typeof d.cycleCount === 'number' ? d.cycleCount : 1,
+    googleCalendarEventId:
+      typeof d.googleCalendarEventId === 'string' && d.googleCalendarEventId
+        ? d.googleCalendarEventId
+        : undefined,
+    googleCalendarId:
+      typeof d.googleCalendarId === 'string' && d.googleCalendarId
+        ? d.googleCalendarId
+        : undefined,
+    googleCalendarUpdatedAt:
+      typeof d.googleCalendarUpdatedAt === 'string' && d.googleCalendarUpdatedAt
+        ? d.googleCalendarUpdatedAt
+        : undefined,
+    needsDetails: Boolean(d.needsDetails),
+    completedAt: typeof d.completedAt === 'string' ? d.completedAt : null,
+    createdAt: fromFirestoreTime(d.createdAt, nowIso),
+    updatedAt: fromFirestoreTime(d.updatedAt, nowIso),
+  };
+}
+
+function mapDocToHistoryItem(id: string, d: Record<string, unknown>): CompletedHistoryItem {
+  return {
+    id,
+    ownerId: typeof d.ownerId === 'string' ? d.ownerId : undefined,
+    taskId: typeof d.taskId === 'string' ? d.taskId : '',
+    title: typeof d.title === 'string' ? d.title : '',
+    category: typeof d.category === 'string' ? d.category : 'Umum',
+    subcategory: typeof d.subcategory === 'string' ? d.subcategory : '',
+    priority: (d.priority as CompletedHistoryItem['priority']) || 'medium',
+    hasDeadline: Boolean(d.hasDeadline),
+    dueDate: typeof d.dueDate === 'string' ? d.dueDate : null,
+    dueTime: typeof d.dueTime === 'string' ? d.dueTime : null,
+    tags: Array.isArray(d.tags) ? (d.tags as string[]) : [],
+    recurrence: typeof d.recurrence === 'string' ? d.recurrence : 'none',
+    customIntervalValue: typeof d.customIntervalValue === 'number' ? d.customIntervalValue : 1,
+    customIntervalUnit: typeof d.customIntervalUnit === 'string' ? d.customIntervalUnit : 'days',
+    cycleCount: typeof d.cycleCount === 'number' ? d.cycleCount : 1,
+    subtasksSummary: typeof d.subtasksSummary === 'string' ? d.subtasksSummary : '0/0',
+    subtasksSnapshot: Array.isArray(d.subtasksSnapshot)
+      ? (d.subtasksSnapshot as CompletedHistoryItem['subtasksSnapshot'])
+      : [],
+    completedAt: typeof d.completedAt === 'string' ? d.completedAt : new Date().toISOString(),
+    wasOnTime: Boolean(d.wasOnTime),
+  };
 }
 
 export function subscribeToUserCloudData(
@@ -427,6 +626,22 @@ export function subscribeToUserCloudData(
             ? d.selectedCalendarIds
             : undefined,
           targetCalendarId: typeof d.targetCalendarId === 'string' ? d.targetCalendarId : undefined,
+          categoryCalendarMap:
+            d.categoryCalendarMap && typeof d.categoryCalendarMap === 'object'
+              ? (d.categoryCalendarMap as Record<string, string>)
+              : undefined,
+          twoWayCalendarSync:
+            typeof d.twoWayCalendarSync === 'boolean' ? d.twoWayCalendarSync : undefined,
+          autoArchiveDays:
+            typeof d.autoArchiveDays === 'number' ? d.autoArchiveDays : undefined,
+          defaultTaskDensity:
+            d.defaultTaskDensity === 'compact' || d.defaultTaskDensity === 'normal'
+              ? d.defaultTaskDensity
+              : undefined,
+          defaultTaskViewMode:
+            d.defaultTaskViewMode === 'kanban' || d.defaultTaskViewMode === 'list'
+              ? d.defaultTaskViewMode
+              : undefined,
           pinnedHeaders: d.pinnedHeaders || undefined,
           lastSyncAt: new Date().toISOString(),
         });
@@ -444,41 +659,9 @@ export function subscribeToUserCloudData(
       query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId)),
       (snap) => {
         const nowIso = new Date().toISOString();
-        const tasks: TaskItem[] = snap.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            ownerId: d.ownerId,
-            title: d.title || '',
-            description: d.description || '',
-            category: d.category || 'Umum',
-            subcategory: d.subcategory || '',
-            priority: d.priority || 'medium',
-            hasDeadline: d.hasDeadline !== false,
-            dueDate: d.dueDate ?? null,
-            dueTime: d.dueTime ?? null,
-            hasReminder: Boolean(d.hasReminder),
-            reminderDate: d.reminderDate ?? null,
-            reminderTime: d.reminderTime ?? null,
-            tags: Array.isArray(d.tags) ? d.tags : [],
-            recurrence: d.recurrence || 'none',
-            customIntervalValue: d.customIntervalValue || 1,
-            customIntervalUnit: d.customIntervalUnit || 'days',
-            autoRegenerate: d.autoRegenerate !== false,
-            resetSubtasksOnRepeat: d.resetSubtasksOnRepeat !== false,
-            notifyOffsets: Array.isArray(d.notifyOffsets) ? d.notifyOffsets : [],
-            customNotifs: Array.isArray(d.customNotifs) ? d.customNotifs : [],
-            subtasks: Array.isArray(d.subtasks) ? d.subtasks : [],
-            status: d.status === 'completed' ? 'completed' : 'active',
-            cycleCount: d.cycleCount || 1,
-            googleCalendarEventId: d.googleCalendarEventId || undefined,
-            googleCalendarId: d.googleCalendarId || undefined,
-            needsDetails: Boolean(d.needsDetails),
-            completedAt: d.completedAt ?? null,
-            createdAt: fromFirestoreTime(d.createdAt, nowIso),
-            updatedAt: fromFirestoreTime(d.updatedAt, nowIso),
-          };
-        });
+        const tasks: TaskItem[] = snap.docs.map((docSnap) =>
+          mapDocToTaskItem(docSnap.id, docSnap.data(), nowIso)
+        );
         tasks.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         callbacks.onTasksUpdate(tasks);
       },
@@ -489,39 +672,48 @@ export function subscribeToUserCloudData(
     )
   );
 
+  if (callbacks.onTrashUpdate) {
+    const trashPath = `users/${userId}/trashedTasks`;
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'users', userId, 'trashedTasks'),
+          where('ownerId', '==', userId),
+          limit(250)
+        ),
+        (snap) => {
+          const nowIso = new Date().toISOString();
+          const trashed: TrashedTaskItem[] = snap.docs.map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              ...mapDocToTaskItem(docSnap.id, d, nowIso),
+              deletedAt: typeof d.deletedAt === 'string' ? d.deletedAt : nowIso,
+            };
+          });
+          trashed.sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
+          callbacks.onTrashUpdate?.(trashed);
+        },
+        (err) => {
+          callbacks.onError(err);
+          handleFirestoreError(err, OperationType.LIST, trashPath);
+        }
+      )
+    );
+  }
+
   const histPath = `users/${userId}/completedHistory`;
   unsubs.push(
     onSnapshot(
       query(
         collection(db, 'users', userId, 'completedHistory'),
         where('ownerId', '==', userId),
-        orderBy('createdAt', 'desc')
+        orderBy('createdAt', 'desc'),
+        limit(500)
       ),
       (snap) => {
-        const items: CompletedHistoryItem[] = snap.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            ownerId: d.ownerId,
-            taskId: d.taskId,
-            title: d.title,
-            category: d.category || 'Umum',
-            subcategory: d.subcategory || '',
-            priority: d.priority || 'medium',
-            hasDeadline: Boolean(d.hasDeadline),
-            dueDate: d.dueDate ?? null,
-            dueTime: d.dueTime ?? null,
-            tags: Array.isArray(d.tags) ? d.tags : [],
-            recurrence: d.recurrence || 'none',
-            customIntervalValue: d.customIntervalValue || 1,
-            customIntervalUnit: d.customIntervalUnit || 'days',
-            cycleCount: d.cycleCount || 1,
-            subtasksSummary: d.subtasksSummary || '0/0',
-            subtasksSnapshot: Array.isArray(d.subtasksSnapshot) ? d.subtasksSnapshot : [],
-            completedAt: d.completedAt,
-            wasOnTime: Boolean(d.wasOnTime),
-          };
-        });
+        const items: CompletedHistoryItem[] = snap.docs.map((docSnap) =>
+          mapDocToHistoryItem(docSnap.id, docSnap.data())
+        );
         callbacks.onHistoryUpdate(items);
       },
       (err) => {
@@ -531,16 +723,41 @@ export function subscribeToUserCloudData(
     )
   );
 
+  if (callbacks.onArchiveUpdate) {
+    const archivePath = `users/${userId}/archivedHistory`;
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'users', userId, 'archivedHistory'),
+          where('ownerId', '==', userId),
+          orderBy('createdAt', 'desc'),
+          limit(500)
+        ),
+        (snap) => {
+          const items: CompletedHistoryItem[] = snap.docs.map((docSnap) =>
+            mapDocToHistoryItem(docSnap.id, docSnap.data())
+          );
+          callbacks.onArchiveUpdate?.(items);
+        },
+        (err) => {
+          callbacks.onError(err);
+          handleFirestoreError(err, OperationType.LIST, archivePath);
+        }
+      )
+    );
+  }
+
   const logsPath = `users/${userId}/activityLogs`;
   unsubs.push(
     onSnapshot(
       query(
         collection(db, 'users', userId, 'activityLogs'),
         where('ownerId', '==', userId),
-        orderBy('createdAt', 'desc')
+        orderBy('createdAt', 'desc'),
+        limit(300)
       ),
       (snap) => {
-        const logs: ActivityLogItem[] = snap.docs.slice(0, 300).map((docSnap) => {
+        const logs: ActivityLogItem[] = snap.docs.map((docSnap) => {
           const d = docSnap.data();
           return {
             id: docSnap.id,

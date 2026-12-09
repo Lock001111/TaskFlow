@@ -67,6 +67,8 @@ interface CalendarViewProps {
   }) => void;
   onRequestDeleteGoogleEvent: (event: GoogleCalendarEvent) => void;
   onImportGoogleEventAsTask: (event: GoogleCalendarEvent) => void;
+  onRescheduleTaskDate?: (taskId: string, targetDateStr: string, isReminder: boolean) => void;
+  onOpenTwoWaySync?: () => void;
 }
 
 interface DayTaskEntry {
@@ -102,6 +104,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onRequestCreateGoogleEvent,
   onRequestDeleteGoogleEvent,
   onImportGoogleEventAsTask,
+  onRescheduleTaskDate,
+  onOpenTwoWaySync,
 }) => {
   const [showAddEventForm, setShowAddEventForm] = useState(false);
   const [evSummary, setEvSummary] = useState('');
@@ -109,6 +113,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [evTime, setEvTime] = useState('09:00');
   const [evDuration, setEvDuration] = useState(60);
   const [evCalendarId, setEvCalendarId] = useState(targetCalendarId || 'primary');
+  const [dragOverDate, setDragOverDate] = useState<string | null>(null);
 
   useEffect(() => {
     setEvCalendarId(targetCalendarId || 'primary');
@@ -353,16 +358,29 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
         <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
           {isCalendarConnected ? (
-            <button
-              type="button"
-              onClick={onRefreshGoogleCalendar}
-              disabled={isLoadingCalendar}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingCalendar ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Sync Google Calendar</span>
-              <span className="sm:hidden">Sync GCal</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onRefreshGoogleCalendar}
+                disabled={isLoadingCalendar}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingCalendar ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Muat Ulang</span>
+                <span className="sm:hidden">GCal</span>
+              </button>
+              {onOpenTwoWaySync && (
+                <button
+                  type="button"
+                  onClick={onOpenTwoWaySync}
+                  disabled={isLoadingCalendar}
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Sync 2 Arah</span>
+                </button>
+              )}
+            </div>
           ) : (
             <GoogleSignInButton
               compact
@@ -434,8 +452,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 : '';
 
               return (
-                <button
-                  type="button"
+                <div
+                  role="button"
+                  tabIndex={0}
                   key={c.dateStr}
                   onClick={() => {
                     onSelectDate(c.dateStr);
@@ -443,8 +462,42 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       onClearCardFilter();
                     }
                   }}
+                  onKeyDown={(ev) => {
+                    if (ev.key === 'Enter' || ev.key === ' ') {
+                      ev.preventDefault();
+                      onSelectDate(c.dateStr);
+                      if (activeCardFilter !== 'none' && onClearCardFilter) {
+                        onClearCardFilter();
+                      }
+                    }
+                  }}
+                  onDragOver={(ev) => {
+                    if (!onRescheduleTaskDate) return;
+                    ev.preventDefault();
+                    ev.dataTransfer.dropEffect = 'move';
+                    if (dragOverDate !== c.dateStr) setDragOverDate(c.dateStr);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverDate === c.dateStr) setDragOverDate(null);
+                  }}
+                  onDrop={(ev) => {
+                    ev.preventDefault();
+                    setDragOverDate(null);
+                    if (!onRescheduleTaskDate) return;
+                    try {
+                      const raw = ev.dataTransfer.getData('text/plain');
+                      const parsed = JSON.parse(raw) as { taskId?: string; isReminder?: boolean };
+                      if (parsed.taskId) {
+                        onRescheduleTaskDate(parsed.taskId, c.dateStr, Boolean(parsed.isReminder));
+                      }
+                    } catch {
+                      // Ignore non-task drops
+                    }
+                  }}
                   className={`min-h-[54px] sm:min-h-[88px] rounded-lg border p-1 sm:p-1.5 flex flex-col gap-1 text-left transition-colors overflow-hidden cursor-pointer ${
-                    highlightClass
+                    dragOverDate === c.dateStr
+                      ? 'bg-indigo-100 dark:bg-indigo-950/80 border-indigo-600 ring-2 ring-indigo-500/50'
+                      : highlightClass
                       ? highlightClass
                       : isSel
                       ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-500'
@@ -508,12 +561,25 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     </div>
                   )}
 
-                  {/* Desktop Text Chips (>= sm) */}
+                  {/* Desktop Text Chips (>= sm) - Draggable */}
                   <div className="hidden sm:block w-full space-y-0.5">
                     {tEvts.slice(0, 2).map((e, idx) => (
                       <div
                         key={`${e.task.id}_${idx}`}
+                        draggable={!e.isProjected && Boolean(onRescheduleTaskDate)}
+                        onDragStart={(ev) => {
+                          if (e.isProjected) return;
+                          ev.stopPropagation();
+                          ev.dataTransfer.setData(
+                            'text/plain',
+                            JSON.stringify({ taskId: e.task.id, isReminder: e.isReminder })
+                          );
+                          ev.dataTransfer.effectAllowed = 'move';
+                        }}
+                        title={!e.isProjected && onRescheduleTaskDate ? 'Seret ke tanggal lain untuk mengubah jadwal' : undefined}
                         className={`text-[10px] font-semibold px-1 py-0.5 rounded truncate ${
+                          !e.isProjected && onRescheduleTaskDate ? 'cursor-grab active:cursor-grabbing' : ''
+                        } ${
                           e.isProjected
                             ? 'border border-dashed border-indigo-400 text-indigo-700 dark:text-indigo-300'
                             : e.isReminder
@@ -543,7 +609,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       </div>
                     )}
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>

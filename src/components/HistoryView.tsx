@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Archive,
   BarChart3,
   CheckCircle2,
+  Clock,
   Flame,
   Hash,
   Layers,
@@ -13,6 +16,7 @@ import type {
   ActivityLogItem,
   CategoryGroup,
   CompletedHistoryItem,
+  TaskItem,
 } from '../types/taskflow';
 import {
   addDays,
@@ -21,6 +25,8 @@ import {
   getCategoryColor,
   getPriorityMeta,
   getRecurrenceLabel,
+  hasValidDeadline,
+  hasValidReminder,
   toDateStr,
 } from '../lib/utils';
 
@@ -28,6 +34,9 @@ export type HistoryCardFilter = 'all' | 'ontime' | 'late' | 'last7';
 
 interface HistoryViewProps {
   completedHistory: CompletedHistoryItem[];
+  archivedHistory?: CompletedHistoryItem[];
+  activeTasks?: TaskItem[];
+  autoArchiveDays?: number;
   activityLogs: ActivityLogItem[];
   categories: CategoryGroup[];
   searchQuery: string;
@@ -36,10 +45,16 @@ interface HistoryViewProps {
   onResetCardFilter?: () => void;
   onTogglePin: () => void;
   onDuplicateFromHistory: (item: CompletedHistoryItem) => void;
+  onUnarchiveItem?: (id: string) => void;
+  onRunAutoArchiveNow?: () => void;
+  onOpenHashtagProgress?: () => void;
 }
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
   completedHistory,
+  archivedHistory = [],
+  activeTasks = [],
+  autoArchiveDays = 180,
   activityLogs,
   categories,
   searchQuery,
@@ -48,8 +63,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onResetCardFilter,
   onTogglePin,
   onDuplicateFromHistory,
+  onUnarchiveItem,
+  onRunAutoArchiveNow,
+  onOpenHashtagProgress,
 }) => {
-  const [activeTab, setActiveTab] = useState<'completed' | 'analytics' | 'logs'>('completed');
+  const [activeTab, setActiveTab] = useState<'completed' | 'analytics' | 'archive' | 'logs'>(
+    'completed'
+  );
   const [pageHist, setPageHist] = useState(1);
   const [pageLogs, setPageLogs] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -193,6 +213,108 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       }))
       .sort((a, b) => b.count - a.count);
 
+    const allHistory = [...completedHistory, ...archivedHistory];
+
+    // Productivity by weekday (Sen..Min) & time-of-day (Pagi/Siang/Sore/Malam)
+    const weekdayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+    const weekdayCounts = [0, 0, 0, 0, 0, 0, 0];
+    const timeSlotCounts = {
+      Pagi: 0, // 05-11
+      Siang: 0, // 11-15
+      Sore: 0, // 15-19
+      Malam: 0, // 19-05
+    };
+    const tagStatsMap: Record<
+      string,
+      { total: number; withDl: number; onTime: number }
+    > = {};
+
+    allHistory.forEach((h) => {
+      if (h.completedAt) {
+        const dt = new Date(h.completedAt);
+        if (!Number.isNaN(dt.getTime())) {
+          weekdayCounts[dt.getDay()] += 1;
+          const hr = dt.getHours();
+          if (hr >= 5 && hr < 11) timeSlotCounts.Pagi += 1;
+          else if (hr >= 11 && hr < 15) timeSlotCounts.Siang += 1;
+          else if (hr >= 15 && hr < 19) timeSlotCounts.Sore += 1;
+          else timeSlotCounts.Malam += 1;
+        }
+      }
+      (h.tags || []).forEach((tg) => {
+        const clean = tg.trim().toLowerCase();
+        if (!clean) return;
+        if (!tagStatsMap[clean]) tagStatsMap[clean] = { total: 0, withDl: 0, onTime: 0 };
+        tagStatsMap[clean].total += 1;
+        if (h.dueDate) {
+          tagStatsMap[clean].withDl += 1;
+          if (h.wasOnTime) tagStatsMap[clean].onTime += 1;
+        }
+      });
+    });
+
+    const weekdaySeries = [1, 2, 3, 4, 5, 6, 0].map((dayIdx) => ({
+      label: weekdayNames[dayIdx],
+      count: weekdayCounts[dayIdx],
+    }));
+    const maxWeekday = Math.max(1, ...weekdaySeries.map((w) => w.count));
+
+    const timeSlots = (Object.keys(timeSlotCounts) as (keyof typeof timeSlotCounts)[]).map(
+      (slot) => ({
+        label: slot,
+        count: timeSlotCounts[slot],
+      })
+    );
+    const maxTimeSlot = Math.max(1, ...timeSlots.map((s) => s.count));
+
+    const tagBreakdown = Object.entries(tagStatsMap)
+      .map(([tag, st]) => ({
+        tag,
+        total: st.total,
+        onTimePct: st.withDl > 0 ? Math.round((st.onTime / st.withDl) * 100) : 100,
+      }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 8);
+
+    // 14-day upcoming workload congestion
+    const upcomingDays: {
+      dateStr: string;
+      shortLabel: string;
+      fullLabel: string;
+      count: number;
+      isHeavy: boolean;
+    }[] = [];
+    const upcomingMap: Record<string, number> = {};
+    for (let i = 0; i < 14; i++) {
+      const d = addDays(today, i);
+      const ds = toDateStr(d);
+      upcomingMap[ds] = 0;
+      upcomingDays.push({
+        dateStr: ds,
+        shortLabel: i === 0 ? 'Hari Ini' : `${d.getDate()}/${d.getMonth() + 1}`,
+        fullLabel: d.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' }),
+        count: 0,
+        isHeavy: false,
+      });
+    }
+    activeTasks
+      .filter((t) => t.status === 'active')
+      .forEach((t) => {
+        const d = hasValidDeadline(t)
+          ? t.dueDate
+          : hasValidReminder(t)
+          ? t.reminderDate || null
+          : null;
+        if (d && upcomingMap[d] !== undefined) {
+          upcomingMap[d] += 1;
+        }
+      });
+    upcomingDays.forEach((u) => {
+      u.count = upcomingMap[u.dateStr] || 0;
+      u.isHeavy = u.count >= 4;
+    });
+    const heavyUpcomingDays = upcomingDays.filter((u) => u.isHeavy);
+
     return {
       totalCompleted: completedHistory.length,
       withDeadlineCount: withDeadline.length,
@@ -204,8 +326,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       maxDaily,
       categoryBreakdown,
       topCategory: categoryBreakdown[0] || null,
+      weekdaySeries,
+      maxWeekday,
+      timeSlots,
+      maxTimeSlot,
+      tagBreakdown,
+      upcomingDays,
+      heavyUpcomingDays,
     };
-  }, [completedHistory, categories]);
+  }, [completedHistory, archivedHistory, activeTasks, categories]);
 
   const activeDayDetail =
     analytics.days.find((d) => d.dateStr === selectedDay) ||
@@ -218,7 +347,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           pinned ? 'lg:sticky lg:top-16 z-20 shadow-md' : 'shadow-xs'
         }`}
       >
-        <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 flex-1 min-w-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 flex-1 min-w-0">
           <button
             type="button"
             onClick={() => setActiveTab('completed')}
@@ -243,6 +372,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           >
             <BarChart3 className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">Analitik</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('archive')}
+            className={`inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 rounded-md text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
+              activeTab === 'archive'
+                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <Archive className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Arsip ({archivedHistory.length})</span>
           </button>
           <button
             type="button"
@@ -729,6 +870,223 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               )}
             </div>
           </div>
+
+          {/* Deeper Analytics Row: Time/Weekday Patterns, Hashtags & 14-Day Workload Forecast */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {/* Productive Days & Time Slots */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-indigo-500" />
+                  Hari & Jam Produktif
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pola penyelesaian tugas berdasarkan hari & sesi waktu.
+                </p>
+              </div>
+              <div className="grid grid-cols-7 gap-1.5 items-end h-20 pt-2">
+                {analytics.weekdaySeries.map((w) => (
+                  <div key={w.label} className="flex flex-col items-center justify-end h-full gap-1">
+                    <span className="text-[9.5px] font-bold text-slate-500 tabular-nums">
+                      {w.count > 0 ? w.count : ''}
+                    </span>
+                    <div
+                      className="w-full max-w-[20px] rounded-t bg-indigo-500/80 dark:bg-indigo-500 transition-all"
+                      style={{
+                        height: `${Math.max(4, Math.round((w.count / analytics.maxWeekday) * 44))}px`,
+                      }}
+                    />
+                    <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                      {w.label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                {analytics.timeSlots.map((slot) => (
+                  <div key={slot.label} className="flex items-center gap-2 text-[11px] tabular-nums">
+                    <span className="w-12 font-semibold text-slate-600 dark:text-slate-300">
+                      {slot.label}
+                    </span>
+                    <div className="flex-1 h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-amber-500 rounded-full"
+                        style={{
+                          width: `${Math.round((slot.count / analytics.maxTimeSlot) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="w-6 text-right font-bold text-slate-500">{slot.count}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* #Hashtag Performance Breakdown */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Hash className="w-4 h-4 text-emerald-500" />
+                    Performa #Hashtag
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Top #tag selesai beserta rasio ketepatan waktunya.
+                  </p>
+                </div>
+                {onOpenHashtagProgress && (
+                  <button
+                    type="button"
+                    onClick={onOpenHashtagProgress}
+                    className="px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Progress
+                  </button>
+                )}
+              </div>
+              {analytics.tagBreakdown.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  Belum ada riwayat dengan #hashtag.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {analytics.tagBreakdown.map((tb) => (
+                    <div
+                      key={tb.tag}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-xs tabular-nums"
+                    >
+                      <span className="font-bold text-emerald-700 dark:text-emerald-300 truncate">
+                        #{tb.tag}
+                      </span>
+                      <span className="text-[11px] text-slate-600 dark:text-slate-300 shrink-0">
+                        <strong>{tb.total}</strong> selesai ·{' '}
+                        <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
+                          {tb.onTimePct}% tepat waktu
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 14-Day Upcoming Workload & Congestion Warning */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-500" />
+                  Kepadatan Beban 14 Hari Kedepan
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Deteksi hari padat (≥ 4 tugas terjadwal) agar jadwal tetap seimbang.
+                </p>
+              </div>
+              {analytics.heavyUpcomingDays.length > 0 ? (
+                <div className="p-2.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] text-amber-800 dark:text-amber-300 font-semibold">
+                  Peringatan: {analytics.heavyUpcomingDays.length} hari memiliki beban padat (
+                  {analytics.heavyUpcomingDays
+                    .slice(0, 3)
+                    .map((d) => `${d.fullLabel}: ${d.count}`)
+                    .join(', ')}
+                  ).
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/25 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                  Beban jadwal 14 hari ke depan terlihat merata dan aman.
+                </div>
+              )}
+              <div className="grid grid-cols-7 gap-1.5 pt-1">
+                {analytics.upcomingDays.map((u) => (
+                  <div
+                    key={u.dateStr}
+                    title={`${u.fullLabel}: ${u.count} tugas`}
+                    className={`rounded-lg border p-1.5 text-center tabular-nums ${
+                      u.isHeavy
+                        ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
+                        : u.count > 0
+                        ? 'border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/60 dark:bg-indigo-950/25 text-indigo-700 dark:text-indigo-300'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 text-slate-400'
+                    }`}
+                  >
+                    <div className="text-[9px] font-semibold truncate">{u.shortLabel}</div>
+                    <div className="text-xs font-extrabold">{u.count}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : activeTab === 'archive' ? (
+        <div className="space-y-3">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="text-slate-600 dark:text-slate-300">
+              <strong>Pengarsipan Otomatis:</strong>{' '}
+              {autoArchiveDays > 0
+                ? `Riwayat lebih dari ${autoArchiveDays} hari dipindahkan otomatis ke Arsip.`
+                : 'Nonaktif (semua riwayat tetap di Riwayat Selesai).'}
+            </div>
+            {onRunAutoArchiveNow && (
+              <button
+                type="button"
+                onClick={onRunAutoArchiveNow}
+                className="px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-semibold hover:bg-indigo-100 cursor-pointer"
+              >
+                Jalankan Arsip Sekarang
+              </button>
+            )}
+          </div>
+
+          {archivedHistory.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+              Belum ada riwayat tugas di arsip.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {archivedHistory
+                .filter(
+                  (h) =>
+                    !q ||
+                    h.title.toLowerCase().includes(q) ||
+                    (h.category || '').toLowerCase().includes(q)
+                )
+                .map((h) => (
+                  <div
+                    key={h.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {h.title}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        {h.category || 'Umum'}
+                        {h.subcategory ? ` / ${h.subcategory}` : ''} · Selesai{' '}
+                        {formatShortDateTime(h.completedAt)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onUnarchiveItem && (
+                        <button
+                          type="button"
+                          onClick={() => onUnarchiveItem(h.id)}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          Kembalikan ke Riwayat
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onDuplicateFromHistory(h)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Ulang
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-3">

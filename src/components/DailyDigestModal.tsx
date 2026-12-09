@@ -1,0 +1,335 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Calendar,
+  CheckSquare,
+  Sparkles,
+  SunMedium,
+  X,
+} from 'lucide-react';
+import type { CategoryGroup, TaskItem } from '../types/taskflow';
+import {
+  addDays,
+  formatDisplayDate,
+  getCategoryColor,
+  getPriorityMeta,
+  hasValidDeadline,
+  hasValidReminder,
+  parseDueTimestamp,
+  toDateStr,
+} from '../lib/utils';
+
+interface DailyDigestModalProps {
+  open: boolean;
+  onClose: () => void;
+  tasks: TaskItem[];
+  categories: CategoryGroup[];
+  onEditTask: (id: string) => void;
+  onSmartReschedule: (updates: { taskId: string; targetDate: string }[], label: string) => void;
+}
+
+export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
+  open,
+  onClose,
+  tasks,
+  categories,
+  onEditTask,
+  onSmartReschedule,
+}) => {
+  const todayStr = toDateStr(new Date());
+  const tomorrowStr = toDateStr(addDays(new Date(), 1));
+
+  const { overdueTasks, todayTasks, next7Count } = useMemo(() => {
+    const nowMs = Date.now();
+    const active = tasks.filter((t) => t.status === 'active');
+    const overdue: TaskItem[] = [];
+    const today: TaskItem[] = [];
+    const next7End = toDateStr(addDays(new Date(), 7));
+    let n7 = 0;
+
+    active.forEach((t) => {
+      const hasDl = hasValidDeadline(t);
+      const dueMs = parseDueTimestamp(t);
+      if (hasDl && dueMs !== null && dueMs < nowMs) {
+        overdue.push(t);
+      } else if (
+        (hasDl && t.dueDate === todayStr) ||
+        (hasValidReminder(t) && t.reminderDate === todayStr)
+      ) {
+        today.push(t);
+      }
+      const d = hasDl ? t.dueDate : hasValidReminder(t) ? t.reminderDate || null : null;
+      if (d && d >= todayStr && d <= next7End) n7 += 1;
+    });
+
+    return { overdueTasks: overdue, todayTasks: today, next7Count: n7 };
+  }, [tasks, todayStr, open]);
+
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      // Pre-select overdue tasks once when modal opens
+      setSelectedIds(overdueTasks.map((t) => t.id));
+    }
+    wasOpenRef.current = open;
+  }, [open, overdueTasks]);
+
+  if (!open) return null;
+
+  const allDigestTasks = [...overdueTasks, ...todayTasks];
+  const toggleId = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const applyFixedDate = (targetDate: string, label: string) => {
+    if (selectedIds.length === 0) return;
+    onSmartReschedule(
+      selectedIds.map((taskId) => ({ taskId, targetDate })),
+      label
+    );
+    onClose();
+  };
+
+  const applyBalancedSpread = () => {
+    if (selectedIds.length === 0) return;
+    // Count existing load across next 5 days excluding selected tasks
+    const selectedSet = new Set(selectedIds);
+    const candidateDays = [1, 2, 3, 4, 5].map((offset) => toDateStr(addDays(new Date(), offset)));
+    const loadMap = new Map<string, number>();
+    candidateDays.forEach((d) => loadMap.set(d, 0));
+
+    tasks
+      .filter((t) => t.status === 'active' && !selectedSet.has(t.id))
+      .forEach((t) => {
+        const d = hasValidDeadline(t) ? t.dueDate : t.hasReminder ? t.reminderDate || null : null;
+        if (d && loadMap.has(d)) {
+          loadMap.set(d, (loadMap.get(d) || 0) + 1);
+        }
+      });
+
+    const updates: { taskId: string; targetDate: string }[] = [];
+    selectedIds.forEach((taskId) => {
+      let bestDay = candidateDays[0];
+      let minLoad = Infinity;
+      for (const d of candidateDays) {
+        const c = loadMap.get(d) || 0;
+        if (c < minLoad) {
+          minLoad = c;
+          bestDay = d;
+        }
+      }
+      loadMap.set(bestDay, (loadMap.get(bestDay) || 0) + 1);
+      updates.push({ taskId, targetDate: bestDay });
+    });
+
+    onSmartReschedule(updates, 'Sebarkan otomatis ke hari ringan (5 hari)');
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+              <Sparkles className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                Ringkasan Harian & Smart Reschedule
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {formatDisplayDate(todayStr)} · Atur ulang tugas terlambat atau padat dengan cepat
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup"
+            className="p-2 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+          {/* Summary KPI Row */}
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-3">
+              <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                <SunMedium className="w-3.5 h-3.5" />
+                Hari Ini
+              </div>
+              <div className="text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+                {todayTasks.length}
+              </div>
+            </div>
+            <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 p-3">
+              <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Terlambat
+              </div>
+              <div className="text-xl font-bold text-rose-700 dark:text-rose-300 tabular-nums mt-0.5">
+                {overdueTasks.length}
+              </div>
+            </div>
+            <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/30 p-3">
+              <div className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                <Calendar className="w-3.5 h-3.5" />
+                7 Hari Depan
+              </div>
+              <div className="text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+                {next7Count}
+              </div>
+            </div>
+          </div>
+
+          {allDigestTasks.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20 p-6 text-center">
+              <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                Jadwal hari ini sangat rapi!
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Tidak ada tugas terlambat atau menumpuk yang perlu dijadwalkan ulang saat ini.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Pilih tugas untuk dijadwalkan ulang ({selectedIds.length} dipilih):
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(allDigestTasks.map((t) => t.id))}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Pilih Semua
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(overdueTasks.map((t) => t.id))}
+                    className="px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-800 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    Hanya Terlambat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Kosongkan
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 max-h-[34vh] overflow-y-auto pr-1">
+                {allDigestTasks.map((t) => {
+                  const isOver = overdueTasks.some((o) => o.id === t.id);
+                  const checked = selectedIds.includes(t.id);
+                  const prio = getPriorityMeta(t.priority);
+                  const catColor = getCategoryColor(categories, t.category);
+                  const schedDate = hasValidDeadline(t) ? t.dueDate : t.reminderDate || null;
+                  return (
+                    <div
+                      key={t.id}
+                      className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border transition-colors ${
+                        checked
+                          ? 'border-indigo-300 dark:border-indigo-700 bg-indigo-50/50 dark:bg-indigo-950/30'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                      }`}
+                    >
+                      <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleId(t.id)}
+                          className="rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: catColor }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {t.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
+                            <span>{t.category}</span>
+                            <span>·</span>
+                            <span className={isOver ? 'text-rose-600 dark:text-rose-400 font-semibold' : ''}>
+                              {isOver ? `Terlambat (${schedDate})` : `Hari Ini (${schedDate})`}
+                            </span>
+                          </div>
+                        </div>
+                      </label>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${prio.badgeClass}`}>
+                          {prio.label}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onEditTask(t.id);
+                          }}
+                          className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Smart Reschedule Action Bar */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <CheckSquare className="w-3.5 h-3.5 text-indigo-500" />
+                  Aksi Smart Reschedule ({selectedIds.length} tugas)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0}
+                    onClick={() => applyFixedDate(todayStr, 'Geser ke Hari Ini')}
+                    className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Semua ke Hari Ini
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0}
+                    onClick={() => applyFixedDate(tomorrowStr, 'Geser ke Besok')}
+                    className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Semua ke Besok
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedIds.length === 0}
+                    onClick={applyBalancedSpread}
+                    className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Sebarkan ke Hari Ringan
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

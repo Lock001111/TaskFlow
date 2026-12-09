@@ -1,12 +1,14 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
   BellRing,
   BookmarkPlus,
+  Calendar,
   CalendarCheck,
   CalendarPlus,
   Check,
   Clock,
+  GripVertical,
   Hash,
   Pencil,
   Repeat,
@@ -14,7 +16,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { CategoryGroup, NotificationTemplate, TaskItem } from '../types/taskflow';
+import type { CategoryGroup, NotificationTemplate, TaskDensity, TaskItem } from '../types/taskflow';
 import {
   formatDisplayDate,
   formatShortDateTime,
@@ -33,6 +35,11 @@ interface TaskCardProps {
   categories: CategoryGroup[];
   templates: NotificationTemplate[];
   isCalendarConnected: boolean;
+  density?: TaskDensity;
+  selectable?: boolean;
+  selected?: boolean;
+  draggableCard?: boolean;
+  onToggleSelect?: (id: string) => void;
   onToggleComplete: (id: string) => void;
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
@@ -42,6 +49,8 @@ interface TaskCardProps {
   onSyncCalendar: (task: TaskItem) => void;
   onSaveAsTemplate?: (task: TaskItem) => void;
   onTagClick?: (tag: string) => void;
+  onMoveToTomorrow?: (id: string) => void;
+  onDragStartCard?: (e: React.DragEvent, task: TaskItem) => void;
 }
 
 export const TaskCard: React.FC<TaskCardProps> = ({
@@ -49,6 +58,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   categories,
   templates,
   isCalendarConnected,
+  density = 'normal',
+  selectable = false,
+  selected = false,
+  draggableCard = false,
+  onToggleSelect,
   onToggleComplete,
   onEdit,
   onDelete,
@@ -58,8 +72,13 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   onSyncCalendar,
   onSaveAsTemplate,
   onTagClick,
+  onMoveToTomorrow,
+  onDragStartCard,
 }) => {
   const [quickSub, setQuickSub] = useState('');
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const touchRef = useRef<{ x: number; y: number; lock: 'h' | 'v' | null } | null>(null);
+
   const prio = getPriorityMeta(task.priority);
   const catColor = getCategoryColor(categories, task.category);
   const hasDl = hasValidDeadline(task);
@@ -76,6 +95,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     task.customIntervalUnit
   );
   const tags = task.tags || [];
+  const isCompact = density === 'compact';
 
   const cardSurfaceClass =
     task.status === 'completed'
@@ -103,300 +123,435 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       ? 'bg-amber-600 dark:bg-amber-600 border-amber-600 text-white'
       : 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300';
 
-  return (
-    <article
-      className={`rounded-xl border p-3 sm:p-4 transition-shadow hover:shadow-sm ${cardSurfaceClass}`}
-    >
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3">
-        {/* Left: Check + Content */}
-        <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => onToggleComplete(task.id)}
-            aria-label={task.status === 'completed' ? 'Aktifkan kembali' : 'Tandai selesai'}
-            className={`mt-0.5 w-6 h-6 sm:w-5.5 sm:h-5.5 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-              task.status === 'completed'
-                ? 'bg-emerald-600 border-emerald-600 text-white'
-                : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:border-indigo-500'
-            }`}
-          >
-            {task.status === 'completed' && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-          </button>
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (task.status !== 'active' || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchRef.current = { x: t.clientX, y: t.clientY, lock: null };
+  };
 
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-              <h3
-                className={`text-[14.5px] sm:text-[15px] font-bold break-words leading-snug ${
-                  task.status === 'completed'
-                    ? 'line-through text-slate-500 dark:text-slate-400'
-                    : 'text-slate-900 dark:text-slate-100'
-                }`}
-              >
-                {task.title}
-              </h3>
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!touchRef.current || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchRef.current.x;
+    const dy = t.clientY - touchRef.current.y;
+
+    if (!touchRef.current.lock) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+        touchRef.current.lock = 'v';
+        return;
+      }
+      if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+        touchRef.current.lock = 'h';
+      } else {
+        return;
+      }
+    }
+
+    if (touchRef.current.lock === 'h') {
+      const maxLeft = onMoveToTomorrow ? -105 : 0;
+      const clamped = Math.max(maxLeft, Math.min(105, dx));
+      setSwipeOffset(clamped);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (touchRef.current?.lock === 'h') {
+      if (swipeOffset >= 72) {
+        onToggleComplete(task.id);
+      } else if (swipeOffset <= -72 && onMoveToTomorrow) {
+        onMoveToTomorrow(task.id);
+      }
+    }
+    touchRef.current = null;
+    setSwipeOffset(0);
+  };
+
+  return (
+    <div className="relative overflow-hidden rounded-xl">
+      {/* Mobile Swipe Reveal Layer */}
+      {Math.abs(swipeOffset) > 12 && (
+        <div
+          className={`absolute inset-0 flex items-center justify-between px-4 text-xs font-bold text-white rounded-xl pointer-events-none ${
+            swipeOffset > 0 ? 'bg-emerald-600' : 'bg-indigo-600'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Check className="w-4 h-4" />
+            Tandai Selesai
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            Geser ke Besok
+            <Calendar className="w-4 h-4" />
+          </span>
+        </div>
+      )}
+
+      <article
+        draggable={draggableCard}
+        onDragStart={
+          draggableCard && onDragStartCard
+            ? (e) => onDragStartCard(e, task)
+            : undefined
+        }
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        style={
+          swipeOffset !== 0
+            ? { transform: `translateX(${swipeOffset}px)`, transition: 'none' }
+            : { transform: 'translateX(0)', transition: 'transform 180ms ease-out' }
+        }
+        className={`relative rounded-xl border transition-shadow hover:shadow-sm ${cardSurfaceClass} ${
+          selected ? 'ring-2 ring-indigo-500/50 border-indigo-400 dark:border-indigo-600' : ''
+        } ${isCompact ? 'p-2.5 sm:px-3.5 sm:py-2.5' : 'p-3 sm:p-4'}`}
+      >
+        <div
+          className={`flex flex-col sm:flex-row sm:items-start justify-between ${
+            isCompact ? 'gap-2' : 'gap-2.5 sm:gap-3'
+          }`}
+        >
+          {/* Left: Select + Drag + Check + Content */}
+          <div className="flex items-start gap-2 sm:gap-2.5 min-w-0 flex-1">
+            {draggableCard && (
               <span
-                className={`inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-md border text-[10.5px] sm:text-[11px] font-semibold whitespace-nowrap ${prio.badgeClass}`}
+                className="hidden sm:inline-flex mt-1 text-slate-300 dark:text-slate-600 cursor-grab active:cursor-grabbing shrink-0"
+                title="Seret tugas"
               >
-                {prio.label}
+                <GripVertical className="w-4 h-4" />
               </span>
-              {visualState === 'in_notif' && task.status === 'active' && (
-                <span
-                  className={`inline-flex items-center gap-1 text-[10.5px] sm:text-[11px] font-semibold ${
-                    hasRem
-                      ? 'text-teal-700 dark:text-teal-300'
-                      : 'text-amber-700 dark:text-amber-300'
+            )}
+
+            {selectable && onToggleSelect && (
+              <input
+                type="checkbox"
+                checked={selected}
+                onChange={() => onToggleSelect(task.id)}
+                aria-label={`Pilih ${task.title}`}
+                className="mt-1 w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+              />
+            )}
+
+            <button
+              type="button"
+              onClick={() => onToggleComplete(task.id)}
+              aria-label={task.status === 'completed' ? 'Aktifkan kembali' : 'Tandai selesai'}
+              className={`mt-0.5 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                isCompact ? 'w-5 h-5' : 'w-6 h-6 sm:w-5.5 sm:h-5.5'
+              } ${
+                task.status === 'completed'
+                  ? 'bg-emerald-600 border-emerald-600 text-white'
+                  : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:border-indigo-500'
+              }`}
+            >
+              {task.status === 'completed' && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+            </button>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                <h3
+                  className={`font-bold break-words leading-snug ${
+                    isCompact ? 'text-[13.5px]' : 'text-[14.5px] sm:text-[15px]'
+                  } ${
+                    task.status === 'completed'
+                      ? 'line-through text-slate-500 dark:text-slate-400'
+                      : 'text-slate-900 dark:text-slate-100'
                   }`}
                 >
-                  {hasRem ? <BellRing className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                  Masuk Jadwal Pengingat
+                  {task.title}
+                </h3>
+                <span
+                  className={`inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-md border text-[10.5px] sm:text-[11px] font-semibold whitespace-nowrap ${prio.badgeClass}`}
+                >
+                  {prio.label}
                 </span>
+                {!isCompact && visualState === 'in_notif' && task.status === 'active' && (
+                  <span
+                    className={`inline-flex items-center gap-1 text-[10.5px] sm:text-[11px] font-semibold ${
+                      hasRem
+                        ? 'text-teal-700 dark:text-teal-300'
+                        : 'text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {hasRem ? <BellRing className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                    Masuk Jadwal Pengingat
+                  </span>
+                )}
+                {!isCompact && visualState === 'overdue' && task.status === 'active' && (
+                  <span className="inline-flex items-center gap-1 text-[10.5px] sm:text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                    <AlertTriangle className="w-3 h-3" />
+                    Mendesak / Terlambat
+                  </span>
+                )}
+                {task.needsDetails && task.status === 'active' && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(task.id)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    Input Cepat · Lengkapi
+                  </button>
+                )}
+              </div>
+
+              {task.description && (
+                <p
+                  className={`mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed ${
+                    isCompact ? 'line-clamp-1' : 'whitespace-pre-line'
+                  }`}
+                >
+                  {task.description}
+                </p>
               )}
-              {visualState === 'overdue' && task.status === 'active' && (
-                <span className="inline-flex items-center gap-1 text-[10.5px] sm:text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                  <AlertTriangle className="w-3 h-3" />
-                  Mendesak / Terlambat
+
+              {/* Metadata Row */}
+              <div
+                className={`${
+                  isCompact ? 'mt-1' : 'mt-2'
+                } flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400`}
+              >
+                <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: catColor }}
+                  />
+                  {task.category || 'Umum'}
+                  {task.subcategory ? ` / ${task.subcategory}` : ''}
                 </span>
+
+                {hasSchedule && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1">
+                      {task.recurrence !== 'none' ? (
+                        <>
+                          <Repeat className="w-3 h-3" />
+                          <span>
+                            {recLabel} (Siklus #{task.cycleCount || 1})
+                          </span>
+                        </>
+                      ) : (
+                        <span>Sekali</span>
+                      )}
+                    </span>
+                  </>
+                )}
+
+                {!isCompact && hasSchedule && notifySummary && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>Pengingat: {notifySummary}</span>
+                  </>
+                )}
+
+                {isCompact && subs.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                      Subtask {doneCount}/{subs.length}
+                    </span>
+                  </>
+                )}
+
+                {task.googleCalendarEventId && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                      <CalendarCheck className="w-3.5 h-3.5" />
+                      {!isCompact && 'Tersinkron '}GCal
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {/* Cross-Category Hashtags */}
+              {tags.length > 0 && (
+                <div className={`${isCompact ? 'mt-1' : 'mt-2'} flex flex-wrap items-center gap-1.5`}>
+                  {tags.map((tg) => (
+                    <button
+                      key={tg}
+                      type="button"
+                      onClick={() => onTagClick && onTagClick(tg)}
+                      title={onTagClick ? `Filter semua tugas dengan #${tg}` : `#${tg}`}
+                      className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 ${
+                        onTagClick ? 'hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer' : ''
+                      }`}
+                    >
+                      <Hash className="w-2.5 h-2.5 shrink-0" />
+                      <span>{tg}</span>
+                    </button>
+                  ))}
+                </div>
               )}
-              {task.needsDetails && task.status === 'active' && (
+            </div>
+          </div>
+
+          {/* Right: Schedule Spotlight + Actions */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-2 shrink-0 pt-1 sm:pt-0">
+            <div
+              className={`rounded-lg border text-left sm:text-right flex-1 sm:flex-initial tabular-nums ${spotlightClass} ${
+                isCompact
+                  ? 'px-2.5 py-1 min-w-[130px] sm:min-w-[152px]'
+                  : 'px-2.5 sm:px-3 py-1.5 min-w-[140px] sm:min-w-[168px]'
+              }`}
+            >
+              <div className="text-[10px] sm:text-[10.5px] font-bold tracking-wide flex items-center sm:justify-end gap-1">
+                {hasRem && <BellRing className="w-3 h-3 shrink-0" />}
+                <span>{getDeadlineCountdownLabel(task)}</span>
+              </div>
+              <div className="text-[11.5px] sm:text-xs font-bold mt-0.5">
+                {hasDl
+                  ? formatDisplayDate(task.dueDate, task.dueTime)
+                  : hasRem
+                  ? `${formatDisplayDate(task.reminderDate, task.reminderTime)} · Tanpa Deadline`
+                  : 'Fleksibel'}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {isCalendarConnected && hasDl && (
+                <button
+                  type="button"
+                  onClick={() => onSyncCalendar(task)}
+                  title={
+                    task.googleCalendarEventId
+                      ? 'Perbarui di Google Calendar'
+                      : 'Kirim ke Google Calendar'
+                  }
+                  className={`rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center justify-center ${
+                    isCompact ? 'p-1.5 min-w-[32px] min-h-[32px]' : 'p-2 min-w-[38px] min-h-[38px]'
+                  }`}
+                >
+                  {task.googleCalendarEventId ? (
+                    <CalendarCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <CalendarPlus className="w-4 h-4" />
+                  )}
+                </button>
+              )}
+              {task.status === 'active' && (
                 <button
                   type="button"
                   onClick={() => onEdit(task.id)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
+                  title="Edit tugas"
+                  className={`rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center justify-center ${
+                    isCompact ? 'p-1.5 min-w-[32px] min-h-[32px]' : 'p-2 min-w-[38px] min-h-[38px]'
+                  }`}
                 >
-                  <Sparkles className="w-3 h-3" />
-                  Input Cepat · Lengkapi
+                  <Pencil className="w-4 h-4" />
                 </button>
               )}
-            </div>
-
-            {task.description && (
-              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed">
-                {task.description}
-              </p>
-            )}
-
-            {/* Metadata Row */}
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-              <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
-                <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ backgroundColor: catColor }}
-                />
-                {task.category || 'Umum'}
-                {task.subcategory ? ` / ${task.subcategory}` : ''}
-              </span>
-
-              {hasSchedule && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1">
-                    {task.recurrence !== 'none' ? (
-                      <>
-                        <Repeat className="w-3 h-3" />
-                        <span>
-                          {recLabel} (Siklus #{task.cycleCount || 1})
-                        </span>
-                      </>
-                    ) : (
-                      <span>Sekali</span>
-                    )}
-                  </span>
-                </>
-              )}
-
-              {hasSchedule && notifySummary && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>Pengingat: {notifySummary}</span>
-                </>
-              )}
-
-              {task.googleCalendarEventId && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
-                    <CalendarCheck className="w-3.5 h-3.5" />
-                    Tersinkron Google Calendar
-                  </span>
-                </>
-              )}
-            </div>
-
-            {/* Cross-Category Hashtags */}
-            {tags.length > 0 && (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {tags.map((tg) => (
-                  <button
-                    key={tg}
-                    type="button"
-                    onClick={() => onTagClick && onTagClick(tg)}
-                    title={onTagClick ? `Filter semua tugas dengan #${tg}` : `#${tg}`}
-                    className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 ${
-                      onTagClick ? 'hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer' : ''
-                    }`}
-                  >
-                    <Hash className="w-2.5 h-2.5 shrink-0" />
-                    <span>{tg}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right: Schedule Spotlight + Actions */}
-        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between sm:justify-end gap-2 shrink-0 pt-1 sm:pt-0">
-          <div
-            className={`px-2.5 sm:px-3 py-1.5 rounded-lg border text-left sm:text-right flex-1 sm:flex-initial min-w-[140px] sm:min-w-[168px] tabular-nums ${spotlightClass}`}
-          >
-            <div className="text-[10px] sm:text-[10.5px] font-bold tracking-wide flex items-center sm:justify-end gap-1">
-              {hasRem && <BellRing className="w-3 h-3 shrink-0" />}
-              <span>{getDeadlineCountdownLabel(task)}</span>
-            </div>
-            <div className="text-[11.5px] sm:text-xs font-bold mt-0.5">
-              {hasDl
-                ? formatDisplayDate(task.dueDate, task.dueTime)
-                : hasRem
-                ? `${formatDisplayDate(task.reminderDate, task.reminderTime)} · Tanpa Deadline`
-                : 'Fleksibel'}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {isCalendarConnected && hasDl && (
-              <button
-                type="button"
-                onClick={() => onSyncCalendar(task)}
-                title={
-                  task.googleCalendarEventId
-                    ? 'Perbarui di Google Calendar'
-                    : 'Kirim ke Google Calendar'
-                }
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer min-w-[38px] min-h-[38px] flex items-center justify-center"
-              >
-                {task.googleCalendarEventId ? (
-                  <CalendarCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                ) : (
-                  <CalendarPlus className="w-4 h-4" />
-                )}
-              </button>
-            )}
-            {task.status === 'active' && (
-              <button
-                type="button"
-                onClick={() => onEdit(task.id)}
-                title="Edit tugas"
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer min-w-[38px] min-h-[38px] flex items-center justify-center"
-              >
-                <Pencil className="w-4 h-4" />
-              </button>
-            )}
-            {onSaveAsTemplate && (
-              <button
-                type="button"
-                onClick={() => onSaveAsTemplate(task)}
-                title="Jadikan template tugas"
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer min-w-[38px] min-h-[38px] flex items-center justify-center"
-              >
-                <BookmarkPlus className="w-4 h-4" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onDelete(task.id)}
-              title="Hapus tugas"
-              className="p-2 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer min-w-[38px] min-h-[38px] flex items-center justify-center"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Subtask Section */}
-      <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
-        {subs.length > 0 && (
-          <>
-            <div className="flex items-center gap-2.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-              <span>
-                Subtask {doneCount}/{subs.length}
-              </span>
-              <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-indigo-600 dark:bg-indigo-500 rounded-full transition-all"
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-              <span>{pct}%</span>
-            </div>
-
-            <div className="space-y-1">
-              {subs.map((s) => (
-                <div
-                  key={s.id}
-                  className="flex items-center justify-between gap-2 px-1.5 py-1 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800/50"
+              {!isCompact && onSaveAsTemplate && (
+                <button
+                  type="button"
+                  onClick={() => onSaveAsTemplate(task)}
+                  title="Jadikan template tugas"
+                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer min-w-[38px] min-h-[38px] flex items-center justify-center"
                 >
-                  <label
-                    className={`flex items-center gap-2 text-xs flex-1 min-w-0 ${
-                      task.status === 'completed' ? 'cursor-default opacity-75' : 'cursor-pointer'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={s.done}
-                      disabled={task.status === 'completed'}
-                      onChange={() => onToggleSubtask(task.id, s.id)}
-                      className="rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 disabled:cursor-not-allowed"
-                    />
-                    <span
-                      className={`break-words ${
-                        s.done
-                          ? 'line-through text-slate-400 dark:text-slate-500'
-                          : 'text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      {s.title}
-                    </span>
-                    {s.done && s.completedAt && (
-                      <span className="text-[10.5px] font-medium text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
-                        ✓ {formatShortDateTime(s.completedAt)}
-                      </span>
-                    )}
-                  </label>
-                  {task.status === 'active' && (
-                    <button
-                      type="button"
-                      onClick={() => onDeleteSubtask(task.id, s.id)}
-                      aria-label="Hapus subtask"
-                      className="p-1.5 text-slate-400 hover:text-rose-500 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
+                  <BookmarkPlus className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onDelete(task.id)}
+                title="Hapus tugas (ke Tempat Sampah)"
+                className={`rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer flex items-center justify-center ${
+                  isCompact ? 'p-1.5 min-w-[32px] min-h-[32px]' : 'p-2 min-w-[38px] min-h-[38px]'
+                }`}
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
             </div>
-          </>
-        )}
+          </div>
+        </div>
 
-        {task.status === 'active' && (
-          <input
-            type="text"
-            value={quickSub}
-            onChange={(e) => setQuickSub(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && quickSub.trim()) {
-                e.preventDefault();
-                onAddSubtask(task.id, quickSub.trim());
-                setQuickSub('');
-              }
-            }}
-            placeholder="+ Tambah subtask cepat lalu Enter..."
-            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/50 text-base sm:text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
-          />
+        {/* Subtask Section (full in normal density) */}
+        {!isCompact && (
+          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
+            {subs.length > 0 && (
+              <>
+                <div className="flex items-center gap-2.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                  <span>
+                    Subtask {doneCount}/{subs.length}
+                  </span>
+                  <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-indigo-600 dark:bg-indigo-500 rounded-full transition-all"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span>{pct}%</span>
+                </div>
+
+                <div className="space-y-1">
+                  {subs.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between gap-2 px-1.5 py-1 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    >
+                      <label
+                        className={`flex items-center gap-2 text-xs flex-1 min-w-0 ${
+                          task.status === 'completed' ? 'cursor-default opacity-75' : 'cursor-pointer'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={s.done}
+                          disabled={task.status === 'completed'}
+                          onChange={() => onToggleSubtask(task.id, s.id)}
+                          className="rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 disabled:cursor-not-allowed"
+                        />
+                        <span
+                          className={`break-words ${
+                            s.done
+                              ? 'line-through text-slate-400 dark:text-slate-500'
+                              : 'text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {s.title}
+                        </span>
+                        {s.done && s.completedAt && (
+                          <span className="text-[10.5px] font-medium text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                            ✓ {formatShortDateTime(s.completedAt)}
+                          </span>
+                        )}
+                      </label>
+                      {task.status === 'active' && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSubtask(task.id, s.id)}
+                          aria-label="Hapus subtask"
+                          className="p-1.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {task.status === 'active' && (
+              <input
+                type="text"
+                value={quickSub}
+                onChange={(e) => setQuickSub(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && quickSub.trim()) {
+                    e.preventDefault();
+                    onAddSubtask(task.id, quickSub.trim());
+                    setQuickSub('');
+                  }
+                }}
+                placeholder="+ Tambah subtask cepat lalu Enter..."
+                className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/50 text-base sm:text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+              />
+            )}
+          </div>
         )}
-      </div>
-    </article>
+      </article>
+    </div>
   );
 };
-

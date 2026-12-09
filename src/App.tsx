@@ -6,7 +6,10 @@ import {
   Bell,
   BookMarked,
   Calendar as CalendarIcon,
+  CalendarPlus,
+  Check,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -14,24 +17,31 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  Columns3,
+  Command,
   CornerDownRight,
   Filter,
+  FolderInput,
   Hash,
   History,
   Inbox,
   Layers,
+  LayoutList,
   Menu,
   Moon,
   Pin,
   Plus,
   RefreshCw,
   RotateCcw,
+  Rows3,
   Search,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Trash2,
+  Undo2,
   X,
   Zap,
 } from 'lucide-react';
@@ -43,12 +53,16 @@ import {
   type GoogleCalendarInfo,
   type InAppNotification,
   type InternalBackupEntry,
+  type KanbanGroupMode,
   type PersistedAppPayload,
   type Priority,
   type RecurrenceType,
   type SettingsTab,
+  type TaskDensity,
   type TaskItem,
   type TaskTemplate,
+  type TaskViewMode,
+  type TrashedTaskItem,
   type WorkspaceSettings,
 } from './types/taskflow';
 import {
@@ -60,12 +74,17 @@ import {
 } from './lib/firebase';
 import {
   addActivityLogToCloud,
+  addArchivedHistoryToCloud,
   addCompletedHistoryToCloud,
   createTaskInCloud,
-  deleteTaskFromCloud,
+  deleteArchivedHistoryFromCloud,
+  deleteCompletedHistoryFromCloud,
+  deleteTrashedTaskFromCloud,
   migrateLocalDataToCloud,
+  moveTaskToTrashInCloud,
   registerPushDeviceInCloud,
   reopenTaskInCloud,
+  restoreTaskFromTrashInCloud,
   subscribeToUserCloudData,
   syncWorkspaceSettingsToCloud,
   updateTaskCalendarLinkInCloud,
@@ -73,12 +92,15 @@ import {
   updateTaskDetailsInCloud,
 } from './lib/firestoreSync';
 import {
+  analyzeTwoWayCalendarSync,
   createCalendarEventFromTask,
   createStandaloneCalendarEvent,
   deleteCalendarEvent,
   fetchCalendarEventsForMonth,
   fetchCalendarList,
+  resolveTargetCalendarForTask,
   updateCalendarEventFromTask,
+  type TwoWaySyncPlan,
 } from './lib/googleCalendar';
 import {
   dispatchSystemPushNotification,
@@ -92,10 +114,17 @@ import {
   createInitialSeedPayload,
   loadLocalState,
   MAX_INTERNAL_BACKUPS,
+  purgeExpiredTrashedTasks,
   saveBackupDirHandle,
   saveLocalBackups,
   saveLocalState,
 } from './lib/storage';
+import { parseQuickTaskInput } from './lib/quickParse';
+import {
+  consumePendingNativeQuickAdds,
+  publishWidgetFocusSnapshot,
+  registerNativeBridgeGlobals,
+} from './lib/nativeBridge';
 import {
   addDays,
   collectKnownTags,
@@ -122,10 +151,14 @@ import {
   parseExcelImportFile,
   type ExportScope,
 } from './lib/exportImport';
+import { CalendarSyncPlanModal } from './components/CalendarSyncPlanModal';
 import { CalendarView, type CalendarCardFilter } from './components/CalendarView';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { ConfirmModal, type ConfirmDialogState } from './components/ConfirmModal';
+import { DailyDigestModal } from './components/DailyDigestModal';
 import { ExportPreviewModal } from './components/ExportPreviewModal';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
+import { HashtagProgressView } from './components/HashtagProgressView';
 import {
   HistoryView,
   PaginationFooter,
@@ -141,19 +174,24 @@ import { SettingsView } from './components/SettingsView';
 import { TaskCard } from './components/TaskCard';
 import { TaskModal } from './components/TaskModal';
 import { TemplateModal } from './components/TemplateModal';
+import { TrashModal } from './components/TrashModal';
 
 interface ToastItem {
   id: string;
   title: string;
   msg?: string;
   type: 'info' | 'success' | 'warning' | 'danger';
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export default function App() {
   // Core App Data
   const [hydrated, setHydrated] = useState(false);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [trashedTasks, setTrashedTasks] = useState<TrashedTaskItem[]>([]);
   const [completedHistory, setCompletedHistory] = useState<CompletedHistoryItem[]>([]);
+  const [archivedHistory, setArchivedHistory] = useState<CompletedHistoryItem[]>([]);
   const [activityLogs, setActivityLogs] = useState<ActivityLogItem[]>([]);
   const [deletedIds, setDeletedIds] = useState<Record<string, string>>({});
   const [sentNotifications, setSentNotifications] = useState<Record<string, string>>({});
@@ -172,6 +210,7 @@ export default function App() {
   const [calendars, setCalendars] = useState<GoogleCalendarInfo[]>([]);
   const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
   const [isLoadingCalendar, setIsLoadingCalendar] = useState(false);
+  const [twoWaySyncPlan, setTwoWaySyncPlan] = useState<TwoWaySyncPlan | null>(null);
 
   // Navigation & Filters
   const [currentView, setCurrentView] = useState<AppView>('tasks');
@@ -197,6 +236,18 @@ export default function App() {
   const [taskPage, setTaskPage] = useState(1);
   const [taskPageSize, setTaskPageSize] = useState(25);
 
+  // View Modes, Density, Bulk Actions & Drag-Drop
+  const [taskViewMode, setTaskViewMode] = useState<TaskViewMode>('list');
+  const [kanbanMode, setKanbanMode] = useState<KanbanGroupMode>('schedule');
+  const [taskDensity, setTaskDensity] = useState<TaskDensity>('normal');
+  const [bulkSelectMode, setBulkSelectMode] = useState(false);
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
+  const [bulkMoveDate, setBulkMoveDate] = useState(() => toDateStr(addDays(new Date(), 1)));
+  const [bulkMoveCategory, setBulkMoveCategory] = useState('');
+  const [bulkMoveSubcategory, setBulkMoveSubcategory] = useState('');
+  const [bulkAddTag, setBulkAddTag] = useState('');
+  const [dragOverKanbanCol, setDragOverKanbanCol] = useState<string | null>(null);
+
   // Calendar selection state
   const [calYear, setCalYear] = useState(new Date().getFullYear());
   const [calMonth, setCalMonth] = useState(new Date().getMonth());
@@ -211,6 +262,10 @@ export default function App() {
   const [quickSheetInitial, setQuickSheetInitial] = useState({ title: '', description: '' });
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [presetModalOpen, setPresetModalOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [digestModalOpen, setDigestModalOpen] = useState(false);
+  const [hashtagProgressOpen, setHashtagProgressOpen] = useState(false);
+  const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [filterNeedsDetails, setFilterNeedsDetails] = useState(false);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
@@ -244,14 +299,34 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const migratedUidRef = useRef<string | null>(null);
   const handledUrlParamsRef = useRef(false);
+  const autoArchivedOnceRef = useRef(false);
+  const initBackupTriggeredRef = useRef(false);
+  const sentNotificationsRef = useRef<Record<string, string>>(sentNotifications);
+  sentNotificationsRef.current = sentNotifications;
 
   const showToast = useCallback(
-    (title: string, msg = '', type: ToastItem['type'] = 'info') => {
+    (
+      title: string,
+      msg = '',
+      type: ToastItem['type'] = 'info',
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+    ) => {
       const id = uid('tst');
-      setToasts((prev) => [...prev.slice(-3), { id, title, msg, type }]);
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        {
+          id,
+          title,
+          msg,
+          type,
+          actionLabel: options?.actionLabel,
+          onAction: options?.onAction,
+        },
+      ]);
+      const delay = options?.durationMs ?? (options?.onAction ? 6500 : 4000);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4000);
+      }, delay);
     },
     []
   );
@@ -261,7 +336,9 @@ export default function App() {
       appVersion: '5.0',
       exportedAt: new Date().toISOString(),
       tasks,
+      trashedTasks,
       completedHistory,
+      archivedHistory,
       activityLogs: activityLogs.slice(0, 500),
       deletedIds,
       sentNotifications,
@@ -271,7 +348,9 @@ export default function App() {
     }),
     [
       tasks,
+      trashedTasks,
       completedHistory,
+      archivedHistory,
       activityLogs,
       deletedIds,
       sentNotifications,
@@ -304,12 +383,16 @@ export default function App() {
       const { payload, backups, dirHandle } = await loadLocalState();
       if (!active) return;
       setTasks(payload.tasks);
+      setTrashedTasks(purgeExpiredTrashedTasks(payload.trashedTasks || []));
       setCompletedHistory(payload.completedHistory);
+      setArchivedHistory(payload.archivedHistory || []);
       setActivityLogs(payload.activityLogs);
       setDeletedIds(payload.deletedIds);
       setSentNotifications(payload.sentNotifications);
       setInAppNotifications(payload.inAppNotifications);
       setSettings(payload.settings);
+      setTaskDensity(payload.settings.defaultTaskDensity === 'compact' ? 'compact' : 'normal');
+      setTaskViewMode(payload.settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list');
       setInternalBackups(backups);
       setBackupDirHandle(dirHandle);
       setHydrated(true);
@@ -319,11 +402,16 @@ export default function App() {
     };
   }, []);
 
-  // 2. Persist Local State whenever data changes
+  // 2. Persist Local State & Publish Native Widget Snapshot whenever data changes
   useEffect(() => {
     if (!hydrated) return;
     saveLocalState(buildPayload()).catch(console.error);
   }, [hydrated, buildPayload]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    publishWidgetFocusSnapshot(tasks);
+  }, [hydrated, tasks]);
 
   // 3. Apply Dark Mode class on <html>
   useEffect(() => {
@@ -383,8 +471,14 @@ export default function App() {
             setTasks(cloudTasks);
             setCloudStatus('synced');
           },
+          onTrashUpdate: (cloudTrash) => {
+            setTrashedTasks(purgeExpiredTrashedTasks(cloudTrash));
+          },
           onHistoryUpdate: (cloudHistory) => {
             setCompletedHistory(cloudHistory);
+          },
+          onArchiveUpdate: (cloudArchive) => {
+            setArchivedHistory(cloudArchive);
           },
           onLogsUpdate: (cloudLogs) => {
             if (cloudLogs.length > 0) {
@@ -456,12 +550,13 @@ export default function App() {
       const res = await evaluateDueAndUrgentNotifications({
         tasks,
         templates: settings.notificationTemplates,
-        sentNotifications,
+        sentNotifications: sentNotificationsRef.current,
         soundEnabled: settings.soundEnabled !== false,
         pushEnabled: settings.pushEnabled !== false,
       });
 
       if (res.newInApp.length > 0) {
+        sentNotificationsRef.current = { ...sentNotificationsRef.current, ...res.newSentKeys };
         setSentNotifications((prev) => ({ ...prev, ...res.newSentKeys }));
         setInAppNotifications((prev) => [...res.newInApp, ...prev].slice(0, 80));
         res.urgentLogs.forEach((l) => addLog(l.action, l.description));
@@ -479,7 +574,6 @@ export default function App() {
     settings.notificationTemplates,
     settings.soundEnabled,
     settings.pushEnabled,
-    sentNotifications,
     addLog,
     showToast,
   ]);
@@ -542,7 +636,8 @@ export default function App() {
 
   useEffect(() => {
     if (!hydrated) return;
-    if (internalBackups.length === 0) {
+    if (internalBackups.length === 0 && !initBackupTriggeredRef.current) {
+      initBackupTriggeredRef.current = true;
       runFullBackup('Inisialisasi Awal', false);
     }
     const timer = setInterval(() => {
@@ -560,14 +655,19 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, settings.autoBackupEnabled, settings.autoBackupIntervalMinutes, settings.lastAutoBackupAt]);
 
-  // 8. Global Keyboard Shortcuts
+  // 8. Global Keyboard Shortcuts (Ctrl+K Command Palette & Escape)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        setCommandPaletteOpen((v) => !v);
       }
       if (e.key === 'Escape') {
+        setCommandPaletteOpen(false);
+        setDigestModalOpen(false);
+        setHashtagProgressOpen(false);
+        setTrashModalOpen(false);
+        setTwoWaySyncPlan(null);
         setTaskModalOpen(false);
         setQuickSheetOpen(false);
         setTemplateModalOpen(false);
@@ -702,6 +802,7 @@ export default function App() {
   const handleToggleTaskComplete = (taskId: string) => {
     const target = tasks.find((t) => t.id === taskId);
     if (!target) return;
+    const prevSnapshot: TaskItem = JSON.parse(JSON.stringify(target));
     const now = new Date();
     const nowIso = now.toISOString();
 
@@ -717,7 +818,15 @@ export default function App() {
         reopenTaskInCloud(user.uid, taskId).catch(console.error);
       }
       addLog('Aktifkan Ulang', target.title);
-      showToast('Tugas Diaktifkan Kembali', target.title, 'info');
+      showToast('Tugas Diaktifkan Kembali', target.title, 'info', {
+        actionLabel: 'Urungkan',
+        onAction: () => {
+          setTasks((prev) => prev.map((t) => (t.id === taskId ? prevSnapshot : t)));
+          if (user) {
+            updateTaskCycleOrCompleteInCloud(user.uid, prevSnapshot).catch(console.error);
+          }
+        },
+      });
       return;
     }
 
@@ -754,9 +863,11 @@ export default function App() {
     }
 
     let updatedTask: TaskItem;
-    if ((hasDl || hasRem) && target.recurrence !== 'none' && target.autoRegenerate) {
+    const isRegen = (hasDl || hasRem) && target.recurrence !== 'none' && target.autoRegenerate;
+    let nextDate: string | null = null;
+    if (isRegen) {
       const baseDate = hasDl ? target.dueDate : target.reminderDate || null;
-      const nextDate = computeNextDueDate(
+      nextDate = computeNextDueDate(
         baseDate,
         target.recurrence,
         target.customIntervalValue || 1,
@@ -774,7 +885,6 @@ export default function App() {
         updatedAt: nowIso,
       };
       addLog('Selesai & Regenerasi', `"${target.title}" → siklus berikutnya ${nextDate}`);
-      showToast('Selesai & Ter-generate Ulang', `Jadwal berikutnya: ${nextDate}`, 'success');
     } else {
       updatedTask = {
         ...target,
@@ -783,33 +893,114 @@ export default function App() {
         updatedAt: nowIso,
       };
       addLog('Tugas Selesai', target.title);
-      showToast('Tugas Selesai', target.title, 'success');
     }
 
     setTasks((prev) => prev.map((t) => (t.id === taskId ? updatedTask : t)));
     if (user) {
       updateTaskCycleOrCompleteInCloud(user.uid, updatedTask).catch(console.error);
     }
+
+    showToast(
+      isRegen ? 'Selesai & Ter-generate Ulang' : 'Tugas Selesai',
+      isRegen ? `Jadwal berikutnya: ${nextDate}` : target.title,
+      'success',
+      {
+        actionLabel: 'Urungkan',
+        onAction: () => {
+          setTasks((prev) => prev.map((t) => (t.id === taskId ? prevSnapshot : t)));
+          setCompletedHistory((prev) => prev.filter((h) => h.id !== historyEntry.id));
+          if (user) {
+            updateTaskCycleOrCompleteInCloud(user.uid, prevSnapshot).catch(console.error);
+            deleteCompletedHistoryFromCloud(user.uid, historyEntry.id).catch(console.error);
+          }
+          addLog('Urungkan Selesai', target.title);
+        },
+      }
+    );
+  };
+
+  const handleRestoreFromTrash = (taskId: string, silent = false) => {
+    const trashed = trashedTasks.find((t) => t.id === taskId);
+    if (!trashed) return;
+    const { deletedAt: _omit, ...restored } = trashed;
+    const nextTask: TaskItem = { ...restored, updatedAt: new Date().toISOString() };
+    setTrashedTasks((prev) => prev.filter((t) => t.id !== taskId));
+    setTasks((prev) => [nextTask, ...prev.filter((t) => t.id !== taskId)]);
+    if (user) {
+      restoreTaskFromTrashInCloud(user.uid, nextTask).catch(console.error);
+    }
+    addLog('Pulihkan Tugas', nextTask.title);
+    if (!silent) {
+      showToast('Tugas Dipulihkan', nextTask.title, 'success');
+    }
+  };
+
+  const handlePermanentDeleteFromTrash = (taskId: string) => {
+    const trashed = trashedTasks.find((t) => t.id === taskId);
+    setTrashedTasks((prev) => prev.filter((t) => t.id !== taskId));
+    setDeletedIds((prev) => ({ ...prev, [taskId]: new Date().toISOString() }));
+    if (user) {
+      deleteTrashedTaskFromCloud(user.uid, taskId).catch(console.error);
+    }
+    if (trashed) {
+      addLog('Hapus Permanen', trashed.title);
+      showToast('Dihapus Permanen', trashed.title, 'warning');
+    }
+  };
+
+  const handleEmptyTrash = () => {
+    if (trashedTasks.length === 0) return;
+    const snapshotList = [...trashedTasks];
+    setConfirmDialog({
+      open: true,
+      title: 'Kosongkan Tempat Sampah?',
+      description: `${snapshotList.length} tugas di Tempat Sampah akan dihapus permanen dan tidak bisa dipulihkan kembali.`,
+      confirmLabel: 'Kosongkan Permanen',
+      danger: true,
+      onConfirm: async () => {
+        const nowIso = new Date().toISOString();
+        setTrashedTasks([]);
+        setDeletedIds((prev) => {
+          const next = { ...prev };
+          snapshotList.forEach((t) => {
+            next[t.id] = nowIso;
+          });
+          return next;
+        });
+        if (user) {
+          for (const item of snapshotList) {
+            await deleteTrashedTaskFromCloud(user.uid, item.id).catch(console.error);
+          }
+        }
+        addLog('Kosongkan Sampah', `${snapshotList.length} tugas dihapus permanen`);
+        showToast('Tempat Sampah Dikosongkan', `${snapshotList.length} tugas dihapus`, 'warning');
+      },
+    });
   };
 
   const handleDeleteTask = (taskId: string) => {
     const target = tasks.find((t) => t.id === taskId);
     if (!target) return;
-
-    setConfirmDialog({
-      open: true,
-      title: 'Hapus Tugas',
-      description: `Apakah Anda yakin ingin menghapus tugas "${target.title}"?`,
-      confirmLabel: 'Hapus Tugas',
-      danger: true,
-      onConfirm: async () => {
-        setTasks((prev) => prev.filter((t) => t.id !== taskId));
-        setDeletedIds((prev) => ({ ...prev, [taskId]: new Date().toISOString() }));
+    const trashedItem: TrashedTaskItem = {
+      ...JSON.parse(JSON.stringify(target)),
+      deletedAt: new Date().toISOString(),
+    };
+    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+    setSelectedTaskIds((prev) => prev.filter((id) => id !== taskId));
+    setTrashedTasks((prev) => [trashedItem, ...prev.filter((t) => t.id !== taskId)]);
+    if (user) {
+      moveTaskToTrashInCloud(user.uid, trashedItem).catch(console.error);
+    }
+    addLog('Ke Tempat Sampah', target.title);
+    showToast('Dipindah ke Tempat Sampah', target.title, 'warning', {
+      actionLabel: 'Urungkan',
+      onAction: () => {
+        setTrashedTasks((prev) => prev.filter((t) => t.id !== taskId));
+        setTasks((prev) => [target, ...prev.filter((t) => t.id !== taskId)]);
         if (user) {
-          deleteTaskFromCloud(user.uid, taskId).catch(console.error);
+          restoreTaskFromTrashInCloud(user.uid, target).catch(console.error);
         }
-        addLog('Hapus Tugas', target.title);
-        showToast('Tugas dihapus', target.title, 'warning');
+        addLog('Urungkan Hapus', target.title);
       },
     });
   };
@@ -884,13 +1075,17 @@ export default function App() {
     }
   };
 
-  // Google Calendar Mutations (ALL guarded by explicit ConfirmModal per workspace-integration!)
+  // Google Calendar Mutations (ALL guarded by explicit ConfirmModal or CalendarSyncPlanModal)
   const handleSyncTaskToCalendar = (task: TaskItem) => {
     if (!calendarAccessToken) {
       showToast('Perlu Izin Google Calendar', 'Silakan masuk / hubungkan Google Calendar terlebih dahulu.', 'warning');
       return;
     }
-    const targetCal = task.googleCalendarId || settings.targetCalendarId || 'primary';
+    const targetCal = resolveTargetCalendarForTask(
+      task,
+      settings.targetCalendarId,
+      settings.categoryCalendarMap
+    );
     const isUpdate = Boolean(task.googleCalendarEventId);
 
     setConfirmDialog({
@@ -899,19 +1094,38 @@ export default function App() {
         ? 'Perbarui Acara Google Calendar?'
         : 'Kirim Tugas ke Google Calendar?',
       description: isUpdate
-        ? `Acara Google Calendar untuk tugas "${task.title}" (${task.dueDate} ${task.dueTime || '09:00'}) akan diperbarui sesuai jadwal terbaru.`
-        : `Tugas "${task.title}" pada tanggal ${task.dueDate} pukul ${task.dueTime || '09:00'} akan ditambahkan sebagai acara baru di Google Calendar Anda.`,
+        ? `Acara Google Calendar untuk tugas "${task.title}" (${task.dueDate || task.reminderDate || 'hari ini'} ${task.dueTime || task.reminderTime || '09:00'}) akan diperbarui sesuai jadwal terbaru.`
+        : `Tugas "${task.title}" pada tanggal ${task.dueDate || task.reminderDate || 'hari ini'} pukul ${task.dueTime || task.reminderTime || '09:00'} akan ditambahkan sebagai acara baru di Google Calendar (${targetCal === 'primary' ? 'Utama' : targetCal}).`,
       confirmLabel: isUpdate ? 'Perbarui di Google Calendar' : 'Kirim ke Google Calendar',
       onConfirm: async () => {
         setConfirmBusy(true);
         try {
           if (isUpdate && task.googleCalendarEventId) {
-            await updateCalendarEventFromTask(
+            const upd = await updateCalendarEventFromTask(
               calendarAccessToken,
               targetCal,
               task.googleCalendarEventId,
               task
             );
+            setTasks((prev) =>
+              prev.map((t) =>
+                t.id === task.id
+                  ? {
+                      ...t,
+                      googleCalendarUpdatedAt: upd.updated || new Date().toISOString(),
+                    }
+                  : t
+              )
+            );
+            if (user) {
+              updateTaskCalendarLinkInCloud(
+                user.uid,
+                task.id,
+                task.googleCalendarEventId,
+                targetCal,
+                upd.updated
+              ).catch(console.error);
+            }
             addLog('Google Calendar', `Memperbarui acara "${task.title}"`);
             showToast('Google Calendar Diperbarui', task.title, 'success');
           } else {
@@ -927,15 +1141,20 @@ export default function App() {
                       ...t,
                       googleCalendarEventId: res.eventId,
                       googleCalendarId: targetCal,
+                      googleCalendarUpdatedAt: res.updated || new Date().toISOString(),
                       updatedAt: new Date().toISOString(),
                     }
                   : t
               )
             );
             if (user) {
-              updateTaskCalendarLinkInCloud(user.uid, task.id, res.eventId, targetCal).catch(
-                console.error
-              );
+              updateTaskCalendarLinkInCloud(
+                user.uid,
+                task.id,
+                res.eventId,
+                targetCal,
+                res.updated
+              ).catch(console.error);
             }
             addLog('Google Calendar', `Menambahkan acara "${task.title}"`);
             showToast('Terkirim ke Google Calendar', task.title, 'success');
@@ -949,6 +1168,156 @@ export default function App() {
         }
       },
     });
+  };
+
+  const handleOpenTwoWaySync = () => {
+    if (!calendarAccessToken) {
+      showToast(
+        'Hubungkan Google Calendar',
+        'Masuk & izinkan Google Calendar terlebih dahulu untuk sinkronisasi 2 arah.',
+        'warning'
+      );
+      return;
+    }
+    const plan = analyzeTwoWayCalendarSync(
+      tasks,
+      googleEvents,
+      settings.targetCalendarId,
+      settings.categoryCalendarMap
+    );
+    setTwoWaySyncPlan(plan);
+  };
+
+  const handleExecuteTwoWaySync = async (selection: {
+    googleToTaskIds: string[];
+    taskToGoogleIds: string[];
+    unlinkedCreateIds: string[];
+  }) => {
+    if (!calendarAccessToken || !twoWaySyncPlan) return;
+    const plan = twoWaySyncPlan;
+    setTwoWaySyncPlan(null);
+    let updatedLocalCount = 0;
+    let updatedGoogleCount = 0;
+    let createdGoogleCount = 0;
+
+    try {
+      // 1. Google Calendar -> TaskFlow local & Firestore updates
+      const g2tMap = new Map(
+        plan.fromGoogleToTask
+          .filter((i) => selection.googleToTaskIds.includes(i.task.id))
+          .map((i) => [i.task.id, i])
+      );
+      if (g2tMap.size > 0) {
+        const nowIso = new Date().toISOString();
+        const changedTasks: TaskItem[] = [];
+        setTasks((prev) =>
+          prev.map((t) => {
+            const item = g2tMap.get(t.id);
+            if (!item) return t;
+            const useReminder = !hasValidDeadline(t) && hasValidReminder(t);
+            const nextTask: TaskItem = {
+              ...t,
+              title: item.nextTitle,
+              hasDeadline: !useReminder,
+              dueDate: !useReminder ? item.nextDate : t.dueDate,
+              dueTime: !useReminder ? item.nextTime || t.dueTime || '09:00' : t.dueTime,
+              reminderDate: useReminder ? item.nextDate : t.reminderDate,
+              reminderTime: useReminder
+                ? item.nextTime || t.reminderTime || '09:00'
+                : t.reminderTime,
+              googleCalendarUpdatedAt: item.event.updated || nowIso,
+              updatedAt: nowIso,
+            };
+            changedTasks.push(nextTask);
+            return nextTask;
+          })
+        );
+        if (user) {
+          for (const nt of changedTasks) {
+            await updateTaskDetailsInCloud(user.uid, nt).catch(console.error);
+            await updateTaskCalendarLinkInCloud(
+              user.uid,
+              nt.id,
+              nt.googleCalendarEventId || '',
+              nt.googleCalendarId || 'primary',
+              nt.googleCalendarUpdatedAt
+            ).catch(console.error);
+          }
+        }
+        updatedLocalCount = g2tMap.size;
+      }
+
+      // 2. TaskFlow -> Google Calendar updates
+      for (const item of plan.fromTaskToGoogle) {
+        if (!selection.taskToGoogleIds.includes(item.task.id)) continue;
+        const upd = await updateCalendarEventFromTask(
+          calendarAccessToken,
+          item.calendarId,
+          item.event.id,
+          item.task
+        );
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === item.task.id
+              ? { ...t, googleCalendarUpdatedAt: upd.updated || new Date().toISOString() }
+              : t
+          )
+        );
+        if (user) {
+          await updateTaskCalendarLinkInCloud(
+            user.uid,
+            item.task.id,
+            item.event.id,
+            item.calendarId,
+            upd.updated
+          ).catch(console.error);
+        }
+        updatedGoogleCount += 1;
+      }
+
+      // 3. Create new Google Calendar events for unlinked tasks
+      for (const item of plan.unlinkedCreates) {
+        if (!selection.unlinkedCreateIds.includes(item.task.id)) continue;
+        const res = await createCalendarEventFromTask(
+          calendarAccessToken,
+          item.calendarId,
+          item.task
+        );
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === item.task.id
+              ? {
+                  ...t,
+                  googleCalendarEventId: res.eventId,
+                  googleCalendarId: item.calendarId,
+                  googleCalendarUpdatedAt: res.updated || new Date().toISOString(),
+                }
+              : t
+          )
+        );
+        if (user) {
+          await updateTaskCalendarLinkInCloud(
+            user.uid,
+            item.task.id,
+            res.eventId,
+            item.calendarId,
+            res.updated
+          ).catch(console.error);
+        }
+        createdGoogleCount += 1;
+      }
+
+      await refreshGoogleCalendarData();
+      const summary = `${updatedLocalCount} ke TaskFlow, ${updatedGoogleCount} diperbarui di GCal, ${createdGoogleCount} baru di GCal`;
+      addLog('Sync 2 Arah GCal', summary);
+      showToast('Sinkronisasi 2 Arah Selesai', summary, 'success');
+    } catch (err) {
+      showToast(
+        'Sebagian Sinkronisasi Gagal',
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat sync.',
+        'danger'
+      );
+    }
   };
 
   const handleRequestCreateGoogleEvent = (payload: {
@@ -1227,30 +1596,464 @@ export default function App() {
   };
 
   const handleMoveToTomorrow = (taskId: string) => {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const prevSnapshot: TaskItem = JSON.parse(JSON.stringify(target));
     const tomorrowStr = toDateStr(addDays(new Date(), 1));
     const nowIso = new Date().toISOString();
-    let updated: TaskItem | null = null;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        updated = {
-          ...t,
+    const isRemOnly = !hasValidDeadline(target) && hasValidReminder(target);
+    const updated: TaskItem = isRemOnly
+      ? {
+          ...target,
+          hasReminder: true,
+          reminderDate: tomorrowStr,
+          reminderTime: target.reminderTime || '09:00',
+          updatedAt: nowIso,
+        }
+      : {
+          ...target,
           hasDeadline: true,
           dueDate: tomorrowStr,
-          dueTime: t.dueTime || '09:00',
+          dueTime: target.dueTime || '09:00',
           updatedAt: nowIso,
         };
+
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    if (user) {
+      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+    }
+    addLog('Geser Jadwal', `"${updated.title}" digeser ke ${tomorrowStr}`);
+    showToast('Digeser ke Besok', updated.title, 'info', {
+      actionLabel: 'Urungkan',
+      onAction: () => {
+        setTasks((prev) => prev.map((t) => (t.id === taskId ? prevSnapshot : t)));
+        if (user) {
+          updateTaskDetailsInCloud(user.uid, prevSnapshot).catch(console.error);
+        }
+      },
+    });
+  };
+
+  const handleRescheduleTaskDate = (taskId: string, targetDateStr: string, isReminder = false) => {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const prevSnapshot: TaskItem = JSON.parse(JSON.stringify(target));
+    const nowIso = new Date().toISOString();
+    const useRem = isReminder || (!hasValidDeadline(target) && hasValidReminder(target));
+    const updated: TaskItem = useRem
+      ? {
+          ...target,
+          hasReminder: true,
+          reminderDate: targetDateStr,
+          reminderTime: target.reminderTime || '09:00',
+          updatedAt: nowIso,
+        }
+      : {
+          ...target,
+          hasDeadline: true,
+          dueDate: targetDateStr,
+          dueTime: target.dueTime || '09:00',
+          updatedAt: nowIso,
+        };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    if (user) {
+      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+    }
+    addLog('Pindah Tanggal', `"${updated.title}" -> ${targetDateStr}`);
+    showToast('Jadwal Diperbarui', `${updated.title} -> ${targetDateStr}`, 'success', {
+      actionLabel: 'Urungkan',
+      onAction: () => {
+        setTasks((prev) => prev.map((t) => (t.id === taskId ? prevSnapshot : t)));
+        if (user) {
+          updateTaskDetailsInCloud(user.uid, prevSnapshot).catch(console.error);
+        }
+      },
+    });
+  };
+
+  const handleSmartReschedule = (
+    updates: { taskId: string; targetDate: string }[],
+    label: string
+  ) => {
+    if (updates.length === 0) return;
+    const updateMap = new Map(updates.map((u) => [u.taskId, u.targetDate]));
+    const prevMap = new Map<string, TaskItem>();
+    const changed: TaskItem[] = [];
+    const nowIso = new Date().toISOString();
+
+    setTasks((prev) =>
+      prev.map((t) => {
+        const nextDate = updateMap.get(t.id);
+        if (!nextDate) return t;
+        prevMap.set(t.id, JSON.parse(JSON.stringify(t)));
+        const useRem = !hasValidDeadline(t) && hasValidReminder(t);
+        const updated: TaskItem = useRem
+          ? {
+              ...t,
+              hasReminder: true,
+              reminderDate: nextDate,
+              reminderTime: t.reminderTime || '09:00',
+              updatedAt: nowIso,
+            }
+          : {
+              ...t,
+              hasDeadline: true,
+              dueDate: nextDate,
+              dueTime: t.dueTime || '09:00',
+              updatedAt: nowIso,
+            };
+        changed.push(updated);
         return updated;
       })
     );
-    if (updated && user) {
-      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+
+    if (user) {
+      changed.forEach((nt) => updateTaskDetailsInCloud(user.uid, nt).catch(console.error));
     }
-    if (updated) {
-      addLog('Geser Jadwal', `"${(updated as TaskItem).title}" digeser ke ${tomorrowStr}`);
-      showToast('Digeser ke Besok', (updated as TaskItem).title, 'info');
-    }
+    addLog('Smart Reschedule', `${changed.length} tugas (${label})`);
+    showToast('Jadwal Ulang Diterapkan', `${changed.length} tugas -> ${label}`, 'success', {
+      actionLabel: 'Urungkan',
+      onAction: () => {
+        setTasks((prev) => prev.map((t) => prevMap.get(t.id) || t));
+        if (user) {
+          prevMap.forEach((pt) => updateTaskDetailsInCloud(user.uid, pt).catch(console.error));
+        }
+      },
+    });
   };
+
+  const handleKanbanDropTask = (taskId: string, colKey: string) => {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const prevSnapshot: TaskItem = JSON.parse(JSON.stringify(target));
+    const nowIso = new Date().toISOString();
+    let updated: TaskItem | null = null;
+    let actionMsg = '';
+
+    if (kanbanMode === 'schedule') {
+      if (colKey === 'flexible') {
+        updated = {
+          ...target,
+          hasDeadline: false,
+          dueDate: null,
+          hasReminder: false,
+          reminderDate: null,
+          updatedAt: nowIso,
+        };
+        actionMsg = 'Dipindah ke Fleksibel (Tanpa Jadwal)';
+      } else {
+        const nextDate =
+          colKey === 'overdue'
+            ? toDateStr(addDays(new Date(), -1))
+            : colKey === 'today'
+            ? toDateStr(new Date())
+            : toDateStr(addDays(new Date(), 2));
+        const useRem =
+          colKey !== 'overdue' && !hasValidDeadline(target) && hasValidReminder(target);
+        updated = useRem
+          ? {
+              ...target,
+              hasReminder: true,
+              reminderDate: nextDate,
+              reminderTime: target.reminderTime || '09:00',
+              updatedAt: nowIso,
+            }
+          : {
+              ...target,
+              hasDeadline: true,
+              dueDate: nextDate,
+              dueTime: target.dueTime || '09:00',
+              updatedAt: nowIso,
+            };
+        actionMsg = `Jadwal diubah ke ${nextDate}`;
+      }
+    } else if (['critical', 'high', 'medium', 'low'].includes(colKey)) {
+      updated = {
+        ...target,
+        priority: colKey as Priority,
+        updatedAt: nowIso,
+      };
+      actionMsg = `Prioritas -> ${getPriorityMeta(colKey).label}`;
+    }
+
+    if (!updated) return;
+    const finalUpdated = updated;
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? finalUpdated : t)));
+    if (user) {
+      updateTaskDetailsInCloud(user.uid, finalUpdated).catch(console.error);
+    }
+    addLog('Kanban Pindah', `"${finalUpdated.title}": ${actionMsg}`);
+    showToast(actionMsg, finalUpdated.title, 'info', {
+      actionLabel: 'Urungkan',
+      onAction: () => {
+        setTasks((prev) => prev.map((t) => (t.id === taskId ? prevSnapshot : t)));
+        if (user) {
+          updateTaskDetailsInCloud(user.uid, prevSnapshot).catch(console.error);
+        }
+      },
+    });
+  };
+
+  // Bulk Action Handlers
+  const toggleSelectTask = (taskId: string) => {
+    setSelectedTaskIds((prev) =>
+      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
+    );
+  };
+
+  const handleBulkComplete = () => {
+    const activeSelected = tasks.filter(
+      (t) => selectedTaskIds.includes(t.id) && t.status === 'active'
+    );
+    if (activeSelected.length === 0) return;
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const prevSnapshots = new Map<string, TaskItem>();
+    const createdHistories: CompletedHistoryItem[] = [];
+    const updatedTasks: TaskItem[] = [];
+
+    activeSelected.forEach((target) => {
+      prevSnapshots.set(target.id, JSON.parse(JSON.stringify(target)));
+      const hasDl = hasValidDeadline(target);
+      const hasRem = !hasDl && hasValidReminder(target);
+      const dueMs = parseDueTimestamp(target);
+      const wasOnTime = !hasDl || dueMs === null || now.getTime() <= dueMs;
+      const doneCount = (target.subtasks || []).filter((s) => s.done).length;
+      const hist: CompletedHistoryItem = {
+        id: uid('hist'),
+        taskId: target.id,
+        title: target.title,
+        category: target.category,
+        subcategory: target.subcategory || '',
+        priority: target.priority,
+        hasDeadline: hasDl,
+        dueDate: target.dueDate,
+        dueTime: target.dueTime,
+        tags: sanitizeTagList(target.tags),
+        recurrence: target.recurrence,
+        customIntervalValue: target.customIntervalValue || 1,
+        customIntervalUnit: target.customIntervalUnit || 'days',
+        cycleCount: target.cycleCount || 1,
+        subtasksSummary: `${doneCount}/${(target.subtasks || []).length}`,
+        subtasksSnapshot: JSON.parse(JSON.stringify(target.subtasks || [])),
+        completedAt: nowIso,
+        wasOnTime,
+      };
+      createdHistories.push(hist);
+
+      if ((hasDl || hasRem) && target.recurrence !== 'none' && target.autoRegenerate) {
+        const baseDate = hasDl ? target.dueDate : target.reminderDate || null;
+        const nextDate = computeNextDueDate(
+          baseDate,
+          target.recurrence,
+          target.customIntervalValue || 1,
+          target.customIntervalUnit || 'days'
+        );
+        updatedTasks.push({
+          ...target,
+          dueDate: hasDl ? nextDate : target.dueDate,
+          reminderDate: hasRem ? nextDate : target.reminderDate,
+          cycleCount: (target.cycleCount || 1) + 1,
+          subtasks:
+            target.resetSubtasksOnRepeat && Array.isArray(target.subtasks)
+              ? target.subtasks.map((s) => ({ ...s, done: false, completedAt: null }))
+              : target.subtasks,
+          updatedAt: nowIso,
+        });
+      } else {
+        updatedTasks.push({
+          ...target,
+          status: 'completed',
+          completedAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+    });
+
+    const updatedMap = new Map(updatedTasks.map((t) => [t.id, t]));
+    const histIds = new Set(createdHistories.map((h) => h.id));
+    setCompletedHistory((prev) => [...createdHistories, ...prev]);
+    setTasks((prev) => prev.map((t) => updatedMap.get(t.id) || t));
+    setSelectedTaskIds([]);
+    if (user) {
+      createdHistories.forEach((h) => addCompletedHistoryToCloud(user.uid, h).catch(console.error));
+      updatedTasks.forEach((t) => updateTaskCycleOrCompleteInCloud(user.uid, t).catch(console.error));
+    }
+    addLog('Aksi Massal', `Menyelesaikan ${updatedTasks.length} tugas`);
+    showToast(`${updatedTasks.length} Tugas Diselesaikan`, '', 'success', {
+      actionLabel: 'Urungkan',
+      onAction: () => {
+        setTasks((prev) => prev.map((t) => prevSnapshots.get(t.id) || t));
+        setCompletedHistory((prev) => prev.filter((h) => !histIds.has(h.id)));
+        if (user) {
+          prevSnapshots.forEach((pt) =>
+            updateTaskCycleOrCompleteInCloud(user.uid, pt).catch(console.error)
+          );
+          createdHistories.forEach((h) =>
+            deleteCompletedHistoryFromCloud(user.uid, h.id).catch(console.error)
+          );
+        }
+      },
+    });
+  };
+
+  const handleBulkMoveDate = (dateStr: string) => {
+    if (!dateStr || selectedTaskIds.length === 0) return;
+    handleSmartReschedule(
+      selectedTaskIds.map((taskId) => ({ taskId, targetDate: dateStr })),
+      dateStr
+    );
+    setSelectedTaskIds([]);
+  };
+
+  const handleBulkChangeCategory = (catName: string, subName: string) => {
+    if (!catName || selectedTaskIds.length === 0) return;
+    const prevMap = new Map<string, TaskItem>();
+    const changed: TaskItem[] = [];
+    const nowIso = new Date().toISOString();
+
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (!selectedTaskIds.includes(t.id)) return t;
+        prevMap.set(t.id, JSON.parse(JSON.stringify(t)));
+        const next: TaskItem = {
+          ...t,
+          category: catName,
+          subcategory: subName.trim(),
+          updatedAt: nowIso,
+        };
+        changed.push(next);
+        return next;
+      })
+    );
+    setSelectedTaskIds([]);
+    if (user) {
+      changed.forEach((nt) => updateTaskDetailsInCloud(user.uid, nt).catch(console.error));
+    }
+    addLog('Aksi Massal', `${changed.length} tugas dipindah ke ${catName}`);
+    showToast('Kategori Diperbarui', `${changed.length} tugas -> ${catName}`, 'success', {
+      actionLabel: 'Urungkan',
+      onAction: () => {
+        setTasks((prev) => prev.map((t) => prevMap.get(t.id) || t));
+        if (user) {
+          prevMap.forEach((pt) => updateTaskDetailsInCloud(user.uid, pt).catch(console.error));
+        }
+      },
+    });
+  };
+
+  const handleBulkAddTag = (rawTag: string) => {
+    const clean = normalizeTag(rawTag);
+    if (!clean || selectedTaskIds.length === 0) return;
+    const prevMap = new Map<string, TaskItem>();
+    const changed: TaskItem[] = [];
+    const nowIso = new Date().toISOString();
+
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (!selectedTaskIds.includes(t.id)) return t;
+        prevMap.set(t.id, JSON.parse(JSON.stringify(t)));
+        const next: TaskItem = {
+          ...t,
+          tags: sanitizeTagList([...(t.tags || []), clean]),
+          updatedAt: nowIso,
+        };
+        changed.push(next);
+        return next;
+      })
+    );
+    setBulkAddTag('');
+    setSelectedTaskIds([]);
+    if (user) {
+      changed.forEach((nt) => updateTaskDetailsInCloud(user.uid, nt).catch(console.error));
+    }
+    addLog('Aksi Massal', `Menambahkan #${clean} ke ${changed.length} tugas`);
+    showToast(`#${clean} Ditambahkan`, `Ke ${changed.length} tugas`, 'success', {
+      actionLabel: 'Urungkan',
+      onAction: () => {
+        setTasks((prev) => prev.map((t) => prevMap.get(t.id) || t));
+        if (user) {
+          prevMap.forEach((pt) => updateTaskDetailsInCloud(user.uid, pt).catch(console.error));
+        }
+      },
+    });
+  };
+
+  const handleBulkDeleteToTrash = () => {
+    const targets = tasks.filter((t) => selectedTaskIds.includes(t.id));
+    if (targets.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const trashedBatch: TrashedTaskItem[] = targets.map((t) => ({
+      ...JSON.parse(JSON.stringify(t)),
+      deletedAt: nowIso,
+    }));
+    const idSet = new Set(targets.map((t) => t.id));
+    setTasks((prev) => prev.filter((t) => !idSet.has(t.id)));
+    setTrashedTasks((prev) => [...trashedBatch, ...prev.filter((t) => !idSet.has(t.id))]);
+    setSelectedTaskIds([]);
+    if (user) {
+      trashedBatch.forEach((tr) => moveTaskToTrashInCloud(user.uid, tr).catch(console.error));
+    }
+    addLog('Aksi Massal Sampah', `${targets.length} tugas dipindah ke Tempat Sampah`);
+    showToast(`${targets.length} Tugas ke Tempat Sampah`, '', 'warning', {
+      actionLabel: 'Urungkan',
+      onAction: () => {
+        setTrashedTasks((prev) => prev.filter((t) => !idSet.has(t.id)));
+        setTasks((prev) => [...targets, ...prev.filter((t) => !idSet.has(t.id))]);
+        if (user) {
+          targets.forEach((t) => restoreTaskFromTrashInCloud(user.uid, t).catch(console.error));
+        }
+      },
+    });
+  };
+
+  const handleUnarchiveItem = (id: string) => {
+    const item = archivedHistory.find((h) => h.id === id);
+    if (!item) return;
+    setArchivedHistory((prev) => prev.filter((h) => h.id !== id));
+    setCompletedHistory((prev) => [item, ...prev.filter((h) => h.id !== id)]);
+    if (user) {
+      addCompletedHistoryToCloud(user.uid, item).catch(console.error);
+      deleteArchivedHistoryFromCloud(user.uid, id).catch(console.error);
+    }
+    showToast('Dikeluarkan dari Arsip', item.title, 'info');
+  };
+
+  const runAutoArchive = useCallback(
+    (silent = false) => {
+      const days = typeof settings.autoArchiveDays === 'number' ? settings.autoArchiveDays : 180;
+      if (days <= 0) {
+        if (!silent) {
+          showToast('Pengarsipan Otomatis Nonaktif', 'Atur batas hari di Pengaturan > Backup.', 'info');
+        }
+        return;
+      }
+      const cutoffMs = Date.now() - days * 86400000;
+      const toArchive = completedHistory.filter((h) => {
+        const ms = new Date(h.completedAt).getTime();
+        return !Number.isNaN(ms) && ms < cutoffMs;
+      });
+      if (toArchive.length === 0) {
+        if (!silent) {
+          showToast('Belum Ada yang Perlu Diarsip', `Semua riwayat selesai masih < ${days} hari.`, 'info');
+        }
+        return;
+      }
+      const moveIds = new Set(toArchive.map((h) => h.id));
+      setCompletedHistory((prev) => prev.filter((h) => !moveIds.has(h.id)));
+      setArchivedHistory((prev) => [...toArchive, ...prev.filter((h) => !moveIds.has(h.id))]);
+      if (user) {
+        toArchive.forEach((h) => {
+          addArchivedHistoryToCloud(user.uid, h).catch(console.error);
+          deleteCompletedHistoryFromCloud(user.uid, h.id).catch(console.error);
+        });
+      }
+      addLog('Auto-Arsip', `${toArchive.length} riwayat (> ${days} hari) dipindah ke Arsip`);
+      showToast('Arsip Otomatis Selesai', `${toArchive.length} riwayat lama dipindah ke Arsip.`, 'success');
+    },
+    [settings.autoArchiveDays, completedHistory, user, addLog, showToast]
+  );
 
   const handleMarkDetailsReady = (taskId: string) => {
     const nowIso = new Date().toISOString();
@@ -1511,6 +2314,55 @@ export default function App() {
       if (unsubFcm) unsubFcm();
     };
   }, []);
+
+  // 11. Auto-Archive Scheduler (once after hydration) & Native Companion Bridge
+  useEffect(() => {
+    if (!hydrated || autoArchivedOnceRef.current) return;
+    const t = setTimeout(() => {
+      if (!autoArchivedOnceRef.current) {
+        autoArchivedOnceRef.current = true;
+        runAutoArchive(true);
+      }
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [hydrated, runAutoArchive]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    registerNativeBridgeGlobals();
+
+    const drainNativeQueue = () => {
+      const queued = consumePendingNativeQuickAdds();
+      if (queued.length === 0) return;
+      queued.forEach((item) => {
+        const parsed = parseQuickTaskInput(item.rawText, settings.categories);
+        const hasSchedule = parsed.hasDeadline || parsed.hasReminder;
+        handleQuickCreate({
+          title: parsed.title || item.rawText,
+          description: '',
+          category: parsed.category || settings.categories[0]?.name || 'Umum',
+          subcategory: parsed.subcategory || '',
+          priority: parsed.priority || 'medium',
+          hasDeadline: parsed.hasDeadline,
+          dueDate: parsed.dueDate,
+          dueTime: parsed.dueTime,
+          hasReminder: parsed.hasReminder,
+          reminderDate: parsed.reminderDate,
+          reminderTime: parsed.reminderTime,
+          recurrence: parsed.recurrence || 'none',
+          tags: parsed.tags,
+          needsDetails: !hasSchedule || !parsed.category,
+        });
+      });
+    };
+
+    drainNativeQueue();
+    window.addEventListener('taskflow:native-quick-capture', drainNativeQueue);
+    return () => {
+      window.removeEventListener('taskflow:native-quick-capture', drainNativeQueue);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated]);
 
   const knownTags = useMemo(
     () => collectKnownTags(tasks, settings.categories),
@@ -2085,6 +2937,65 @@ export default function App() {
             })}
           </nav>
 
+          {/* Workspace Quick Tools */}
+          <div className="space-y-1">
+            <div className="px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Alat Produktivitas
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setHashtagProgressOpen(true);
+                setSidebarOpen(false);
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                <Hash className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Progress #Hashtag</span>
+              </span>
+              <span className="text-[11px] font-bold tabular-nums text-slate-400">
+                {knownTags.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDigestModalOpen(true);
+                setSidebarOpen(false);
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <span>Ringkasan Harian</span>
+              </span>
+              {stats.overdue > 0 && (
+                <span className="text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300">
+                  {stats.overdue}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTrashModalOpen(true);
+                setSidebarOpen(false);
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                <Trash2 className="w-4 h-4 text-rose-500" />
+                <span>Tempat Sampah</span>
+              </span>
+              {trashedTasks.length > 0 && (
+                <span className="text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300">
+                  {trashedTasks.length}
+                </span>
+              )}
+            </button>
+          </div>
+
           {/* Backup Mini Info */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3 space-y-1 text-xs">
             <div className="flex items-center justify-between font-bold text-slate-800 dark:text-slate-200">
@@ -2201,6 +3112,29 @@ export default function App() {
                 <PWAInstallButton variant="topbar" />
               </div>
 
+              <button
+                type="button"
+                onClick={() => setCommandPaletteOpen(true)}
+                title="Command Palette (Ctrl+K / Cmd+K)"
+                aria-label="Command Palette"
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer min-h-[40px]"
+              >
+                <Command className="w-3.5 h-3.5 text-indigo-500" />
+                <kbd className="text-[10px] font-mono px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-700 border border-slate-200 dark:border-slate-600">
+                  ⌘K
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDigestModalOpen(true)}
+                title="Ringkasan Harian & Smart Reschedule"
+                aria-label="Ringkasan Harian"
+                className="hidden sm:inline-flex p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 cursor-pointer min-h-[40px] min-w-[40px] items-center justify-center"
+              >
+                <Sparkles className="w-4 h-4" />
+              </button>
+
               {/* Quick-Add Incomplete Inbox Button + Badge */}
               <button
                 type="button"
@@ -2293,7 +3227,7 @@ export default function App() {
             {/* Compact Mobile View Switcher (Grid Wrap, zero horizontal scroll) */}
             <nav
               aria-label="Navigasi Cepat"
-              className="lg:hidden grid grid-cols-3 sm:grid-cols-5 gap-1.5"
+              className="lg:hidden grid grid-cols-3 sm:grid-cols-6 gap-1.5"
             >
               {(
                 [
@@ -2335,6 +3269,14 @@ export default function App() {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => setHashtagProgressOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <Hash className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Progress</span>
+              </button>
             </nav>
 
             {/* Urgent Push Notification Banner */}
@@ -2861,7 +3803,92 @@ export default function App() {
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBulkSelectMode((v) => {
+                            if (v) setSelectedTaskIds([]);
+                            return !v;
+                          });
+                        }}
+                        title="Mode Pilih Banyak (Aksi Massal)"
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                          bulkSelectMode || selectedTaskIds.length > 0
+                            ? 'bg-indigo-600 border-indigo-600 text-white'
+                            : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                        }`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Pilih</span>
+                        {selectedTaskIds.length > 0 && (
+                          <span className="tabular-nums">({selectedTaskIds.length})</span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTaskDensity((d) => (d === 'normal' ? 'compact' : 'normal'))
+                        }
+                        title={
+                          taskDensity === 'compact'
+                            ? 'Mode Padat Aktif (Klik untuk Normal)'
+                            : 'Ganti ke Mode Padat (Compact)'
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                          taskDensity === 'compact'
+                            ? 'bg-sky-600 border-sky-600 text-white'
+                            : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-sky-400'
+                        }`}
+                      >
+                        <Rows3 className="w-3.5 h-3.5" />
+                        <span className="hidden md:inline">
+                          {taskDensity === 'compact' ? 'Padat' : 'Normal'}
+                        </span>
+                      </button>
+
+                      <div className="hidden md:inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setTaskViewMode('list')}
+                          title="Tampilan Daftar"
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                            taskViewMode === 'list'
+                              ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          <LayoutList className="w-3.5 h-3.5" />
+                          <span>Daftar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTaskViewMode('kanban')}
+                          title="Papan Kanban (Drag & Drop)"
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                            taskViewMode === 'kanban'
+                              ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          <Columns3 className="w-3.5 h-3.5" />
+                          <span>Kanban</span>
+                        </button>
+                      </div>
+
+                      {taskViewMode === 'kanban' && (
+                        <select
+                          value={kanbanMode}
+                          onChange={(e) => setKanbanMode(e.target.value as KanbanGroupMode)}
+                          aria-label="Kolom Kanban"
+                          className="hidden md:block px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                        >
+                          <option value="schedule">Kolom: Jadwal</option>
+                          <option value="priority">Kolom: Prioritas</option>
+                        </select>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => setMobileFilterOpen((v) => !v)}
@@ -3141,7 +4168,148 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Task Cards */}
+                {/* Bulk Action Toolbar */}
+                {(bulkSelectMode || selectedTaskIds.length > 0) && (
+                  <div className="rounded-xl border border-indigo-300 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/40 p-3 space-y-2.5 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-indigo-800 dark:text-indigo-200 tabular-nums">
+                          {selectedTaskIds.length} tugas dipilih
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTaskIds(pagedTasks.map((t) => t.id))}
+                          className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                        >
+                          Pilih Halaman ({pagedTasks.length})
+                        </button>
+                        {selectedTaskIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTaskIds([])}
+                            className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                          >
+                            Bersihkan
+                          </button>
+                        )}
+                      </div>
+
+                      {selectedTaskIds.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleBulkComplete}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Selesai</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleBulkMoveDate(toDateStr(addDays(new Date(), 1)))}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <CalendarPlus className="w-3.5 h-3.5" />
+                            <span>Geser Besok</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleBulkDeleteToTrash}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Ke Sampah</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {selectedTaskIds.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-indigo-200/80 dark:border-indigo-800/60">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="date"
+                            value={bulkMoveDate}
+                            onChange={(e) => setBulkMoveDate(e.target.value)}
+                            className="flex-1 px-2 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleBulkMoveDate(bulkMoveDate)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer shrink-0"
+                          >
+                            Pindah Tgl
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={bulkMoveCategory}
+                            onChange={(e) => {
+                              setBulkMoveCategory(e.target.value);
+                              setBulkMoveSubcategory('');
+                            }}
+                            className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs"
+                          >
+                            <option value="">Pindah Kategori...</option>
+                            {settings.categories.map((c) => (
+                              <option key={c.id} value={c.name}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                          {bulkMoveCategory && (
+                            <select
+                              value={bulkMoveSubcategory}
+                              onChange={(e) => setBulkMoveSubcategory(e.target.value)}
+                              className="w-24 px-1.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs"
+                            >
+                              <option value="">Sub...</option>
+                              {(
+                                settings.categories.find((c) => c.name === bulkMoveCategory)
+                                  ?.subcategories || []
+                              ).map((s) => (
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <button
+                            type="button"
+                            disabled={!bulkMoveCategory}
+                            onClick={() =>
+                              handleBulkChangeCategory(bulkMoveCategory, bulkMoveSubcategory)
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer disabled:opacity-50 shrink-0"
+                          >
+                            <FolderInput className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={bulkAddTag}
+                            onChange={(e) => setBulkAddTag(e.target.value)}
+                            placeholder="Tambah #hashtag..."
+                            className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs"
+                          />
+                          <button
+                            type="button"
+                            disabled={!bulkAddTag.trim()}
+                            onClick={() => handleBulkAddTag(bulkAddTag)}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50 shrink-0"
+                          >
+                            + #Tag
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Task Cards / Kanban Board */}
                 {!hydrated ? (
                   <div className="space-y-3">
                     {[1, 2, 3].map((i) => (
@@ -3151,7 +4319,7 @@ export default function App() {
                       />
                     ))}
                   </div>
-                ) : pagedTasks.length === 0 ? (
+                ) : filteredTasks.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 sm:p-10 text-center space-y-2">
                     <div className="text-sm font-bold text-slate-800 dark:text-slate-100">
                       Tidak ada tugas ditemukan
@@ -3173,6 +4341,132 @@ export default function App() {
                       Buat Tugas Baru
                     </button>
                   </div>
+                ) : taskViewMode === 'kanban' ? (
+                  (() => {
+                    const todayStr = toDateStr(new Date());
+                    const nowMs = Date.now();
+                    const kanbanCols =
+                      kanbanMode === 'schedule'
+                        ? [
+                            { key: 'overdue', label: 'Terlambat', accent: 'border-rose-300 dark:border-rose-800 bg-rose-50/50 dark:bg-rose-950/20' },
+                            { key: 'today', label: 'Hari Ini', accent: 'border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20' },
+                            { key: 'upcoming', label: 'Mendatang', accent: 'border-sky-300 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/20' },
+                            { key: 'flexible', label: 'Fleksibel / Tanpa Jadwal', accent: 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60' },
+                          ]
+                        : [
+                            { key: 'critical', label: 'Kritis', accent: 'border-rose-300 dark:border-rose-800 bg-rose-50/50 dark:bg-rose-950/20' },
+                            { key: 'high', label: 'Tinggi', accent: 'border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20' },
+                            { key: 'medium', label: 'Sedang', accent: 'border-sky-300 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/20' },
+                            { key: 'low', label: 'Rendah', accent: 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60' },
+                          ];
+
+                    const colItemsMap = new Map<string, TaskItem[]>();
+                    kanbanCols.forEach((c) => colItemsMap.set(c.key, []));
+                    filteredTasks.slice(0, 120).forEach((t) => {
+                      if (kanbanMode === 'priority') {
+                        const pk = colItemsMap.has(t.priority) ? t.priority : 'medium';
+                        colItemsMap.get(pk)?.push(t);
+                        return;
+                      }
+                      const hasDl = hasValidDeadline(t) && Boolean(t.dueDate);
+                      const hasRem = !hasDl && hasValidReminder(t) && Boolean(t.reminderDate);
+                      const dueMs = parseDueTimestamp(t);
+                      if (hasDl && dueMs !== null && dueMs < nowMs) {
+                        colItemsMap.get('overdue')?.push(t);
+                      } else if (
+                        (hasDl && t.dueDate && t.dueDate <= todayStr) ||
+                        (hasRem && t.reminderDate && t.reminderDate <= todayStr)
+                      ) {
+                        colItemsMap.get('today')?.push(t);
+                      } else if (hasDl || hasRem) {
+                        colItemsMap.get('upcoming')?.push(t);
+                      } else {
+                        colItemsMap.get('flexible')?.push(t);
+                      }
+                    });
+
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 items-start">
+                        {kanbanCols.map((col) => {
+                          const colTasks = colItemsMap.get(col.key) || [];
+                          const isOver = dragOverKanbanCol === col.key;
+                          return (
+                            <div
+                              key={col.key}
+                              onDragOver={(e) => {
+                                e.preventDefault();
+                                setDragOverKanbanCol(col.key);
+                              }}
+                              onDragLeave={() => setDragOverKanbanCol(null)}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                setDragOverKanbanCol(null);
+                                const draggedId = e.dataTransfer.getData('text/task-id');
+                                if (draggedId) {
+                                  handleKanbanDropTask(draggedId, col.key);
+                                }
+                              }}
+                              className={`rounded-xl border p-2.5 space-y-2.5 min-h-[260px] transition-all ${col.accent} ${
+                                isOver ? 'ring-2 ring-indigo-500 border-indigo-500' : ''
+                              }`}
+                            >
+                              <div className="flex items-center justify-between px-1">
+                                <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                                  {col.label}
+                                </span>
+                                <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+                                  {colTasks.length}
+                                </span>
+                              </div>
+                              <div className="space-y-2">
+                                {colTasks.length === 0 ? (
+                                  <div className="py-8 text-center text-[11px] text-slate-400 border border-dashed border-slate-300/70 dark:border-slate-700 rounded-lg">
+                                    Seret tugas ke sini
+                                  </div>
+                                ) : (
+                                  colTasks.map((t) => (
+                                    <TaskCard
+                                      key={`kb_${col.key}_${t.id}`}
+                                      task={t}
+                                      categories={settings.categories}
+                                      templates={settings.notificationTemplates}
+                                      isCalendarConnected={Boolean(calendarAccessToken)}
+                                      density="compact"
+                                      draggableCard={true}
+                                      selectable={bulkSelectMode}
+                                      selected={selectedTaskIds.includes(t.id)}
+                                      onToggleSelect={toggleSelectTask}
+                                      onDragStartCard={(e, dragged) => {
+                                        e.dataTransfer.setData('text/task-id', dragged.id);
+                                      }}
+                                      onToggleComplete={handleToggleTaskComplete}
+                                      onEdit={(id) => {
+                                        setEditingTaskId(id);
+                                        setPrefillDate(null);
+                                        setTaskPrefillDraft(null);
+                                        setTaskModalOpen(true);
+                                      }}
+                                      onDelete={handleDeleteTask}
+                                      onToggleSubtask={handleToggleSubtask}
+                                      onAddSubtask={handleAddSubtask}
+                                      onDeleteSubtask={handleDeleteSubtask}
+                                      onSyncCalendar={handleSyncTaskToCalendar}
+                                      onSaveAsTemplate={handleSaveAsTemplate}
+                                      onMoveToTomorrow={handleMoveToTomorrow}
+                                      onTagClick={(tg) => {
+                                        setFilterTag((cur) => (cur === tg ? 'all' : tg));
+                                        setTaskPage(1);
+                                      }}
+                                    />
+                                  ))
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()
                 ) : groupedCategorySubSections ? (
                   <div className="space-y-4">
                     {groupedCategorySubSections.map((catBucket) => {
@@ -3226,7 +4520,7 @@ export default function App() {
                                       </span>
                                     </div>
                                   )}
-                                  <div className="space-y-2.5">
+                                  <div className={taskDensity === 'compact' ? 'space-y-1.5' : 'space-y-2.5'}>
                                     {sub.items.map((t) => (
                                       <TaskCard
                                         key={`${cKey}_${sub.key}_${t.id}`}
@@ -3234,6 +4528,10 @@ export default function App() {
                                         categories={settings.categories}
                                         templates={settings.notificationTemplates}
                                         isCalendarConnected={Boolean(calendarAccessToken)}
+                                        density={taskDensity}
+                                        selectable={bulkSelectMode}
+                                        selected={selectedTaskIds.includes(t.id)}
+                                        onToggleSelect={toggleSelectTask}
                                         onToggleComplete={handleToggleTaskComplete}
                                         onEdit={(id) => {
                                           setEditingTaskId(id);
@@ -3247,6 +4545,7 @@ export default function App() {
                                         onDeleteSubtask={handleDeleteSubtask}
                                         onSyncCalendar={handleSyncTaskToCalendar}
                                         onSaveAsTemplate={handleSaveAsTemplate}
+                                        onMoveToTomorrow={handleMoveToTomorrow}
                                         onTagClick={(tg) => {
                                           setFilterTag((cur) => (cur === tg ? 'all' : tg));
                                           setTaskPage(1);
@@ -3310,7 +4609,7 @@ export default function App() {
                           </button>
 
                           {!isCollapsed && (
-                            <div className="space-y-2.5 pl-1 sm:pl-2">
+                            <div className={`${taskDensity === 'compact' ? 'space-y-1.5' : 'space-y-2.5'} pl-1 sm:pl-2`}>
                               {sec.items.map((t) => (
                                 <TaskCard
                                   key={`${sKey}_${t.id}`}
@@ -3318,6 +4617,10 @@ export default function App() {
                                   categories={settings.categories}
                                   templates={settings.notificationTemplates}
                                   isCalendarConnected={Boolean(calendarAccessToken)}
+                                  density={taskDensity}
+                                  selectable={bulkSelectMode}
+                                  selected={selectedTaskIds.includes(t.id)}
+                                  onToggleSelect={toggleSelectTask}
                                   onToggleComplete={handleToggleTaskComplete}
                                   onEdit={(id) => {
                                     setEditingTaskId(id);
@@ -3331,6 +4634,7 @@ export default function App() {
                                   onDeleteSubtask={handleDeleteSubtask}
                                   onSyncCalendar={handleSyncTaskToCalendar}
                                   onSaveAsTemplate={handleSaveAsTemplate}
+                                  onMoveToTomorrow={handleMoveToTomorrow}
                                   onTagClick={(tg) => {
                                     setFilterTag((cur) => (cur === tg ? 'all' : tg));
                                     setTaskPage(1);
@@ -3344,7 +4648,7 @@ export default function App() {
                     })}
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className={taskDensity === 'compact' ? 'space-y-1.5' : 'space-y-3'}>
                     {pagedTasks.map((t) => (
                       <TaskCard
                         key={t.id}
@@ -3352,6 +4656,10 @@ export default function App() {
                         categories={settings.categories}
                         templates={settings.notificationTemplates}
                         isCalendarConnected={Boolean(calendarAccessToken)}
+                        density={taskDensity}
+                        selectable={bulkSelectMode}
+                        selected={selectedTaskIds.includes(t.id)}
+                        onToggleSelect={toggleSelectTask}
                         onToggleComplete={handleToggleTaskComplete}
                         onEdit={(id) => {
                           setEditingTaskId(id);
@@ -3365,6 +4673,7 @@ export default function App() {
                         onDeleteSubtask={handleDeleteSubtask}
                         onSyncCalendar={handleSyncTaskToCalendar}
                         onSaveAsTemplate={handleSaveAsTemplate}
+                        onMoveToTomorrow={handleMoveToTomorrow}
                         onTagClick={(tg) => {
                           setFilterTag((cur) => (cur === tg ? 'all' : tg));
                           setTaskPage(1);
@@ -3374,7 +4683,7 @@ export default function App() {
                   </div>
                 )}
 
-                {filteredTasks.length > 0 && (
+                {filteredTasks.length > 0 && taskViewMode !== 'kanban' && (
                   <PaginationFooter
                     page={safeTaskPage}
                     totalPages={totalTaskPages}
@@ -3447,6 +4756,8 @@ export default function App() {
                 onRequestCreateGoogleEvent={handleRequestCreateGoogleEvent}
                 onRequestDeleteGoogleEvent={handleRequestDeleteGoogleEvent}
                 onImportGoogleEventAsTask={handleImportGoogleEventAsTask}
+                onRescheduleTaskDate={handleRescheduleTaskDate}
+                onOpenTwoWaySync={handleOpenTwoWaySync}
               />
             )}
 
@@ -3454,6 +4765,9 @@ export default function App() {
             {currentView === 'history' && (
               <HistoryView
                 completedHistory={completedHistory}
+                archivedHistory={archivedHistory}
+                activeTasks={tasks.filter((t) => t.status === 'active')}
+                autoArchiveDays={settings.autoArchiveDays ?? 180}
                 activityLogs={activityLogs}
                 categories={settings.categories}
                 searchQuery={searchQuery}
@@ -3461,6 +4775,9 @@ export default function App() {
                 cardFilter={historyCardFilter}
                 onResetCardFilter={() => setHistoryCardFilter('all')}
                 onTogglePin={() => toggleViewPin('history')}
+                onUnarchiveItem={handleUnarchiveItem}
+                onRunAutoArchiveNow={() => runAutoArchive(false)}
+                onOpenHashtagProgress={() => setHashtagProgressOpen(true)}
                 onDuplicateFromHistory={(h) => {
                   const hasDl = h.hasDeadline !== false && Boolean(h.dueDate);
                   const nowIso = new Date().toISOString();
@@ -3523,6 +4840,9 @@ export default function App() {
                 tasks={tasks}
                 internalBackups={internalBackups}
                 pushPermission={pushPermission}
+                trashedCount={trashedTasks.length}
+                onOpenTrash={() => setTrashModalOpen(true)}
+                onRunAutoArchiveNow={() => runAutoArchive(false)}
                 onEditTask={(id) => {
                   setEditingTaskId(id);
                   setPrefillDate(null);
@@ -3949,6 +5269,101 @@ export default function App() {
         }}
       />
 
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        tasks={tasks}
+        categories={settings.categories}
+        trashedCount={trashedTasks.length}
+        theme={settings.theme}
+        isCalendarConnected={Boolean(calendarAccessToken)}
+        onNavigate={(view) => {
+          if (view === 'myday') setMyDayFocusScope('all');
+          setCurrentView(view);
+        }}
+        onOpenNewTask={() => {
+          setEditingTaskId(null);
+          setPrefillDate(null);
+          setTaskPrefillDraft(null);
+          setTaskModalOpen(true);
+        }}
+        onOpenQuickAdd={() => {
+          setQuickSheetInitial({ title: '', description: '' });
+          setQuickSheetOpen(true);
+        }}
+        onOpenDigest={() => setDigestModalOpen(true)}
+        onOpenHashtagProgress={() => setHashtagProgressOpen(true)}
+        onOpenTrash={() => setTrashModalOpen(true)}
+        onToggleTheme={toggleTheme}
+        onRunCalendarSync={handleOpenTwoWaySync}
+        onSelectTagFilter={(tag) => {
+          setCurrentView('tasks');
+          setFilterTag(tag);
+          setTaskPage(1);
+        }}
+        onEditTask={(id) => {
+          setEditingTaskId(id);
+          setPrefillDate(null);
+          setTaskPrefillDraft(null);
+          setTaskModalOpen(true);
+        }}
+        onToggleCompleteTask={handleToggleTaskComplete}
+        onMoveTaskTomorrow={handleMoveToTomorrow}
+      />
+
+      <DailyDigestModal
+        open={digestModalOpen}
+        onClose={() => setDigestModalOpen(false)}
+        tasks={tasks}
+        categories={settings.categories}
+        onEditTask={(id) => {
+          setEditingTaskId(id);
+          setPrefillDate(null);
+          setTaskPrefillDraft(null);
+          setTaskModalOpen(true);
+        }}
+        onSmartReschedule={handleSmartReschedule}
+      />
+
+      <HashtagProgressView
+        open={hashtagProgressOpen}
+        onClose={() => setHashtagProgressOpen(false)}
+        tasks={tasks}
+        completedHistory={completedHistory}
+        archivedHistory={archivedHistory}
+        categories={settings.categories}
+        onFilterByTagInTasks={(tag) => {
+          setCurrentView('tasks');
+          setFilterTag(tag);
+          setTaskPage(1);
+          setHashtagProgressOpen(false);
+        }}
+        onToggleCompleteTask={handleToggleTaskComplete}
+        onEditTask={(id) => {
+          setEditingTaskId(id);
+          setPrefillDate(null);
+          setTaskPrefillDraft(null);
+          setTaskModalOpen(true);
+        }}
+      />
+
+      <TrashModal
+        open={trashModalOpen}
+        onClose={() => setTrashModalOpen(false)}
+        trashedTasks={trashedTasks}
+        categories={settings.categories}
+        onRestoreTask={(id) => handleRestoreFromTrash(id)}
+        onPermanentDeleteTask={handlePermanentDeleteFromTrash}
+        onEmptyTrash={handleEmptyTrash}
+      />
+
+      <CalendarSyncPlanModal
+        plan={twoWaySyncPlan}
+        calendars={calendars}
+        onClose={() => setTwoWaySyncPlan(null)}
+        onExecute={handleExecuteTwoWaySync}
+      />
+
       <ConfirmModal
         dialog={confirmDialog}
         busy={confirmBusy}
@@ -3976,7 +5391,7 @@ export default function App() {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`rounded-xl border px-3.5 py-2.5 shadow-lg bg-white dark:bg-slate-900 text-xs flex items-start justify-between gap-3 ${
+            className={`rounded-xl border px-3.5 py-2.5 shadow-lg bg-white dark:bg-slate-900 text-xs flex items-center justify-between gap-3 ${
               t.type === 'danger'
                 ? 'border-rose-300 dark:border-rose-800'
                 : t.type === 'warning'
@@ -3986,19 +5401,35 @@ export default function App() {
                 : 'border-slate-200 dark:border-slate-800'
             }`}
           >
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="font-bold text-slate-900 dark:text-slate-100">{t.title}</div>
               {t.msg && (
-                <div className="text-slate-500 dark:text-slate-400 mt-0.5">{t.msg}</div>
+                <div className="text-slate-500 dark:text-slate-400 mt-0.5 truncate">{t.msg}</div>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
-              className="text-slate-400 hover:text-slate-600 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {t.actionLabel && t.onAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const act = t.onAction;
+                    setToasts((prev) => prev.filter((x) => x.id !== t.id));
+                    act?.();
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-bold text-[11px] hover:bg-indigo-100 cursor-pointer"
+                >
+                  <Undo2 className="w-3 h-3" />
+                  <span>{t.actionLabel}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         ))}
       </div>

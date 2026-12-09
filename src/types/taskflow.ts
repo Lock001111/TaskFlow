@@ -5,6 +5,9 @@ export type TaskStatus = 'active' | 'completed';
 export type ThemeMode = 'light' | 'dark';
 export type AppView = 'myday' | 'tasks' | 'calendar' | 'history' | 'settings';
 export type SettingsTab = 'sync' | 'calendar' | 'categories' | 'notifications' | 'export' | 'backup';
+export type TaskDensity = 'normal' | 'compact';
+export type TaskViewMode = 'list' | 'kanban';
+export type KanbanGroupMode = 'schedule' | 'priority';
 
 export type QuickPresetKind =
   | 'deadline'
@@ -70,10 +73,15 @@ export interface TaskItem {
   cycleCount: number;
   googleCalendarEventId?: string;
   googleCalendarId?: string;
+  googleCalendarUpdatedAt?: string;
   needsDetails?: boolean;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+}
+
+export interface TrashedTaskItem extends TaskItem {
+  deletedAt: string;
 }
 
 export interface TaskTemplate {
@@ -177,6 +185,11 @@ export interface WorkspaceSettings {
   quickAddPresets: QuickPresetItem[];
   selectedCalendarIds: string[];
   targetCalendarId: string;
+  categoryCalendarMap?: Record<string, string>;
+  twoWayCalendarSync?: boolean;
+  autoArchiveDays?: number;
+  defaultTaskDensity?: TaskDensity;
+  defaultTaskViewMode?: TaskViewMode;
   autoBackupEnabled: boolean;
   autoBackupIntervalMinutes: number;
   autoBackupWriteLocal: boolean;
@@ -189,7 +202,9 @@ export interface PersistedAppPayload {
   appVersion: string;
   exportedAt: string;
   tasks: TaskItem[];
+  trashedTasks?: TrashedTaskItem[];
   completedHistory: CompletedHistoryItem[];
+  archivedHistory?: CompletedHistoryItem[];
   activityLogs: ActivityLogItem[];
   deletedIds: Record<string, string>;
   sentNotifications: Record<string, string>;
@@ -224,6 +239,7 @@ export interface GoogleCalendarEvent {
   description?: string;
   location?: string;
   htmlLink?: string;
+  updated?: string;
   startDate: string; // YYYY-MM-DD
   startTime: string | null; // HH:MM or null if all-day
   endDate: string;

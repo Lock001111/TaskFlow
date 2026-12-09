@@ -88,6 +88,7 @@ export async function fetchCalendarEventsForMonth(
           description: ev.description ? String(ev.description) : undefined,
           location: ev.location ? String(ev.location) : undefined,
           htmlLink: ev.htmlLink ? String(ev.htmlLink) : undefined,
+          updated: ev.updated ? String(ev.updated) : undefined,
           startDate: startParsed.date,
           startTime: startParsed.time,
           endDate: endParsed.date,
@@ -101,9 +102,30 @@ export async function fetchCalendarEventsForMonth(
   return results.flat();
 }
 
+export function resolveTargetCalendarForTask(
+  task: Pick<TaskItem, 'category' | 'googleCalendarId'>,
+  defaultCalendarId: string,
+  categoryCalendarMap?: Record<string, string>
+): string {
+  const mapped = categoryCalendarMap?.[task.category];
+  if (mapped && mapped.trim()) return mapped.trim();
+  if (task.googleCalendarId && task.googleCalendarId.trim()) return task.googleCalendarId.trim();
+  return defaultCalendarId || 'primary';
+}
+
 function buildEventPayloadFromTask(task: TaskItem) {
-  const date = hasValidDeadline(task) && task.dueDate ? task.dueDate : toDateStr(new Date());
-  const time = task.dueTime || '09:00';
+  const date =
+    hasValidDeadline(task) && task.dueDate
+      ? task.dueDate
+      : task.hasReminder && task.reminderDate
+      ? task.reminderDate
+      : toDateStr(new Date());
+  const time =
+    hasValidDeadline(task) && task.dueTime
+      ? task.dueTime
+      : task.hasReminder && task.reminderTime
+      ? task.reminderTime
+      : '09:00';
   const startDt = new Date(`${date}T${time}:00`);
   const endDt = new Date(startDt.getTime() + 60 * 60 * 1000);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Jakarta';
@@ -141,7 +163,7 @@ export async function createCalendarEventFromTask(
   accessToken: string,
   calendarId: string,
   task: TaskItem
-): Promise<{ eventId: string; htmlLink?: string }> {
+): Promise<{ eventId: string; htmlLink?: string; updated?: string }> {
   const res = await fetch(
     `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events`,
     {
@@ -158,7 +180,11 @@ export async function createCalendarEventFromTask(
     throw new Error(`Gagal membuat acara di Google Calendar (${res.status}): ${errText}`);
   }
   const data = await res.json();
-  return { eventId: String(data.id), htmlLink: data.htmlLink };
+  return {
+    eventId: String(data.id),
+    htmlLink: data.htmlLink,
+    updated: data.updated ? String(data.updated) : new Date().toISOString(),
+  };
 }
 
 export async function updateCalendarEventFromTask(
@@ -166,7 +192,7 @@ export async function updateCalendarEventFromTask(
   calendarId: string,
   eventId: string,
   task: TaskItem
-): Promise<void> {
+): Promise<{ updated?: string }> {
   const res = await fetch(
     `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(
       eventId
@@ -184,6 +210,8 @@ export async function updateCalendarEventFromTask(
     const errText = await res.text();
     throw new Error(`Gagal memperbarui acara Google Calendar (${res.status}): ${errText}`);
   }
+  const data = await res.json();
+  return { updated: data.updated ? String(data.updated) : new Date().toISOString() };
 }
 
 export async function createStandaloneCalendarEvent(
@@ -243,4 +271,129 @@ export async function deleteCalendarEvent(
     const errText = await res.text();
     throw new Error(`Gagal menghapus acara Google Calendar (${res.status}): ${errText}`);
   }
+}
+
+export interface TwoWayGoogleToTaskItem {
+  task: TaskItem;
+  event: GoogleCalendarEvent;
+  nextTitle: string;
+  nextDate: string;
+  nextTime: string | null;
+  reason: string;
+}
+
+export interface TwoWayTaskToGoogleItem {
+  task: TaskItem;
+  event: GoogleCalendarEvent;
+  calendarId: string;
+  reason: string;
+}
+
+export interface TwoWayUnlinkedCreateItem {
+  task: TaskItem;
+  calendarId: string;
+}
+
+export interface TwoWaySyncPlan {
+  fromGoogleToTask: TwoWayGoogleToTaskItem[];
+  fromTaskToGoogle: TwoWayTaskToGoogleItem[];
+  unlinkedCreates: TwoWayUnlinkedCreateItem[];
+  unchangedCount: number;
+}
+
+function stripTaskFlowPrefix(summary: string): string {
+  return summary.replace(/^\[TaskFlow\]\s*/i, '').trim() || 'Tanpa Judul';
+}
+
+export function analyzeTwoWayCalendarSync(
+  tasks: TaskItem[],
+  googleEvents: GoogleCalendarEvent[],
+  defaultTargetCalendarId: string,
+  categoryCalendarMap?: Record<string, string>
+): TwoWaySyncPlan {
+  const eventById = new Map<string, GoogleCalendarEvent>();
+  googleEvents.forEach((ev) => {
+    if (ev.id) eventById.set(ev.id, ev);
+  });
+
+  const fromGoogleToTask: TwoWayGoogleToTaskItem[] = [];
+  const fromTaskToGoogle: TwoWayTaskToGoogleItem[] = [];
+  const unlinkedCreates: TwoWayUnlinkedCreateItem[] = [];
+  let unchangedCount = 0;
+
+  tasks
+    .filter((t) => t.status === 'active')
+    .forEach((task) => {
+      const targetCalId = resolveTargetCalendarForTask(
+        task,
+        defaultTargetCalendarId,
+        categoryCalendarMap
+      );
+      if (!task.googleCalendarEventId) {
+        if (hasValidDeadline(task) || (task.hasReminder && task.reminderDate)) {
+          unlinkedCreates.push({ task, calendarId: targetCalId });
+        }
+        return;
+      }
+
+      const ev = eventById.get(task.googleCalendarEventId);
+      if (!ev) return;
+
+      const taskDate = hasValidDeadline(task)
+        ? task.dueDate
+        : task.hasReminder
+        ? task.reminderDate || null
+        : null;
+      const taskTime = hasValidDeadline(task)
+        ? task.dueTime || '09:00'
+        : task.hasReminder
+        ? task.reminderTime || '09:00'
+        : '09:00';
+
+      const evTitleClean = stripTaskFlowPrefix(ev.summary);
+      const evTimeNorm = ev.startTime || '09:00';
+
+      const dateDiffers = Boolean(taskDate && ev.startDate !== taskDate);
+      const timeDiffers = Boolean(!ev.isAllDay && taskTime && evTimeNorm !== taskTime);
+      const titleDiffers = evTitleClean !== task.title.trim();
+
+      if (!dateDiffers && !timeDiffers && !titleDiffers) {
+        unchangedCount += 1;
+        return;
+      }
+
+      const evUpdatedMs = ev.updated ? new Date(ev.updated).getTime() : 0;
+      const lastSyncedMs = task.googleCalendarUpdatedAt
+        ? new Date(task.googleCalendarUpdatedAt).getTime()
+        : 0;
+      const taskUpdatedMs = task.updatedAt ? new Date(task.updatedAt).getTime() : 0;
+
+      const googleIsNewer =
+        evUpdatedMs > lastSyncedMs + 5000 && evUpdatedMs >= taskUpdatedMs;
+
+      const diffs: string[] = [];
+      if (dateDiffers) diffs.push(`Tanggal ${taskDate} -> ${ev.startDate}`);
+      if (timeDiffers) diffs.push(`Jam ${taskTime} -> ${evTimeNorm}`);
+      if (titleDiffers) diffs.push('Judul berubah');
+
+      if (googleIsNewer) {
+        fromGoogleToTask.push({
+          task,
+          event: ev,
+          nextTitle: evTitleClean,
+          nextDate: ev.startDate,
+          nextTime: ev.isAllDay ? taskTime : evTimeNorm,
+          reason: `Google Calendar lebih baru (${diffs.join(', ')})`,
+        });
+      } else {
+        fromTaskToGoogle.push({
+          task,
+          event: ev,
+          calendarId: ev.calendarId || targetCalId,
+          reason: `Tugas TaskFlow lebih baru (${diffs.join(', ')})`,
+        });
+      }
+    });
+
+  return { fromGoogleToTask, fromTaskToGoogle, unlinkedCreates, unchangedCount };
 }

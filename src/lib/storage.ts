@@ -88,6 +88,11 @@ export function createDefaultSettings(): WorkspaceSettings {
     quickAddPresets: JSON.parse(JSON.stringify(DEFAULT_QUICK_PRESETS)),
     selectedCalendarIds: ['primary'],
     targetCalendarId: 'primary',
+    categoryCalendarMap: {},
+    twoWayCalendarSync: true,
+    autoArchiveDays: 180,
+    defaultTaskDensity: 'normal',
+    defaultTaskViewMode: 'list',
     autoBackupEnabled: false,
     autoBackupIntervalMinutes: 60,
     autoBackupWriteLocal: true,
@@ -137,7 +142,9 @@ export function createInitialSeedPayload(): PersistedAppPayload {
         completedAt: null,
       },
     ],
+    trashedTasks: [],
     completedHistory: [],
+    archivedHistory: [],
     activityLogs: [
       {
         id: uid('log'),
@@ -151,6 +158,16 @@ export function createInitialSeedPayload(): PersistedAppPayload {
     inAppNotifications: [],
     settings: createDefaultSettings(),
   };
+}
+
+export const TRASH_RETENTION_DAYS = 30;
+
+export function purgeExpiredTrashedTasks<T extends { deletedAt: string }>(items: T[]): T[] {
+  const cutoffMs = Date.now() - TRASH_RETENTION_DAYS * 86400000;
+  return (items || []).filter((item) => {
+    const ms = new Date(item.deletedAt).getTime();
+    return Number.isNaN(ms) ? true : ms >= cutoffMs;
+  });
 }
 
 export async function loadLocalState(): Promise<{
@@ -184,6 +201,8 @@ export async function loadLocalState(): Promise<{
     saved = createInitialSeedPayload();
   } else {
     const defSettings = createDefaultSettings();
+    saved.trashedTasks = purgeExpiredTrashedTasks(Array.isArray(saved.trashedTasks) ? saved.trashedTasks : []);
+    saved.archivedHistory = Array.isArray(saved.archivedHistory) ? saved.archivedHistory : [];
     saved.settings = {
       ...defSettings,
       ...(saved.settings || {}),
@@ -203,6 +222,12 @@ export async function loadLocalState(): Promise<{
       quickAddPresets: saved.settings?.quickAddPresets?.length
         ? saved.settings.quickAddPresets
         : defSettings.quickAddPresets,
+      categoryCalendarMap: saved.settings?.categoryCalendarMap || {},
+      twoWayCalendarSync: saved.settings?.twoWayCalendarSync !== false,
+      autoArchiveDays:
+        typeof saved.settings?.autoArchiveDays === 'number' ? saved.settings.autoArchiveDays : 180,
+      defaultTaskDensity: saved.settings?.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
+      defaultTaskViewMode: saved.settings?.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
       pinnedHeaders: { ...defSettings.pinnedHeaders, ...(saved.settings?.pinnedHeaders || {}) },
     };
   }
