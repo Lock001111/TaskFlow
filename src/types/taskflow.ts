@@ -35,6 +35,9 @@ export type FloatingBarActionId =
   | 'viewMode'
   | 'filterPanel'
   | 'overdue'
+  | 'today'
+  | 'tomorrow'
+  | 'dayAfterTomorrow'
   | 'inbox'
   | 'reset'
   | 'quickAdd'
@@ -56,6 +59,9 @@ export const ALL_FLOATING_BAR_ACTIONS: { id: FloatingBarActionId; label: string;
   { id: 'viewMode', label: 'Tampilan Daftar / Kanban', shortLabel: 'Kanban' },
   { id: 'filterPanel', label: 'Buka / Tutup Panel Filter', shortLabel: 'Filter' },
   { id: 'overdue', label: 'Filter Cepat Terlambat', shortLabel: 'Terlambat' },
+  { id: 'today', label: 'Filter Cepat Hari Ini', shortLabel: 'Hari Ini' },
+  { id: 'tomorrow', label: 'Filter Cepat Besok', shortLabel: 'Besok' },
+  { id: 'dayAfterTomorrow', label: 'Filter Cepat Lusa', shortLabel: 'Lusa' },
   { id: 'inbox', label: 'Filter Cepat Input Cepat', shortLabel: 'Input Cepat' },
   { id: 'reset', label: 'Reset Semua Filter', shortLabel: 'Reset' },
   { id: 'quickAdd', label: 'Buka Catat Cepat', shortLabel: 'Catat Cepat' },

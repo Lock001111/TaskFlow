@@ -401,7 +401,7 @@ export function sanitizeWorkspaceSettings(
       const validIds = new Set(ALL_FLOATING_BAR_ACTIONS.map((a) => a.id));
       if (!Array.isArray(s.floatingBarActions)) return [...DEFAULT_FLOATING_BAR_ACTIONS];
       const cleaned: FloatingBarActionId[] = [];
-      for (const item of s.floatingBarActions.slice(0, 12)) {
+      for (const item of s.floatingBarActions.slice(0, 20)) {
         if (typeof item === 'string' && validIds.has(item as FloatingBarActionId) && !cleaned.includes(item as FloatingBarActionId)) {
           cleaned.push(item as FloatingBarActionId);
         }

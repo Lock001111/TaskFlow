@@ -183,8 +183,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     setSwipeOffset(0);
   };
 
-  return (
-    <div className="relative overflow-hidden rounded-xl">
+  const cardElement = (
+    <div className="relative overflow-hidden rounded-xl flex-1 min-w-0">
       {/* Mobile Swipe Reveal Layer */}
       {Math.abs(swipeOffset) > 12 && (
         <div
@@ -231,7 +231,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       >
         {variant === 'kanban' ? (
           <div className="space-y-2.5">
-            {/* Kanban Row 1: Select/Grip/Done + Title + Compact Actions */}
+            {/* Kanban Row 1: Grip/Done + Title + Compact Actions */}
             <div className="flex items-start gap-2">
               {draggableCard && (
                 <span
@@ -240,15 +240,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 >
                   <GripVertical className="w-3.5 h-3.5" />
                 </span>
-              )}
-              {selectable && onToggleSelect && (
-                <input
-                  type="checkbox"
-                  checked={selected}
-                  onChange={() => onToggleSelect(task.id)}
-                  aria-label={`Pilih ${task.title}`}
-                  className="mt-1 w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
-                />
               )}
               <button
                 type="button"
@@ -394,16 +385,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 >
                   <GripVertical className="w-3.5 h-3.5" />
                 </span>
-              )}
-
-              {selectable && onToggleSelect && (
-                <input
-                  type="checkbox"
-                  checked={selected}
-                  onChange={() => onToggleSelect(task.id)}
-                  aria-label={`Pilih ${task.title}`}
-                  className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
-                />
               )}
 
               <button
@@ -560,7 +541,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </div>
         ) : (
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3">
-          {/* Left: Select + Drag + Check + Content */}
+          {/* Left: Drag + Check + Content */}
           <div className="flex items-start gap-2 sm:gap-2.5 min-w-0 flex-1">
             {draggableCard && (
               <span
@@ -569,16 +550,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               >
                 <GripVertical className="w-4 h-4" />
               </span>
-            )}
-
-            {selectable && onToggleSelect && (
-              <input
-                type="checkbox"
-                checked={selected}
-                onChange={() => onToggleSelect(task.id)}
-                aria-label={`Pilih ${task.title}`}
-                className="mt-1 w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
-              />
             )}
 
             <button
@@ -896,4 +867,35 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       </article>
     </div>
   );
+
+  if (selectable && onToggleSelect) {
+    return (
+      <div
+        className={`flex gap-2 sm:gap-2.5 ${
+          isCompact && variant !== 'kanban' ? 'items-center' : 'items-start'
+        }`}
+      >
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={selected}
+          aria-label={`Pilih ${task.title}`}
+          title={selected ? 'Batalkan pilihan tugas' : 'Pilih tugas ini'}
+          onClick={() => onToggleSelect(task.id)}
+          className={`w-6 h-6 sm:w-5.5 sm:h-5.5 rounded-lg border-2 flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-xs ${
+            !isCompact || variant === 'kanban' ? 'mt-3' : ''
+          } ${
+            selected
+              ? 'bg-indigo-600 border-indigo-600 text-white ring-2 ring-indigo-500/25'
+              : 'border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 hover:border-indigo-500'
+          }`}
+        >
+          {selected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+        </button>
+        {cardElement}
+      </div>
+    );
+  }
+
+  return cardElement;
 };

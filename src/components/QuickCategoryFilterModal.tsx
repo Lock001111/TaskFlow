@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Filter, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Filter, Plus, Trash2, X } from 'lucide-react';
 import {
   MAX_QUICK_CAT_FILTERS,
   type CategoryGroup,
@@ -202,59 +202,93 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
             </div>
           </form>
 
-          {/* 1-Click Suggestions */}
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Tambah Cepat dari Kategori Anda
+          {/* 1-Click Suggestions (Grouped cleanly per Category) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Tambah Cepat dari Kategori Anda
+              </span>
+              <span className="text-[10.5px] text-slate-400 dark:text-slate-500">
+                Klik 1x untuk langsung pasang
+              </span>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {categories.slice(0, 6).map((c) => {
+            <div className="max-h-56 overflow-y-auto pr-1 space-y-2">
+              {categories.map((c) => {
                 const addedCat = sortedInitial.some(
                   (f) => f.category.toLowerCase() === c.name.toLowerCase() && !f.subcategory
                 );
+                const catSubs = sortSubcategoriesAlpha(c.subcategories || []);
                 return (
-                  <React.Fragment key={c.id}>
-                    <button
-                      type="button"
-                      disabled={addedCat}
-                      onClick={() => handleQuickPresetAdd(c.name)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                        addedCat
-                          ? 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400 cursor-default'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
-                      }`}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full"
-                        style={{ backgroundColor: c.color }}
-                      />
-                      {addedCat ? `✓ ${c.name}` : `+ ${c.name}`}
-                    </button>
-                    {sortSubcategoriesAlpha(c.subcategories || [])
-                      .slice(0, 2)
-                      .map((sub) => {
-                        const addedSub = sortedInitial.some(
-                          (f) =>
-                            f.category.toLowerCase() === c.name.toLowerCase() &&
-                            (f.subcategory || '').toLowerCase() === sub.toLowerCase()
-                        );
-                        return (
-                          <button
-                            key={`${c.id}-${sub}`}
-                            type="button"
-                            disabled={addedSub}
-                            onClick={() => handleQuickPresetAdd(c.name, sub)}
-                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                              addedSub
-                                ? 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400 cursor-default'
-                                : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
-                            }`}
-                          >
-                            {addedSub ? `✓ ${c.name}/${sub}` : `+ ${c.name}/${sub}`}
-                          </button>
-                        );
-                      })}
-                  </React.Fragment>
+                  <div
+                    key={c.id}
+                    className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: c.color }}
+                        />
+                        <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                          {c.name}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={addedCat || sortedInitial.length >= MAX_QUICK_CAT_FILTERS}
+                        onClick={() => handleQuickPresetAdd(c.name)}
+                        className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-[11px] font-semibold shrink-0 transition-colors ${
+                          addedCat
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 cursor-default'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400 hover:text-indigo-600 cursor-pointer disabled:opacity-50'
+                        }`}
+                      >
+                        {addedCat ? (
+                          <>
+                            <Check className="w-3 h-3 shrink-0" />
+                            <span>Terpasang</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-3 h-3 shrink-0" />
+                            <span>Kategori</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {catSubs.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/60">
+                        {catSubs.map((sub) => {
+                          const addedSub = sortedInitial.some(
+                            (f) =>
+                              f.category.toLowerCase() === c.name.toLowerCase() &&
+                              (f.subcategory || '').toLowerCase() === sub.toLowerCase()
+                          );
+                          return (
+                            <button
+                              key={`${c.id}-${sub}`}
+                              type="button"
+                              disabled={addedSub || sortedInitial.length >= MAX_QUICK_CAT_FILTERS}
+                              onClick={() => handleQuickPresetAdd(c.name, sub)}
+                              className={`inline-flex items-center gap-1 h-7 px-2 rounded-md border text-[11px] font-semibold transition-colors ${
+                                addedSub
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 cursor-default'
+                                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400 hover:text-indigo-600 cursor-pointer disabled:opacity-50'
+                              }`}
+                            >
+                              {addedSub ? (
+                                <Check className="w-3 h-3 shrink-0" />
+                              ) : (
+                                <Plus className="w-3 h-3 shrink-0" />
+                              )}
+                              <span>{sub}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

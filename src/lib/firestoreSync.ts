@@ -179,7 +179,7 @@ function sanitizeFloatingBarActionsForCloud(actions?: FloatingBarActionId[]): Fl
   const valid = new Set(ALL_FLOATING_BAR_ACTIONS.map((a) => a.id));
   if (!Array.isArray(actions)) return [...DEFAULT_FLOATING_BAR_ACTIONS];
   const out: FloatingBarActionId[] = [];
-  for (const a of actions.slice(0, 12)) {
+  for (const a of actions.slice(0, 20)) {
     if (typeof a === 'string' && valid.has(a as FloatingBarActionId) && !out.includes(a as FloatingBarActionId)) {
       out.push(a as FloatingBarActionId);
     }

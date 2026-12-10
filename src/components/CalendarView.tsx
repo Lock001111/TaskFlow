@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   BellRing,
   CalendarPlus,
   Check,
@@ -737,9 +738,21 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                               onSelectDate(dateStr);
                               onClearCardFilter?.();
                             }}
-                            className="text-left text-xs font-bold text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                            title={
+                              task.description && task.description.trim()
+                                ? `${task.title} — ${task.description.trim()}`
+                                : task.title
+                            }
+                            className="text-left text-xs leading-snug text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer min-w-0 flex-1 line-clamp-3 break-words"
                           >
-                            {task.title}
+                            <span className="font-bold">{task.title}</span>
+                            {task.description && task.description.trim() && (
+                              <span className="text-[11px] font-normal text-slate-600 dark:text-slate-400">
+                                {' '}
+                                <ArrowRight className="inline w-3 h-3 text-indigo-500 mx-0.5 -mt-0.5 shrink-0" />{' '}
+                                {task.description.trim()}
+                              </span>
+                            )}
                           </button>
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${prio.badgeClass}`}
@@ -906,8 +919,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                          {task.title}
+                        <div
+                          className="min-w-0 flex-1 text-xs leading-snug line-clamp-3 break-words"
+                          title={
+                            task.description && task.description.trim()
+                              ? `${task.title} — ${task.description.trim()}`
+                              : task.title
+                          }
+                        >
+                          <span className="font-bold text-slate-900 dark:text-slate-100">
+                            {task.title}
+                          </span>
+                          {task.description && task.description.trim() && (
+                            <span className="text-[11px] font-normal text-slate-600 dark:text-slate-400">
+                              {' '}
+                              <ArrowRight className="inline w-3 h-3 text-indigo-500 mx-0.5 -mt-0.5 shrink-0" />{' '}
+                              {task.description.trim()}
+                            </span>
+                          )}
                         </div>
                         <span
                           className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${prio.badgeClass}`}

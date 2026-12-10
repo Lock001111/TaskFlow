@@ -7,6 +7,8 @@ import {
   Bell,
   BookMarked,
   Calendar as CalendarIcon,
+  CalendarClock,
+  CalendarDays,
   CalendarPlus,
   Check,
   CheckCircle2,
@@ -263,7 +265,8 @@ export default function App() {
   const [calendarCardFilter, setCalendarCardFilter] = useState<CalendarCardFilter>('none');
   const [historyCardFilter, setHistoryCardFilter] = useState<HistoryCardFilter>('all');
   const [collapsedTaskGroups, setCollapsedTaskGroups] = useState<Record<string, boolean>>({});
-  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [filterSectionOpen, setFilterSectionOpen] = useState(false);
+  const [groupSortSectionOpen, setGroupSortSectionOpen] = useState(false);
   const [mobilePeriodExpanded, setMobilePeriodExpanded] = useState(false);
   const [mobileTagExpanded, setMobileTagExpanded] = useState(false);
   const [sortBy, setSortBy] = useState<string>('dueAsc');
@@ -2800,6 +2803,10 @@ export default function App() {
     const qTag = q.replace(/^#+/, '');
     const nowMs = Date.now();
     const sevenDaysMs = nowMs + 7 * 86400000;
+    const todayDateObj = new Date();
+    const todayStr = toDateStr(todayDateObj);
+    const tomorrowStr = toDateStr(addDays(todayDateObj, 1));
+    const lusaStr = toDateStr(addDays(todayDateObj, 2));
     const unitMap: Record<string, string> = {
       daily: 'days',
       weekly: 'weeks',
@@ -2827,6 +2834,7 @@ export default function App() {
       const hasDl = hasValidDeadline(t);
       const hasRem = !hasDl && hasValidReminder(t);
       const dueMs = parseDueTimestamp(t);
+      const effectiveDate = hasDl ? t.dueDate : hasRem ? t.reminderDate : null;
       if (filterStatus === 'active' && t.status !== 'active') return false;
       if (filterStatus === 'completed' && t.status !== 'completed') return false;
       if (filterStatus === 'no_deadline' && !(t.status === 'active' && !hasDl)) return false;
@@ -2834,6 +2842,24 @@ export default function App() {
       if (
         filterStatus === 'overdue' &&
         !(t.status === 'active' && hasDl && dueMs !== null && dueMs < nowMs)
+      ) {
+        return false;
+      }
+      if (
+        filterStatus === 'today' &&
+        !(t.status === 'active' && effectiveDate === todayStr)
+      ) {
+        return false;
+      }
+      if (
+        filterStatus === 'tomorrow' &&
+        !(t.status === 'active' && effectiveDate === tomorrowStr)
+      ) {
+        return false;
+      }
+      if (
+        filterStatus === 'day_after_tomorrow' &&
+        !(t.status === 'active' && effectiveDate === lusaStr)
       ) {
         return false;
       }
@@ -4292,13 +4318,13 @@ export default function App() {
                           });
                         }}
                         title="Mode Pilih Banyak (Aksi Massal)"
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer min-h-[36px] ${
+                        className={`inline-flex items-center justify-center gap-1.5 h-9 px-3 sm:min-w-[88px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
                           bulkSelectMode || selectedTaskIds.length > 0
                             ? 'bg-indigo-600 border-indigo-600 text-white'
                             : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
                         }`}
                       >
-                        <CheckSquare className="w-3.5 h-3.5" />
+                        <CheckSquare className="w-3.5 h-3.5 shrink-0" />
                         <span className="hidden sm:inline">Pilih</span>
                         {selectedTaskIds.length > 0 && (
                           <span className="tabular-nums">({selectedTaskIds.length})</span>
@@ -4315,43 +4341,43 @@ export default function App() {
                             ? 'Mode Padat Aktif (Klik untuk Normal)'
                             : 'Ganti ke Mode Padat (Compact)'
                         }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer min-h-[36px] ${
+                        className={`inline-flex items-center justify-center gap-1.5 h-9 px-3 sm:min-w-[88px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
                           taskDensity === 'compact'
                             ? 'bg-sky-600 border-sky-600 text-white'
                             : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-sky-400'
                         }`}
                       >
-                        <Rows3 className="w-3.5 h-3.5" />
+                        <Rows3 className="w-3.5 h-3.5 shrink-0" />
                         <span className="hidden md:inline">
                           {taskDensity === 'compact' ? 'Padat' : 'Normal'}
                         </span>
                       </button>
 
-                      <div className="hidden md:inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
+                      <div className="hidden md:inline-flex items-stretch h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
                         <button
                           type="button"
                           onClick={() => setTaskViewMode('list')}
                           title="Tampilan Daftar"
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                          className={`inline-flex items-center justify-center gap-1.5 h-full px-3 min-w-[78px] rounded-md text-xs font-semibold cursor-pointer transition-colors ${
                             taskViewMode === 'list'
                               ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
                               : 'text-slate-600 dark:text-slate-400'
                           }`}
                         >
-                          <LayoutList className="w-3.5 h-3.5" />
+                          <LayoutList className="w-3.5 h-3.5 shrink-0" />
                           <span>Daftar</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setTaskViewMode('kanban')}
                           title="Papan Kanban (Drag & Drop)"
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                          className={`inline-flex items-center justify-center gap-1.5 h-full px-3 min-w-[78px] rounded-md text-xs font-semibold cursor-pointer transition-colors ${
                             taskViewMode === 'kanban'
                               ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
                               : 'text-slate-600 dark:text-slate-400'
                           }`}
                         >
-                          <Columns3 className="w-3.5 h-3.5" />
+                          <Columns3 className="w-3.5 h-3.5 shrink-0" />
                           <span>Kanban</span>
                         </button>
                       </div>
@@ -4361,7 +4387,7 @@ export default function App() {
                           value={kanbanMode}
                           onChange={(e) => setKanbanMode(e.target.value as KanbanGroupMode)}
                           aria-label="Kolom Kanban"
-                          className="hidden md:block px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 min-h-[36px]"
+                          className="hidden md:block h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
                         >
                           <option value="schedule">Kolom: Jadwal</option>
                           <option value="priority">Kolom: Prioritas</option>
@@ -4370,14 +4396,18 @@ export default function App() {
 
                       <button
                         type="button"
-                        onClick={() => setMobileFilterOpen((v) => !v)}
-                        className={`sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer min-h-[36px] ${
-                          mobileFilterOpen || activeFilterCount > 0
+                        onClick={() => {
+                          const anyOpen = filterSectionOpen || groupSortSectionOpen;
+                          setFilterSectionOpen(!anyOpen);
+                          setGroupSortSectionOpen(!anyOpen);
+                        }}
+                        className={`sm:hidden inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                          filterSectionOpen || groupSortSectionOpen || activeFilterCount > 0
                             ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
                             : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                         }`}
                       >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
                         <span>Filter</span>
                         {activeFilterCount > 0 && (
                           <span className="tabular-nums">({activeFilterCount})</span>
@@ -4388,9 +4418,9 @@ export default function App() {
                         type="button"
                         onClick={resetFilters}
                         title="Reset semua filter, pengelompokan, dan urutan"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer min-h-[36px]"
+                        className="inline-flex items-center justify-center gap-1.5 h-9 px-3 sm:min-w-[88px] rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer transition-colors"
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
+                        <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                         <span>Reset</span>
                       </button>
 
@@ -4400,7 +4430,7 @@ export default function App() {
                         title={
                           settings.pinnedHeaders.tasks ? 'Lepas sematan header' : 'Sematkan header'
                         }
-                        className={`hidden lg:inline-flex p-2 rounded-lg border cursor-pointer transition-colors min-h-[36px] min-w-[36px] items-center justify-center ${
+                        className={`hidden lg:inline-flex h-9 w-9 rounded-lg border cursor-pointer transition-colors items-center justify-center shrink-0 ${
                           settings.pinnedHeaders.tasks
                             ? 'bg-indigo-600 border-indigo-600 text-white'
                             : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
@@ -4581,177 +4611,240 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Row 3: Clean Flat Filter, Grouping & Sorting Panel */}
-                  <div
-                    className={`${
-                      mobileFilterOpen ? 'block' : 'hidden sm:block'
-                    } pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3`}
-                  >
-                    {/* Group 1: Filter Parameters (5 full-width columns on lg+) */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          <Filter className="w-3.5 h-3.5 text-indigo-500" />
-                          Filter Tugas
-                        </span>
+                  {/* Row 3: Collapsible Filter Tugas & Pengelompokan & Urutan Panels */}
+                  {(() => {
+                    const filterOnlyCount =
+                      (filterStatus !== 'active' ? 1 : 0) +
+                      (filterPriority !== 'all' ? 1 : 0) +
+                      (filterCategory !== 'all' ? 1 : 0) +
+                      (filterSubcategory !== 'all' ? 1 : 0) +
+                      (filterTag !== 'all' ? 1 : 0);
+                    const groupSortChangedCount =
+                      (groupBy !== 'category_sub' ? 1 : 0) + (sortBy !== 'dueAsc' ? 1 : 0);
+
+                    return (
+                      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                        {/* Collapsible Trigger Bar */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setFilterSectionOpen((v) => !v)}
+                            aria-expanded={filterSectionOpen}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                              filterSectionOpen || filterOnlyCount > 0
+                                ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
+                                : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <Filter className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                              <span className="uppercase tracking-wide text-[11px]">Filter Tugas</span>
+                              {filterOnlyCount > 0 && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-bold tabular-nums">
+                                  {filterOnlyCount}
+                                </span>
+                              )}
+                            </span>
+                            {filterSectionOpen ? (
+                              <ChevronUp className="w-4 h-4 shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 shrink-0" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setGroupSortSectionOpen((v) => !v)}
+                            aria-expanded={groupSortSectionOpen}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                              groupSortSectionOpen || groupSortChangedCount > 0
+                                ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-300'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <ArrowUpDown className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                              <span className="uppercase tracking-wide text-[11px]">
+                                Pengelompokan &amp; Urutan
+                              </span>
+                              {groupSortChangedCount > 0 && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold tabular-nums">
+                                  {groupSortChangedCount}
+                                </span>
+                              )}
+                            </span>
+                            {groupSortSectionOpen ? (
+                              <ChevronUp className="w-4 h-4 shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 shrink-0" />
+                            )}
+                          </button>
+                        </div>
+
+                        {/* Group 1: Filter Parameters (Collapsible) */}
+                        {filterSectionOpen && (
+                          <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                              <label className="flex flex-col gap-1 min-w-0">
+                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Status
+                                </span>
+                                <select
+                                  value={filterStatus}
+                                  onChange={(e) => {
+                                    setFilterStatus(e.target.value);
+                                    setTaskPage(1);
+                                  }}
+                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                                >
+                                  <option value="active">Aktif</option>
+                                  <option value="all">Semua Status</option>
+                                  <option value="overdue">Terlambat</option>
+                                  <option value="today">Hari Ini</option>
+                                  <option value="tomorrow">Besok</option>
+                                  <option value="day_after_tomorrow">Lusa</option>
+                                  <option value="upcoming">7 Hari Kedepan</option>
+                                  <option value="with_reminder">Pengingat Saja</option>
+                                  <option value="no_deadline">Tanpa Deadline</option>
+                                  <option value="completed">Selesai</option>
+                                </select>
+                              </label>
+
+                              <label className="flex flex-col gap-1 min-w-0">
+                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Prioritas
+                                </span>
+                                <select
+                                  value={filterPriority}
+                                  onChange={(e) => {
+                                    setFilterPriority(e.target.value);
+                                    setTaskPage(1);
+                                  }}
+                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                                >
+                                  <option value="all">Semua</option>
+                                  <option value="critical">Kritis</option>
+                                  <option value="high">Tinggi</option>
+                                  <option value="medium">Sedang</option>
+                                  <option value="low">Rendah</option>
+                                </select>
+                              </label>
+
+                              <label className="flex flex-col gap-1 min-w-0">
+                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Kategori
+                                </span>
+                                <select
+                                  value={filterCategory}
+                                  onChange={(e) => {
+                                    setFilterCategory(e.target.value);
+                                    setFilterSubcategory('all');
+                                    setTaskPage(1);
+                                  }}
+                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                                >
+                                  <option value="all">Semua</option>
+                                  {allCategoryNames.map((c) => (
+                                    <option key={c} value={c}>
+                                      {c}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <label className="flex flex-col gap-1 min-w-0">
+                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Subkategori
+                                </span>
+                                <select
+                                  value={filterSubcategory}
+                                  onChange={(e) => {
+                                    setFilterSubcategory(e.target.value);
+                                    setTaskPage(1);
+                                  }}
+                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                                >
+                                  <option value="all">Semua</option>
+                                  {availableFilterSubs.map((s) => (
+                                    <option key={s} value={s}>
+                                      {s}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <label className="flex flex-col gap-1 min-w-0 col-span-2 sm:col-span-1">
+                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Hashtag (#)
+                                </span>
+                                <select
+                                  value={filterTag}
+                                  onChange={(e) => {
+                                    setFilterTag(e.target.value);
+                                    setTaskPage(1);
+                                  }}
+                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                                >
+                                  <option value="all">Semua Tag</option>
+                                  {knownTags.map((tg) => (
+                                    <option key={tg} value={tg}>
+                                      #{tg}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Group 2: Grouping & Sorting Parameters (Collapsible) */}
+                        {groupSortSectionOpen && (
+                          <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <label className="flex flex-col gap-1 min-w-0">
+                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Kelompokkan (Grouping)
+                                </span>
+                                <select
+                                  value={groupBy}
+                                  onChange={(e) => setGroupBy(e.target.value as TaskGroupByMode)}
+                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                                >
+                                  <option value="category_sub">Kategori &amp; Subkategori (Default)</option>
+                                  <option value="category">Kategori Saja</option>
+                                  <option value="priority">Prioritas</option>
+                                  <option value="deadline">Jadwal / Batas Waktu</option>
+                                  <option value="tag">#Hashtag</option>
+                                  <option value="recurrence">Periode Pengulangan</option>
+                                  <option value="none">Tanpa Grup (Daftar Rata)</option>
+                                </select>
+                              </label>
+
+                              <label className="flex flex-col gap-1 min-w-0">
+                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                  Urutkan (Sorting)
+                                </span>
+                                <select
+                                  value={sortBy}
+                                  onChange={(e) => {
+                                    setSortBy(e.target.value);
+                                    setTaskPage(1);
+                                  }}
+                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
+                                >
+                                  <option value="dueAsc">Jadwal Terdekat</option>
+                                  <option value="dueDesc">Jadwal Terjauh</option>
+                                  <option value="priorityDesc">Prioritas Tertinggi</option>
+                                  <option value="createdDesc">Terbaru Dibuat</option>
+                                  <option value="titleAsc">Judul (A-Z)</option>
+                                </select>
+                              </label>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-                        <label className="flex flex-col gap-1 min-w-0">
-                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            Status
-                          </span>
-                          <select
-                            value={filterStatus}
-                            onChange={(e) => {
-                              setFilterStatus(e.target.value);
-                              setTaskPage(1);
-                            }}
-                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                          >
-                            <option value="active">Aktif</option>
-                            <option value="all">Semua Status</option>
-                            <option value="overdue">Terlambat</option>
-                            <option value="upcoming">7 Hari Kedepan</option>
-                            <option value="with_reminder">Pengingat Saja</option>
-                            <option value="no_deadline">Tanpa Deadline</option>
-                            <option value="completed">Selesai</option>
-                          </select>
-                        </label>
-
-                        <label className="flex flex-col gap-1 min-w-0">
-                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            Prioritas
-                          </span>
-                          <select
-                            value={filterPriority}
-                            onChange={(e) => {
-                              setFilterPriority(e.target.value);
-                              setTaskPage(1);
-                            }}
-                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                          >
-                            <option value="all">Semua</option>
-                            <option value="critical">Kritis</option>
-                            <option value="high">Tinggi</option>
-                            <option value="medium">Sedang</option>
-                            <option value="low">Rendah</option>
-                          </select>
-                        </label>
-
-                        <label className="flex flex-col gap-1 min-w-0">
-                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            Kategori
-                          </span>
-                          <select
-                            value={filterCategory}
-                            onChange={(e) => {
-                              setFilterCategory(e.target.value);
-                              setFilterSubcategory('all');
-                              setTaskPage(1);
-                            }}
-                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                          >
-                            <option value="all">Semua</option>
-                            {allCategoryNames.map((c) => (
-                              <option key={c} value={c}>
-                                {c}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-
-                        <label className="flex flex-col gap-1 min-w-0">
-                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            Subkategori
-                          </span>
-                          <select
-                            value={filterSubcategory}
-                            onChange={(e) => {
-                              setFilterSubcategory(e.target.value);
-                              setTaskPage(1);
-                            }}
-                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                          >
-                            <option value="all">Semua</option>
-                            {availableFilterSubs.map((s) => (
-                              <option key={s} value={s}>
-                                {s}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-
-                        <label className="flex flex-col gap-1 min-w-0 col-span-2 sm:col-span-1">
-                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            Hashtag (#)
-                          </span>
-                          <select
-                            value={filterTag}
-                            onChange={(e) => {
-                              setFilterTag(e.target.value);
-                              setTaskPage(1);
-                            }}
-                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                          >
-                            <option value="all">Semua Tag</option>
-                            {knownTags.map((tg) => (
-                              <option key={tg} value={tg}>
-                                #{tg}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
-                    </div>
-
-                    {/* Group 2: Grouping & Sorting Parameters */}
-                    <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        <ArrowUpDown className="w-3.5 h-3.5 text-emerald-500" />
-                        Pengelompokan &amp; Urutan
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <label className="flex flex-col gap-1 min-w-0">
-                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            Kelompokkan (Grouping)
-                          </span>
-                          <select
-                            value={groupBy}
-                            onChange={(e) => setGroupBy(e.target.value as TaskGroupByMode)}
-                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                          >
-                            <option value="category_sub">Kategori &amp; Subkategori (Default)</option>
-                            <option value="category">Kategori Saja</option>
-                            <option value="priority">Prioritas</option>
-                            <option value="deadline">Jadwal / Batas Waktu</option>
-                            <option value="tag">#Hashtag</option>
-                            <option value="recurrence">Periode Pengulangan</option>
-                            <option value="none">Tanpa Grup (Daftar Rata)</option>
-                          </select>
-                        </label>
-
-                        <label className="flex flex-col gap-1 min-w-0">
-                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            Urutkan (Sorting)
-                          </span>
-                          <select
-                            value={sortBy}
-                            onChange={(e) => {
-                              setSortBy(e.target.value);
-                              setTaskPage(1);
-                            }}
-                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                          >
-                            <option value="dueAsc">Jadwal Terdekat</option>
-                            <option value="dueDesc">Jadwal Terjauh</option>
-                            <option value="priorityDesc">Prioritas Tertinggi</option>
-                            <option value="createdDesc">Terbaru Dibuat</option>
-                            <option value="titleAsc">Judul (A-Z)</option>
-                          </select>
-                        </label>
-                      </div>
-                    </div>
-                  </div>
+                    );
+                  })()}
 
                   {/* Quick Hashtag Filter Ribbon when tags exist (Grid Wrap) */}
                   {knownTags.length > 0 && (
@@ -6311,6 +6404,9 @@ export default function App() {
             'viewMode',
             'filterPanel',
             'overdue',
+            'today',
+            'tomorrow',
+            'dayAfterTomorrow',
             'inbox',
             'quickAdd',
             'reset',
@@ -6339,8 +6435,8 @@ export default function App() {
 
           const showLabels = settings.floatingBarShowLabels !== false;
           const btnBasePad = showLabels
-            ? 'px-2.5 py-1.5 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs'
-            : 'px-2.5 py-1.5 sm:px-2.5 sm:py-2 text-[11px] sm:text-xs';
+            ? 'h-8 sm:h-9 px-2.5 sm:px-3 text-[11px] sm:text-xs justify-center'
+            : 'h-8 sm:h-9 px-2.5 text-[11px] sm:text-xs justify-center';
 
           const renderActionButton = (actionId: FloatingBarActionId) => {
             switch (actionId) {
@@ -6420,13 +6516,13 @@ export default function App() {
                   <button
                     key={actionId}
                     type="button"
-                    onClick={() => {
-                      setMobileFilterOpen(true);
-                      tasksControlBarRef.current?.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'start',
-                      });
-                    }}
+                      onClick={() => {
+                        setFilterSectionOpen(true);
+                        tasksControlBarRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      }}
                     title="Buka Panel Filter"
                     aria-label="Filter"
                     className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-indigo-400 font-semibold cursor-pointer transition-colors`}
@@ -6465,6 +6561,95 @@ export default function App() {
                   </button>
                 );
               }
+              case 'today': {
+                const isTodayOn =
+                  currentView === 'myday'
+                    ? myDayFocusScope === 'today'
+                    : filterStatus === 'today';
+                return (
+                  <button
+                    key={actionId}
+                    type="button"
+                    onClick={() => {
+                      if (currentView === 'myday') {
+                        setMyDayFocusScope((s) => (s === 'today' ? 'all' : 'today'));
+                      } else {
+                        setFilterStatus((s) => (s === 'today' ? 'active' : 'today'));
+                        setTaskPage(1);
+                      }
+                    }}
+                    title="Filter Tugas Hari Ini"
+                    aria-label="Hari Ini"
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
+                      isTodayOn
+                        ? 'bg-indigo-600 border-indigo-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                    }`}
+                  >
+                    <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? '' : 'sr-only'}>Hari Ini</span>
+                  </button>
+                );
+              }
+              case 'tomorrow': {
+                const isTomorrowOn = currentView === 'tasks' && filterStatus === 'tomorrow';
+                return (
+                  <button
+                    key={actionId}
+                    type="button"
+                    onClick={() => {
+                      if (currentView === 'myday') {
+                        setCurrentView('tasks');
+                        setFilterStatus('tomorrow');
+                      } else {
+                        setFilterStatus((s) => (s === 'tomorrow' ? 'active' : 'tomorrow'));
+                      }
+                      setTaskPage(1);
+                    }}
+                    title="Filter Tugas Besok"
+                    aria-label="Besok"
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
+                      isTomorrowOn
+                        ? 'bg-sky-600 border-sky-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-sky-400'
+                    }`}
+                  >
+                    <CalendarClock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? '' : 'sr-only'}>Besok</span>
+                  </button>
+                );
+              }
+              case 'dayAfterTomorrow': {
+                const isLusaOn =
+                  currentView === 'tasks' && filterStatus === 'day_after_tomorrow';
+                return (
+                  <button
+                    key={actionId}
+                    type="button"
+                    onClick={() => {
+                      if (currentView === 'myday') {
+                        setCurrentView('tasks');
+                        setFilterStatus('day_after_tomorrow');
+                      } else {
+                        setFilterStatus((s) =>
+                          s === 'day_after_tomorrow' ? 'active' : 'day_after_tomorrow'
+                        );
+                      }
+                      setTaskPage(1);
+                    }}
+                    title="Filter Tugas Lusa"
+                    aria-label="Lusa"
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
+                      isLusaOn
+                        ? 'bg-violet-600 border-violet-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-violet-400'
+                    }`}
+                  >
+                    <CalendarDays className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? '' : 'sr-only'}>Lusa</span>
+                  </button>
+                );
+              }
               case 'inbox':
                 return (
                   <button
@@ -6497,7 +6682,7 @@ export default function App() {
                     }}
                     title="Buka Catat Cepat"
                     aria-label="Catat Cepat"
-                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer transition-colors`}
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border border-indigo-600 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer transition-colors`}
                   >
                     <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     <span className={showLabels ? '' : 'sr-only'}>Catat</span>
@@ -6595,18 +6780,6 @@ export default function App() {
                     })}
                   </>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCurrentView('settings');
-                    setSettingsTab('categories');
-                  }}
-                  title="Atur tombol toolbar melayang"
-                  aria-label="Atur tombol toolbar melayang"
-                  className="inline-flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-slate-500 hover:text-indigo-600 cursor-pointer"
-                >
-                  <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                </button>
               </div>
             </div>
           );

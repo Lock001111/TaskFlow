@@ -63,7 +63,7 @@ service cloud.firestore {
         (!('defaultTaskDensity' in data) || (data.defaultTaskDensity is string && data.defaultTaskDensity in ['normal', 'compact'])) &&
         (!('defaultTaskViewMode' in data) || (data.defaultTaskViewMode is string && data.defaultTaskViewMode in ['list', 'kanban'])) &&
         (!('floatingBarEnabled' in data) || data.floatingBarEnabled is bool) &&
-        (!('floatingBarActions' in data) || (data.floatingBarActions is list && data.floatingBarActions.size() <= 12 && (data.floatingBarActions.size() == 0 || data.floatingBarActions[0] is string))) &&
+        (!('floatingBarActions' in data) || (data.floatingBarActions is list && data.floatingBarActions.size() <= 20 && (data.floatingBarActions.size() == 0 || data.floatingBarActions[0] is string))) &&
         (!('floatingBarQuickFilterIds' in data) || (data.floatingBarQuickFilterIds is list && data.floatingBarQuickFilterIds.size() <= 30 && (data.floatingBarQuickFilterIds.size() == 0 || data.floatingBarQuickFilterIds[0] is string))) &&
         (!('floatingBarShowLabels' in data) || data.floatingBarShowLabels is bool) &&
         (!('quickCategoryFilters' in data) || (data.quickCategoryFilters is list && data.quickCategoryFilters.size() <= 30 && (data.quickCategoryFilters.size() == 0 || data.quickCategoryFilters[0] is map))) &&
