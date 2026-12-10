@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  MAX_CATEGORY_LEN,
   MAX_DESC_LEN,
   MAX_SUBTASKS,
   MAX_TAGS,
@@ -26,9 +27,21 @@ import {
   formatShortDateTime,
   normalizeTag,
   sanitizeTagList,
+  sortSubcategoriesAlpha,
   toDateStr,
   uid,
 } from '../lib/utils';
+
+const INLINE_CAT_COLORS = [
+  '#4f46e5',
+  '#0ea5e9',
+  '#10b981',
+  '#f59e0b',
+  '#ef4444',
+  '#ec4899',
+  '#8b5cf6',
+  '#64748b',
+];
 
 interface TaskModalProps {
   open: boolean;
@@ -38,6 +51,8 @@ interface TaskModalProps {
   categories: CategoryGroup[];
   templates: NotificationTemplate[];
   knownTags?: string[];
+  onQuickCreateCategory?: (name: string, color?: string) => boolean;
+  onQuickCreateSubcategory?: (categoryName: string, subName: string) => boolean;
   onClose: () => void;
   onSave: (
     data: Omit<
@@ -56,6 +71,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   categories,
   templates,
   knownTags = [],
+  onQuickCreateCategory,
+  onQuickCreateSubcategory,
   onClose,
   onSave,
 }) => {
@@ -86,6 +103,14 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [enterFlowActive, setEnterFlowActive] = useState(false);
 
+  // Inline quick category / subcategory creation UI
+  const [addingCatOpen, setAddingCatOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatColor, setNewCatColor] = useState('#4f46e5');
+  const [addingSubOpen, setAddingSubOpen] = useState(false);
+  const [newSubName, setNewSubName] = useState('');
+  const [catSubFeedback, setCatSubFeedback] = useState('');
+
   // Sequential Enter navigation refs (only for Add Task mode)
   const titleRef = useRef<HTMLInputElement>(null);
   const descRef = useRef<HTMLTextAreaElement>(null);
@@ -93,6 +118,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const subcategoryRef = useRef<HTMLSelectElement>(null);
   const submitBtnRef = useRef<HTMLButtonElement>(null);
 
+  const lastInitSessionRef = useRef<string>('');
   const enterFlowActiveRef = useRef(false);
   const programmaticFocusRef = useRef(false);
   const enterDownAtRef = useRef<number | null>(null);
@@ -140,13 +166,36 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
   useEffect(() => {
     if (!open) {
+      lastInitSessionRef.current = '';
+      setAddingCatOpen(false);
+      setAddingSubOpen(false);
+      setNewCatName('');
+      setNewSubName('');
+      setCatSubFeedback('');
       stopEnterFlow();
       return;
     }
+
+    const sessionKey = editingTask
+      ? `edit:${editingTask.id}:${editingTask.updatedAt}`
+      : prefillDraft
+      ? `draft:${prefillDraft.title || ''}:${prefillDraft.dueDate || ''}:${prefillDraft.reminderDate || ''}:${prefillDraft.category || ''}`
+      : `new:${prefillDate || ''}`;
+
+    if (lastInitSessionRef.current === sessionKey) {
+      return;
+    }
+    lastInitSessionRef.current = sessionKey;
+
     setErrorMsg('');
     setSubInput('');
     setTagInput('');
     setCustomNotifVal('');
+    setAddingCatOpen(false);
+    setAddingSubOpen(false);
+    setNewCatName('');
+    setNewSubName('');
+    setCatSubFeedback('');
 
     if (editingTask) {
       enterFlowActiveRef.current = false;
@@ -253,12 +302,53 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   if (!open) return null;
 
   const selectedCatObj = categories.find((c) => c.name === category);
-  const availableSubs = Array.from(
-    new Set([
-      ...(selectedCatObj?.subcategories || []),
-      ...(subcategory ? [subcategory] : []),
-    ])
+  const availableSubs = sortSubcategoriesAlpha(
+    Array.from(
+      new Set([
+        ...(selectedCatObj?.subcategories || []),
+        ...(subcategory ? [subcategory] : []),
+      ])
+    )
   );
+
+  const handleSaveInlineCategory = () => {
+    const trimmed = newCatName.trim().slice(0, MAX_CATEGORY_LEN);
+    if (!trimmed) {
+      setCatSubFeedback('Nama kategori wajib diisi.');
+      return;
+    }
+    if (onQuickCreateCategory) {
+      const ok = onQuickCreateCategory(trimmed, newCatColor);
+      if (ok) {
+        setCategory(trimmed);
+        setSubcategory('');
+        setNewCatName('');
+        setAddingCatOpen(false);
+        setCatSubFeedback(`Kategori "${trimmed}" ditambahkan.`);
+      } else {
+        setCatSubFeedback(`Kategori "${trimmed}" sudah ada atau melebihi batas.`);
+      }
+    }
+  };
+
+  const handleSaveInlineSubcategory = () => {
+    const trimmed = newSubName.trim().slice(0, MAX_CATEGORY_LEN);
+    if (!trimmed) {
+      setCatSubFeedback('Nama subkategori wajib diisi.');
+      return;
+    }
+    if (onQuickCreateSubcategory) {
+      const ok = onQuickCreateSubcategory(category, trimmed);
+      if (ok) {
+        setSubcategory(trimmed);
+        setNewSubName('');
+        setAddingSubOpen(false);
+        setCatSubFeedback(`Subkategori "${trimmed}" ditambahkan ke ${category}.`);
+      } else {
+        setCatSubFeedback(`Subkategori "${trimmed}" sudah ada pada ${category}.`);
+      }
+    }
+  };
 
   const visibleTemplates = templates.filter(
     (t) => t.enabled || notifyOffsets.includes(t.key)
@@ -575,9 +665,26 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
             <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Grup Kategori
-                </label>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                    Grup Kategori
+                  </label>
+                  {onQuickCreateCategory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopEnterFlow();
+                        setAddingCatOpen((p) => !p);
+                        setAddingSubOpen(false);
+                        setCatSubFeedback('');
+                      }}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Kategori
+                    </button>
+                  )}
+                </div>
                 <select
                   ref={categoryRef}
                   value={category}
@@ -602,9 +709,26 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Subkategori (Opsional)
-                </label>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                    Subkategori (Opsional)
+                  </label>
+                  {onQuickCreateSubcategory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopEnterFlow();
+                        setAddingSubOpen((p) => !p);
+                        setAddingCatOpen(false);
+                        setCatSubFeedback('');
+                      }}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Sub
+                    </button>
+                  )}
+                </div>
                 <select
                   ref={subcategoryRef}
                   value={subcategory}
@@ -640,6 +764,110 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 </select>
               </div>
             </div>
+
+            {addingCatOpen && (
+              <div className="sm:col-span-2 p-3 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-indigo-800 dark:text-indigo-200">
+                    Buat Grup Kategori Baru
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAddingCatOpen(false)}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-slate-700 cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={MAX_CATEGORY_LEN}
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleSaveInlineCategory();
+                      }
+                    }}
+                    placeholder="Contoh: Proyek Klien, Hobi, Rumah..."
+                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                  />
+                  <div className="flex items-center gap-1">
+                    {INLINE_CAT_COLORS.map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => setNewCatColor(col)}
+                        aria-label={`Pilih warna ${col}`}
+                        className={`w-5 h-5 rounded-full border-2 cursor-pointer transition-transform ${
+                          newCatColor === col
+                            ? 'border-slate-900 dark:border-white scale-110'
+                            : 'border-transparent'
+                        }`}
+                        style={{ backgroundColor: col }}
+                      />
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSaveInlineCategory}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[34px]"
+                  >
+                    Simpan Kategori
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {addingSubOpen && (
+              <div className="sm:col-span-2 p-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-200">
+                    Tambah Subkategori ke &quot;{category}&quot;
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAddingSubOpen(false)}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-slate-700 cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={MAX_CATEGORY_LEN}
+                    value={newSubName}
+                    onChange={(e) => setNewSubName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleSaveInlineSubcategory();
+                      }
+                    }}
+                    placeholder={`Nama subkategori baru dalam ${category}...`}
+                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveInlineSubcategory}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer min-h-[34px]"
+                  >
+                    Simpan Subkategori
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {catSubFeedback && (
+              <div className="sm:col-span-2 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                {catSubFeedback}
+              </div>
+            )}
 
             {/* Schedule Mode Selector: Always display both Deadline & Reminder side-by-side */}
             <div className="sm:col-span-2 space-y-1.5">

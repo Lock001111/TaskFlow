@@ -640,7 +640,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                 Catat Tugas Cepat
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Ketik alami pakai waktu, <code className="font-mono">#Kategori</code>,{' '}
+                Ketik alami pakai waktu, nama kategori/subkategori (dengan atau tanpa <code className="font-mono">#</code>),{' '}
                 <code className="font-mono">#hashtag</code>, atau <code className="font-mono">!tinggi</code>.
               </p>
             </div>

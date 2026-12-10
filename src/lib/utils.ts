@@ -83,22 +83,20 @@ export interface CategoryGroupBucket<T extends { category?: string; subcategory?
   subgroups: CategorySubgroup<T>[];
 }
 
+export function sortSubcategoriesAlpha(subs: string[]): string[] {
+  return [...subs].sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' }));
+}
+
 export function groupItemsByCategoryAndSubcategory<
   T extends { category?: string; subcategory?: string },
 >(items: T[], categories: CategoryGroup[]): CategoryGroupBucket<T>[] {
   const catOrder = new Map<string, number>();
   const catColorMap = new Map<string, string>();
-  const subOrderByCat = new Map<string, Map<string, number>>();
 
   categories.forEach((c, idx) => {
     const key = c.name.trim().toLowerCase();
     catOrder.set(key, idx);
     catColorMap.set(key, c.color || '#64748b');
-    const subMap = new Map<string, number>();
-    (c.subcategories || []).forEach((s, sIdx) => {
-      subMap.set(s.trim().toLowerCase(), sIdx);
-    });
-    subOrderByCat.set(key, subMap);
   });
 
   const bucketMap = new Map<
@@ -149,20 +147,10 @@ export function groupItemsByCategoryAndSubcategory<
       return a.label.localeCompare(b.label, 'id');
     })
     .map((b) => {
-      const configuredSubOrder = subOrderByCat.get(b.key);
       const subgroups = Array.from(b.subMap.values()).sort((a, bSub) => {
         if (a.isUncategorizedSub && !bSub.isUncategorizedSub) return 1;
         if (!a.isUncategorizedSub && bSub.isUncategorizedSub) return -1;
-        if (configuredSubOrder) {
-          const oa = configuredSubOrder.has(a.key)
-            ? configuredSubOrder.get(a.key)!
-            : Number.MAX_SAFE_INTEGER;
-          const ob = configuredSubOrder.has(bSub.key)
-            ? configuredSubOrder.get(bSub.key)!
-            : Number.MAX_SAFE_INTEGER;
-          if (oa !== ob) return oa - ob;
-        }
-        return a.label.localeCompare(bSub.label, 'id');
+        return a.label.localeCompare(bSub.label, 'id', { sensitivity: 'base' });
       });
       const totalCount = subgroups.reduce((acc, s) => acc + s.items.length, 0);
       return {

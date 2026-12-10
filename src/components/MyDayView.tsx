@@ -321,7 +321,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
   ) => {
     const grouped = groupItemsByCategoryAndSubcategory(list, categories);
     return (
-      <div className="space-y-3">
+      <div className="space-y-4">
         {grouped.map((catBucket) => {
           const cKey = `${sectionPrefix}_${catBucket.key}`;
           const isCollapsed = Boolean(collapsedGroups[cKey]);
@@ -330,40 +330,56 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
             (catBucket.subgroups.length === 1 && !catBucket.subgroups[0].isUncategorizedSub);
 
           return (
-            <div key={cKey} className="space-y-2">
+            <div
+              key={cKey}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs"
+            >
+              <div className="h-[3px] w-full" style={{ backgroundColor: catBucket.color }} />
               <button
                 type="button"
                 onClick={() => toggleGroupCollapse(cKey)}
-                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-100/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 text-left cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
+                style={{ backgroundColor: `${catBucket.color}12` }}
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-800/80 text-left cursor-pointer hover:brightness-95 transition-all"
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
                   {isCollapsed ? (
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
                   ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
                   )}
                   <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: catBucket.color }}
-                  />
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                    {catBucket.label}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-xs font-bold text-slate-900 dark:text-slate-100 truncate"
+                    style={{
+                      backgroundColor: `${catBucket.color}20`,
+                      borderColor: `${catBucket.color}45`,
+                    }}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: catBucket.color }}
+                    />
+                    <span className="truncate">{catBucket.label}</span>
                   </span>
                 </span>
-                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                <span className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
                   {catBucket.totalCount} tugas
                 </span>
               </button>
 
               {!isCollapsed && (
-                <div className="space-y-2.5 pl-1 sm:pl-2">
-                  {catBucket.subgroups.map((sub) => (
-                    <div key={`${cKey}_${sub.key}`} className="space-y-1.5">
+                <div className="p-2.5 sm:p-3 space-y-3">
+                  {catBucket.subgroups.map((sub, subIdx) => (
+                    <div
+                      key={`${cKey}_${sub.key}`}
+                      className={`space-y-2 ${
+                        subIdx > 0 ? 'pt-2.5 border-t border-slate-200/70 dark:border-slate-800' : ''
+                      }`}
+                    >
                       {hasNamedSubgroups && (
-                        <div className="flex items-center gap-1.5 px-1.5 pt-0.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 text-[11px] font-bold text-slate-700 dark:text-slate-200">
                           <CornerDownRight className="w-3 h-3 text-slate-400 shrink-0" />
                           <span>{sub.label}</span>
-                          <span className="text-slate-400 font-semibold tabular-nums">
+                          <span className="text-slate-500 dark:text-slate-400 font-semibold tabular-nums">
                             ({sub.items.length})
                           </span>
                         </div>
@@ -385,7 +401,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
   const renderGroupedCompletedHistory = (items: CompletedHistoryItem[]) => {
     const grouped = groupItemsByCategoryAndSubcategory(items, categories);
     return (
-      <div className="space-y-3">
+      <div className="space-y-4">
         {grouped.map((catBucket) => {
           const cKey = `completed_${catBucket.key}`;
           const isCollapsed = Boolean(collapsedGroups[cKey]);
@@ -394,40 +410,56 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
             (catBucket.subgroups.length === 1 && !catBucket.subgroups[0].isUncategorizedSub);
 
           return (
-            <div key={cKey} className="space-y-2">
+            <div
+              key={cKey}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs"
+            >
+              <div className="h-[3px] w-full" style={{ backgroundColor: catBucket.color }} />
               <button
                 type="button"
                 onClick={() => toggleGroupCollapse(cKey)}
-                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-100/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 text-left cursor-pointer hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors"
+                style={{ backgroundColor: `${catBucket.color}12` }}
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-800/80 text-left cursor-pointer hover:brightness-95 transition-all"
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
                   {isCollapsed ? (
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
                   ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
                   )}
                   <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: catBucket.color }}
-                  />
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                    {catBucket.label}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-xs font-bold text-slate-900 dark:text-slate-100 truncate"
+                    style={{
+                      backgroundColor: `${catBucket.color}20`,
+                      borderColor: `${catBucket.color}45`,
+                    }}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: catBucket.color }}
+                    />
+                    <span className="truncate">{catBucket.label}</span>
                   </span>
                 </span>
-                <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                <span className="px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50/90 dark:bg-emerald-950/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
                   {catBucket.totalCount} selesai
                 </span>
               </button>
 
               {!isCollapsed && (
-                <div className="space-y-2 pl-1 sm:pl-2">
-                  {catBucket.subgroups.map((sub) => (
-                    <div key={`${cKey}_${sub.key}`} className="space-y-1.5">
+                <div className="p-2.5 sm:p-3 space-y-2.5">
+                  {catBucket.subgroups.map((sub, subIdx) => (
+                    <div
+                      key={`${cKey}_${sub.key}`}
+                      className={`space-y-1.5 ${
+                        subIdx > 0 ? 'pt-2 border-t border-slate-200/70 dark:border-slate-800' : ''
+                      }`}
+                    >
                       {hasNamedSubgroups && (
-                        <div className="flex items-center gap-1.5 px-1.5 pt-0.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 text-[11px] font-bold text-slate-700 dark:text-slate-200">
                           <CornerDownRight className="w-3 h-3 text-slate-400 shrink-0" />
                           <span>{sub.label}</span>
-                          <span className="text-slate-400 font-semibold tabular-nums">
+                          <span className="text-slate-500 dark:text-slate-400 font-semibold tabular-nums">
                             ({sub.items.length})
                           </span>
                         </div>

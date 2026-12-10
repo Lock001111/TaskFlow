@@ -16,10 +16,13 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
+  ALL_FLOATING_BAR_ACTIONS,
+  DEFAULT_FLOATING_BAR_ACTIONS,
   MAX_CATEGORIES,
   MAX_CATEGORY_LEN,
   MAX_DESC_LEN,
   MAX_NOTIF_TEMPLATES,
+  MAX_QUICK_CAT_FILTERS,
   MAX_QUICK_PRESETS,
   MAX_SUBTASKS,
   MAX_TASK_TEMPLATES,
@@ -27,8 +30,10 @@ import {
   type ActivityLogItem,
   type CategoryGroup,
   type CompletedHistoryItem,
+  type FloatingBarActionId,
   type NotificationTemplate,
   type PersistedAppPayload,
+  type QuickCategoryFilterItem,
   type QuickPresetItem,
   type TaskItem,
   type TaskTemplate,
@@ -170,6 +175,31 @@ function sanitizeCategoryCalendarMap(map?: Record<string, string>): Record<strin
   return out;
 }
 
+function sanitizeFloatingBarActionsForCloud(actions?: FloatingBarActionId[]): FloatingBarActionId[] {
+  const valid = new Set(ALL_FLOATING_BAR_ACTIONS.map((a) => a.id));
+  if (!Array.isArray(actions)) return [...DEFAULT_FLOATING_BAR_ACTIONS];
+  const out: FloatingBarActionId[] = [];
+  for (const a of actions.slice(0, 12)) {
+    if (typeof a === 'string' && valid.has(a as FloatingBarActionId) && !out.includes(a as FloatingBarActionId)) {
+      out.push(a as FloatingBarActionId);
+    }
+  }
+  return out.length > 0 ? out : [...DEFAULT_FLOATING_BAR_ACTIONS];
+}
+
+function sanitizeQuickCategoryFiltersForCloud(list?: QuickCategoryFilterItem[]) {
+  return (list || [])
+    .slice(0, MAX_QUICK_CAT_FILTERS)
+    .map((item, idx) => ({
+      id: sanitizeId(item.id, 'qcf'),
+      label: String(item.label || item.category || 'Filter').trim().slice(0, 80) || 'Filter',
+      category: String(item.category || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum',
+      subcategory: String(item.subcategory || '').trim().slice(0, MAX_CATEGORY_LEN),
+      enabled: item.enabled !== false,
+      order: typeof item.order === 'number' ? item.order : idx,
+    }));
+}
+
 function fromFirestoreTime(val: unknown, fallbackIso: string): string {
   if (val instanceof Timestamp) return val.toDate().toISOString();
   if (typeof val === 'string') return val;
@@ -204,6 +234,9 @@ export async function ensureWorkspaceDoc(
         autoArchiveDays: Math.max(0, Math.min(3650, Math.round(settings.autoArchiveDays ?? 180))),
         defaultTaskDensity: settings.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
         defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
+        floatingBarEnabled: settings.floatingBarEnabled !== false,
+        floatingBarActions: sanitizeFloatingBarActionsForCloud(settings.floatingBarActions),
+        quickCategoryFilters: sanitizeQuickCategoryFiltersForCloud(settings.quickCategoryFilters),
         pinnedHeaders: settings.pinnedHeaders || {
           myday: false,
           tasks: false,
@@ -246,6 +279,9 @@ export async function syncWorkspaceSettingsToCloud(
       autoArchiveDays: Math.max(0, Math.min(3650, Math.round(settings.autoArchiveDays ?? 180))),
       defaultTaskDensity: settings.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
       defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
+      floatingBarEnabled: settings.floatingBarEnabled !== false,
+      floatingBarActions: sanitizeFloatingBarActionsForCloud(settings.floatingBarActions),
+      quickCategoryFilters: sanitizeQuickCategoryFiltersForCloud(settings.quickCategoryFilters),
       pinnedHeaders: settings.pinnedHeaders || {
         myday: false,
         tasks: false,
@@ -791,6 +827,14 @@ export function subscribeToUserCloudData(
             d.defaultTaskViewMode === 'kanban' || d.defaultTaskViewMode === 'list'
               ? d.defaultTaskViewMode
               : undefined,
+          floatingBarEnabled:
+            typeof d.floatingBarEnabled === 'boolean' ? d.floatingBarEnabled : undefined,
+          floatingBarActions: Array.isArray(d.floatingBarActions)
+            ? (d.floatingBarActions as FloatingBarActionId[])
+            : undefined,
+          quickCategoryFilters: Array.isArray(d.quickCategoryFilters)
+            ? (d.quickCategoryFilters as QuickCategoryFilterItem[])
+            : undefined,
           pinnedHeaders: d.pinnedHeaders || undefined,
           lastSyncAt: new Date().toISOString(),
         });

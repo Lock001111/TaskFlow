@@ -106,6 +106,91 @@ export function parseQuickTaskInput(
     working = working.replace(m[0], ' ');
   }
 
+  // 2B. Bare category & subcategory matching without '#' (longest match first; keeps natural wording in title)
+  const escapeReg = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const buildPhraseRegex = (phrase: string) =>
+    new RegExp(`(^|[\\s,.;:!?(\\[\\"'])(${escapeReg(phrase)})(?=$|[\\s,.;:!?\\)\\"'])`, 'i');
+
+  if (!category && categories.length > 0) {
+    // First check explicit "Category/Subcategory" without '#'
+    for (const c of categories) {
+      for (const s of c.subcategories || []) {
+        const slashRx = buildPhraseRegex(`${c.name}/${s}`);
+        const slashMatch = working.match(slashRx);
+        if (slashMatch) {
+          category = c.name;
+          subcategory = s;
+          if (c.tags && c.tags.length > 0) collectedTags.push(...c.tags);
+          tokensDetected.push(`${c.name}/${s}`);
+          working = working.replace(slashMatch[0], slashMatch[1] || ' ');
+          break;
+        }
+      }
+      if (category) break;
+    }
+  }
+
+  if (!category && categories.length > 0) {
+    // Match bare category name (longest category name first)
+    const sortedCats = [...categories].sort((a, b) => b.name.length - a.name.length);
+    let matchedCatObj: CategoryGroup | undefined;
+    for (const c of sortedCats) {
+      if (c.name && buildPhraseRegex(c.name).test(working)) {
+        matchedCatObj = c;
+        category = c.name;
+        if (c.tags && c.tags.length > 0) collectedTags.push(...c.tags);
+        break;
+      }
+    }
+
+    if (matchedCatObj) {
+      // Also check if any subcategory of the matched category appears in the text
+      const sortedOwnSubs = [...(matchedCatObj.subcategories || [])].sort(
+        (a, b) => b.length - a.length
+      );
+      for (const s of sortedOwnSubs) {
+        if (s && buildPhraseRegex(s).test(working)) {
+          subcategory = s;
+          break;
+        }
+      }
+      tokensDetected.push(`${matchedCatObj.name}${subcategory ? `/${subcategory}` : ''}`);
+    } else {
+      // Check all subcategories across all categories (longest subcategory name first)
+      const subPairs: { cat: CategoryGroup; sub: string }[] = [];
+      for (const c of categories) {
+        for (const s of c.subcategories || []) {
+          if (s.trim()) subPairs.push({ cat: c, sub: s });
+        }
+      }
+      subPairs.sort((a, b) => b.sub.length - a.sub.length);
+      for (const pair of subPairs) {
+        if (buildPhraseRegex(pair.sub).test(working)) {
+          category = pair.cat.name;
+          subcategory = pair.sub;
+          if (pair.cat.tags && pair.cat.tags.length > 0) collectedTags.push(...pair.cat.tags);
+          tokensDetected.push(`${pair.cat.name}/${pair.sub}`);
+          break;
+        }
+      }
+    }
+  } else if (category && !subcategory) {
+    // Category was matched via #Category — also allow bare subcategory mention
+    const matchedCatObj = categories.find((c) => c.name.toLowerCase() === category!.toLowerCase());
+    if (matchedCatObj) {
+      const sortedOwnSubs = [...(matchedCatObj.subcategories || [])].sort(
+        (a, b) => b.length - a.length
+      );
+      for (const s of sortedOwnSubs) {
+        if (s && buildPhraseRegex(s).test(working)) {
+          subcategory = s;
+          tokensDetected.push(`${matchedCatObj.name}/${s}`);
+          break;
+        }
+      }
+    }
+  }
+
   // 3. Recurrence parsing
   const recPatterns: { regex: RegExp; value: RecurrenceType; label: string }[] = [
     { regex: /(?:^|\s)(?:setiap hari|tiap hari|harian|daily)(?=\s|$)/i, value: 'daily', label: 'Harian' },

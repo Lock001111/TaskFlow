@@ -37,6 +37,7 @@ service cloud.firestore {
           'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
           'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
+          'floatingBarEnabled', 'floatingBarActions', 'quickCategoryFilters',
           'pinnedHeaders', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
@@ -60,6 +61,9 @@ service cloud.firestore {
         (!('autoArchiveDays' in data) || (data.autoArchiveDays is int && data.autoArchiveDays >= 0 && data.autoArchiveDays <= 3650)) &&
         (!('defaultTaskDensity' in data) || (data.defaultTaskDensity is string && data.defaultTaskDensity in ['normal', 'compact'])) &&
         (!('defaultTaskViewMode' in data) || (data.defaultTaskViewMode is string && data.defaultTaskViewMode in ['list', 'kanban'])) &&
+        (!('floatingBarEnabled' in data) || data.floatingBarEnabled is bool) &&
+        (!('floatingBarActions' in data) || (data.floatingBarActions is list && data.floatingBarActions.size() <= 12 && (data.floatingBarActions.size() == 0 || data.floatingBarActions[0] is string))) &&
+        (!('quickCategoryFilters' in data) || (data.quickCategoryFilters is list && data.quickCategoryFilters.size() <= 30 && (data.quickCategoryFilters.size() == 0 || data.quickCategoryFilters[0] is map))) &&
         (!('pinnedHeaders' in data) || data.pinnedHeaders is map) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -231,6 +235,7 @@ service cloud.firestore {
           'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
           'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
+          'floatingBarEnabled', 'floatingBarActions', 'quickCategoryFilters',
           'pinnedHeaders', 'updatedAt'
         ]);
       allow delete: if false;

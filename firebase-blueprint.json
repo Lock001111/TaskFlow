@@ -50,6 +50,15 @@
           "type": "string",
           "enum": ["list", "kanban"]
         },
+        "floatingBarEnabled": {
+          "type": "boolean"
+        },
+        "floatingBarActions": {
+          "type": "array"
+        },
+        "quickCategoryFilters": {
+          "type": "array"
+        },
         "pinnedHeaders": {
           "type": "object"
         },

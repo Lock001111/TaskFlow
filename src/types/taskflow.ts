@@ -27,6 +27,50 @@ export interface QuickPresetItem {
   system?: boolean;
 }
 
+export const APP_VERSION = '1.2.1';
+
+export type FloatingBarActionId =
+  | 'bulk'
+  | 'density'
+  | 'viewMode'
+  | 'filterPanel'
+  | 'overdue'
+  | 'inbox'
+  | 'reset'
+  | 'quickAdd'
+  | 'scrollTop';
+
+export const DEFAULT_FLOATING_BAR_ACTIONS: FloatingBarActionId[] = [
+  'bulk',
+  'density',
+  'viewMode',
+  'filterPanel',
+  'overdue',
+  'reset',
+  'scrollTop',
+];
+
+export const ALL_FLOATING_BAR_ACTIONS: { id: FloatingBarActionId; label: string; shortLabel: string }[] = [
+  { id: 'bulk', label: 'Pilih Banyak (Bulk)', shortLabel: 'Pilih' },
+  { id: 'density', label: 'Mode Padat / Normal', shortLabel: 'Padat' },
+  { id: 'viewMode', label: 'Tampilan Daftar / Kanban', shortLabel: 'Kanban' },
+  { id: 'filterPanel', label: 'Buka / Tutup Panel Filter', shortLabel: 'Filter' },
+  { id: 'overdue', label: 'Filter Cepat Terlambat', shortLabel: 'Terlambat' },
+  { id: 'inbox', label: 'Filter Cepat Input Cepat', shortLabel: 'Input Cepat' },
+  { id: 'reset', label: 'Reset Semua Filter', shortLabel: 'Reset' },
+  { id: 'quickAdd', label: 'Buka Catat Cepat', shortLabel: 'Catat Cepat' },
+  { id: 'scrollTop', label: 'Gulir ke Atas', shortLabel: 'Ke Atas' },
+];
+
+export interface QuickCategoryFilterItem {
+  id: string;
+  label: string;
+  category: string;
+  subcategory?: string;
+  enabled: boolean;
+  order: number;
+}
+
 export const MAX_TITLE_LEN = 300;
 export const MAX_DESC_LEN = 4000;
 export const MAX_CATEGORY_LEN = 80;
@@ -37,6 +81,7 @@ export const MAX_TASK_TEMPLATES = 30;
 export const MAX_NOTIF_TEMPLATES = 40;
 export const MAX_CATEGORIES = 50;
 export const MAX_QUICK_PRESETS = 40;
+export const MAX_QUICK_CAT_FILTERS = 30;
 
 export interface SubtaskItem {
   id: string;
@@ -194,6 +239,9 @@ export interface WorkspaceSettings {
   autoArchiveDays?: number;
   defaultTaskDensity?: TaskDensity;
   defaultTaskViewMode?: TaskViewMode;
+  floatingBarEnabled?: boolean;
+  floatingBarActions?: FloatingBarActionId[];
+  quickCategoryFilters?: QuickCategoryFilterItem[];
   autoBackupEnabled: boolean;
   autoBackupIntervalMinutes: number;
   autoBackupWriteLocal: boolean;

@@ -1,5 +1,7 @@
 import {
+  ALL_FLOATING_BAR_ACTIONS,
   DEFAULT_CATEGORIES,
+  DEFAULT_FLOATING_BAR_ACTIONS,
   DEFAULT_NOTIF_TEMPLATES,
   DEFAULT_QUICK_PRESETS,
   DEFAULT_TASK_TEMPLATES,
@@ -7,6 +9,7 @@ import {
   MAX_CATEGORY_LEN,
   MAX_DESC_LEN,
   MAX_NOTIF_TEMPLATES,
+  MAX_QUICK_CAT_FILTERS,
   MAX_QUICK_PRESETS,
   MAX_SUBTASKS,
   MAX_TASK_TEMPLATES,
@@ -15,11 +18,13 @@ import {
   type CategoryGroup,
   type CompletedHistoryItem,
   type CustomIntervalUnit,
+  type FloatingBarActionId,
   type InAppNotification,
   type InternalBackupEntry,
   type NotificationTemplate,
   type PersistedAppPayload,
   type Priority,
+  type QuickCategoryFilterItem,
   type QuickPresetItem,
   type RecurrenceType,
   type TaskItem,
@@ -391,6 +396,38 @@ export function sanitizeWorkspaceSettings(
         : 180,
     defaultTaskDensity: s.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
     defaultTaskViewMode: s.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
+    floatingBarEnabled: s.floatingBarEnabled !== false,
+    floatingBarActions: (() => {
+      const validIds = new Set(ALL_FLOATING_BAR_ACTIONS.map((a) => a.id));
+      if (!Array.isArray(s.floatingBarActions)) return [...DEFAULT_FLOATING_BAR_ACTIONS];
+      const cleaned: FloatingBarActionId[] = [];
+      for (const item of s.floatingBarActions.slice(0, 12)) {
+        if (typeof item === 'string' && validIds.has(item as FloatingBarActionId) && !cleaned.includes(item as FloatingBarActionId)) {
+          cleaned.push(item as FloatingBarActionId);
+        }
+      }
+      return cleaned.length > 0 ? cleaned : [...DEFAULT_FLOATING_BAR_ACTIONS];
+    })(),
+    quickCategoryFilters: Array.isArray(s.quickCategoryFilters)
+      ? s.quickCategoryFilters
+          .slice(0, MAX_QUICK_CAT_FILTERS)
+          .map((item, idx): QuickCategoryFilterItem | null => {
+            if (!item || typeof item !== 'object') return null;
+            const cat = String(item.category || '').trim().slice(0, MAX_CATEGORY_LEN);
+            if (!cat) return null;
+            const sub = String(item.subcategory || '').trim().slice(0, MAX_CATEGORY_LEN);
+            const fallbackLabel = sub ? `${cat} / ${sub}` : cat;
+            return {
+              id: sanitizeId(item.id, 'qcf'),
+              label: (String(item.label || '').trim().slice(0, 80) || fallbackLabel),
+              category: cat,
+              ...(sub ? { subcategory: sub } : {}),
+              enabled: item.enabled !== false,
+              order: typeof item.order === 'number' ? item.order : idx,
+            };
+          })
+          .filter((x): x is QuickCategoryFilterItem => x !== null)
+      : defSettings.quickCategoryFilters || [],
     autoBackupEnabled: Boolean(s.autoBackupEnabled),
     autoBackupIntervalMinutes:
       typeof s.autoBackupIntervalMinutes === 'number' && s.autoBackupIntervalMinutes > 0
@@ -574,6 +611,9 @@ export function createDefaultSettings(): WorkspaceSettings {
     autoArchiveDays: 180,
     defaultTaskDensity: 'normal',
     defaultTaskViewMode: 'list',
+    floatingBarEnabled: true,
+    floatingBarActions: [...DEFAULT_FLOATING_BAR_ACTIONS],
+    quickCategoryFilters: [],
     autoBackupEnabled: false,
     autoBackupIntervalMinutes: 60,
     autoBackupWriteLocal: true,

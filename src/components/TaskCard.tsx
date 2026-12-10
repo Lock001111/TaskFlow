@@ -126,6 +126,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   const handleTouchStart = (e: React.TouchEvent) => {
     if (task.status !== 'active' || e.touches.length !== 1) return;
     const t = e.touches[0];
+    // Reserve far-left screen edge for opening mobile navigation drawer
+    if (t.clientX <= 36) return;
     touchRef.current = { x: t.clientX, y: t.clientY, lock: null };
   };
 
@@ -202,15 +204,189 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             ? { transform: `translateX(${swipeOffset}px)`, transition: 'none' }
             : { transform: 'translateX(0)', transition: 'transform 180ms ease-out' }
         }
-        className={`relative rounded-xl border transition-shadow hover:shadow-sm ${cardSurfaceClass} ${
+        className={`relative border transition-shadow hover:shadow-sm ${
+          isCompact ? 'rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-1.5' : 'rounded-xl p-3 sm:p-4'
+        } ${cardSurfaceClass} ${
           selected ? 'ring-2 ring-indigo-500/50 border-indigo-400 dark:border-indigo-600' : ''
-        } ${isCompact ? 'p-2.5 sm:px-3.5 sm:py-2.5' : 'p-3 sm:p-4'}`}
+        }`}
       >
-        <div
-          className={`flex flex-col sm:flex-row sm:items-start justify-between ${
-            isCompact ? 'gap-2' : 'gap-2.5 sm:gap-3'
-          }`}
-        >
+        {isCompact ? (
+          <div className="flex items-center justify-between gap-2">
+            {/* Compact Left */}
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              {draggableCard && (
+                <span
+                  className="hidden sm:inline-flex text-slate-300 dark:text-slate-600 cursor-grab active:cursor-grabbing shrink-0"
+                  title="Seret tugas"
+                >
+                  <GripVertical className="w-3.5 h-3.5" />
+                </span>
+              )}
+
+              {selectable && onToggleSelect && (
+                <input
+                  type="checkbox"
+                  checked={selected}
+                  onChange={() => onToggleSelect(task.id)}
+                  aria-label={`Pilih ${task.title}`}
+                  className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+                />
+              )}
+
+              <button
+                type="button"
+                onClick={() => onToggleComplete(task.id)}
+                aria-label={task.status === 'completed' ? 'Aktifkan kembali' : 'Tandai selesai'}
+                className={`w-[18px] h-[18px] rounded border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                  task.status === 'completed'
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:border-indigo-500'
+                }`}
+              >
+                {task.status === 'completed' && <Check className="w-3 h-3 stroke-[3]" />}
+              </button>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: catColor }}
+                    title={task.category || 'Umum'}
+                  />
+                  <h3
+                    className={`text-[13px] font-semibold truncate ${
+                      task.status === 'completed'
+                        ? 'line-through text-slate-500 dark:text-slate-400'
+                        : 'text-slate-900 dark:text-slate-100'
+                    }`}
+                  >
+                    {task.title}
+                  </h3>
+                  <span
+                    className={`hidden sm:inline-flex items-center px-1.5 py-0 rounded border text-[10px] font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
+                  >
+                    {prio.label}
+                  </span>
+                  {task.needsDetails && task.status === 'active' && (
+                    <button
+                      type="button"
+                      onClick={() => onEdit(task.id)}
+                      title="Input Cepat · Lengkapi detail"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10px] font-semibold text-amber-700 dark:text-amber-300 shrink-0 cursor-pointer"
+                    >
+                      <Sparkles className="w-2.5 h-2.5" />
+                      <span className="hidden md:inline">Lengkapi</span>
+                    </button>
+                  )}
+                </div>
+
+                {(task.subcategory ||
+                  subs.length > 0 ||
+                  task.recurrence !== 'none' ||
+                  tags.length > 0 ||
+                  task.googleCalendarEventId) && (
+                  <div className="flex items-center gap-1.5 text-[10.5px] leading-tight text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    {task.subcategory && (
+                      <span className="font-medium text-slate-600 dark:text-slate-300 truncate">
+                        {task.subcategory}
+                      </span>
+                    )}
+                    {task.recurrence !== 'none' && (
+                      <span className="inline-flex items-center gap-0.5 shrink-0">
+                        <Repeat className="w-2.5 h-2.5" />
+                        {recLabel}
+                      </span>
+                    )}
+                    {subs.length > 0 && (
+                      <span className="font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums shrink-0">
+                        Sub {doneCount}/{subs.length}
+                      </span>
+                    )}
+                    {tags.slice(0, 2).map((tg) => (
+                      <button
+                        key={tg}
+                        type="button"
+                        onClick={() => onTagClick && onTagClick(tg)}
+                        className="inline-flex items-center text-emerald-700 dark:text-emerald-300 font-semibold hover:underline cursor-pointer shrink-0"
+                      >
+                        #{tg}
+                      </button>
+                    ))}
+                    {tags.length > 2 && (
+                      <span className="text-slate-400 shrink-0">+{tags.length - 2}</span>
+                    )}
+                    {task.googleCalendarEventId && (
+                      <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400 font-medium shrink-0">
+                        <CalendarCheck className="w-3 h-3" />
+                        GCal
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Compact Right: Concise Schedule Pill + Compact Actions */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span
+                className={`px-2 py-0.5 rounded-md border text-[10.5px] font-bold tabular-nums whitespace-nowrap max-w-[125px] sm:max-w-[175px] truncate ${spotlightClass}`}
+                title={
+                  hasDl
+                    ? `${getDeadlineCountdownLabel(task)} · ${formatDisplayDate(task.dueDate, task.dueTime)}`
+                    : hasRem
+                    ? `Pengingat · ${formatDisplayDate(task.reminderDate, task.reminderTime)}`
+                    : 'Fleksibel'
+                }
+              >
+                {hasDl
+                  ? `${visualState === 'overdue' ? 'TERLAMBAT · ' : ''}${formatDisplayDate(task.dueDate, task.dueTime)}`
+                  : hasRem
+                  ? `⏰ ${formatDisplayDate(task.reminderDate, task.reminderTime)}`
+                  : 'Fleksibel'}
+              </span>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {isCalendarConnected && hasDl && (
+                  <button
+                    type="button"
+                    onClick={() => onSyncCalendar(task)}
+                    title={
+                      task.googleCalendarEventId
+                        ? 'Perbarui di Google Calendar'
+                        : 'Kirim ke Google Calendar'
+                    }
+                    className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer flex items-center justify-center"
+                  >
+                    {task.googleCalendarEventId ? (
+                      <CalendarCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <CalendarPlus className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+                {task.status === 'active' && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(task.id)}
+                    title="Edit tugas"
+                    className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer flex items-center justify-center"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onDelete(task.id)}
+                  title="Hapus tugas (ke Tempat Sampah)"
+                  className="w-7 h-7 rounded-md border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 cursor-pointer flex items-center justify-center"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3">
           {/* Left: Select + Drag + Check + Content */}
           <div className="flex items-start gap-2 sm:gap-2.5 min-w-0 flex-1">
             {draggableCard && (
@@ -236,9 +412,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               type="button"
               onClick={() => onToggleComplete(task.id)}
               aria-label={task.status === 'completed' ? 'Aktifkan kembali' : 'Tandai selesai'}
-              className={`mt-0.5 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                isCompact ? 'w-5 h-5' : 'w-6 h-6 sm:w-5.5 sm:h-5.5'
-              } ${
+              className={`mt-0.5 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer w-6 h-6 sm:w-5.5 sm:h-5.5 ${
                 task.status === 'completed'
                   ? 'bg-emerald-600 border-emerald-600 text-white'
                   : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:border-indigo-500'
@@ -251,9 +425,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
                   <h3
-                    className={`font-bold break-words leading-snug ${
-                      isCompact ? 'text-[13.5px]' : 'text-[14.5px] sm:text-[15px]'
-                    } ${
+                    className={`font-bold break-words leading-snug text-[14.5px] sm:text-[15px] ${
                       task.status === 'completed'
                         ? 'line-through text-slate-500 dark:text-slate-400'
                         : 'text-slate-900 dark:text-slate-100'
@@ -269,16 +441,16 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 </div>
               </div>
 
-              {((!isCompact && (visualState === 'in_notif' || visualState === 'overdue') && task.status === 'active') ||
+              {(((visualState === 'in_notif' || visualState === 'overdue') && task.status === 'active') ||
                 (task.needsDetails && task.status === 'active')) && (
                 <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  {!isCompact && visualState === 'overdue' && task.status === 'active' && (
+                  {visualState === 'overdue' && task.status === 'active' && (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
                       <AlertTriangle className="w-3 h-3 shrink-0" />
                       Mendesak / Terlambat
                     </span>
                   )}
-                  {!isCompact && visualState === 'in_notif' && task.status === 'active' && (
+                  {visualState === 'in_notif' && task.status === 'active' && (
                     <span
                       className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
                         hasRem
@@ -308,21 +480,13 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               )}
 
               {task.description && (
-                <p
-                  className={`mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed ${
-                    isCompact ? 'line-clamp-1' : 'whitespace-pre-line'
-                  }`}
-                >
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line">
                   {task.description}
                 </p>
               )}
 
               {/* Metadata Row */}
-              <div
-                className={`${
-                  isCompact ? 'mt-1' : 'mt-2'
-                } flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400`}
-              >
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                 <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
                   <span
                     className="w-2 h-2 rounded-full shrink-0"
@@ -350,19 +514,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   </>
                 )}
 
-                {!isCompact && hasSchedule && notifySummary && (
+                {hasSchedule && notifySummary && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span>Pengingat: {notifySummary}</span>
-                  </>
-                )}
-
-                {isCompact && subs.length > 0 && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
-                      Subtask {doneCount}/{subs.length}
-                    </span>
                   </>
                 )}
 
@@ -371,7 +526,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                     <span aria-hidden="true">·</span>
                     <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                       <CalendarCheck className="w-3.5 h-3.5" />
-                      {!isCompact && 'Tersinkron '}GCal
+                      Tersinkron GCal
                     </span>
                   </>
                 )}
@@ -379,7 +534,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
               {/* Cross-Category Hashtags */}
               {tags.length > 0 && (
-                <div className={`${isCompact ? 'mt-1.5' : 'mt-2'} flex flex-wrap items-center gap-1.5`}>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   {tags.map((tg) => (
                     <button
                       key={tg}
@@ -402,11 +557,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           {/* Right: Schedule Spotlight + Actions */}
           <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 mt-0.5 border-t border-slate-100 dark:border-slate-800/80 sm:border-t-0 sm:pt-0 sm:mt-0">
             <div
-              className={`rounded-lg border text-left sm:text-right min-w-0 flex-1 sm:flex-initial tabular-nums ${spotlightClass} ${
-                isCompact
-                  ? 'px-2.5 py-1 sm:min-w-[148px]'
-                  : 'px-2.5 sm:px-3 py-1.5 sm:min-w-[168px]'
-              }`}
+              className={`rounded-lg border text-left sm:text-right min-w-0 flex-1 sm:flex-initial tabular-nums px-2.5 sm:px-3 py-1.5 sm:min-w-[168px] ${spotlightClass}`}
             >
               <div className="text-[10px] sm:text-[10.5px] font-bold tracking-wide flex items-center sm:justify-end gap-1 leading-tight">
                 {hasRem && <BellRing className="w-3 h-3 shrink-0" />}
@@ -431,9 +582,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                       ? 'Perbarui di Google Calendar'
                       : 'Kirim ke Google Calendar'
                   }
-                  className={`rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center justify-center ${
-                    isCompact ? 'w-8 h-8' : 'w-9 h-9'
-                  }`}
+                  className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center justify-center"
                 >
                   {task.googleCalendarEventId ? (
                     <CalendarCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -447,14 +596,12 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   type="button"
                   onClick={() => onEdit(task.id)}
                   title="Edit tugas"
-                  className={`rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center justify-center ${
-                    isCompact ? 'w-8 h-8' : 'w-9 h-9'
-                  }`}
+                  className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer flex items-center justify-center"
                 >
                   <Pencil className="w-4 h-4" />
                 </button>
               )}
-              {!isCompact && onSaveAsTemplate && (
+              {onSaveAsTemplate && (
                 <button
                   type="button"
                   onClick={() => onSaveAsTemplate(task)}
@@ -468,15 +615,14 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 type="button"
                 onClick={() => onDelete(task.id)}
                 title="Hapus tugas (ke Tempat Sampah)"
-                className={`rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer flex items-center justify-center ${
-                  isCompact ? 'w-8 h-8' : 'w-9 h-9'
-                }`}
+                className="w-9 h-9 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer flex items-center justify-center"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
           </div>
         </div>
+        )}
 
         {/* Subtask Section (full in normal density) */}
         {!isCompact && (
