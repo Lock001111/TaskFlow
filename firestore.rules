@@ -37,7 +37,8 @@ service cloud.firestore {
           'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
           'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
-          'floatingBarEnabled', 'floatingBarActions', 'quickCategoryFilters',
+          'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
+          'floatingBarShowLabels', 'quickCategoryFilters',
           'pinnedHeaders', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
@@ -63,6 +64,8 @@ service cloud.firestore {
         (!('defaultTaskViewMode' in data) || (data.defaultTaskViewMode is string && data.defaultTaskViewMode in ['list', 'kanban'])) &&
         (!('floatingBarEnabled' in data) || data.floatingBarEnabled is bool) &&
         (!('floatingBarActions' in data) || (data.floatingBarActions is list && data.floatingBarActions.size() <= 12 && (data.floatingBarActions.size() == 0 || data.floatingBarActions[0] is string))) &&
+        (!('floatingBarQuickFilterIds' in data) || (data.floatingBarQuickFilterIds is list && data.floatingBarQuickFilterIds.size() <= 30 && (data.floatingBarQuickFilterIds.size() == 0 || data.floatingBarQuickFilterIds[0] is string))) &&
+        (!('floatingBarShowLabels' in data) || data.floatingBarShowLabels is bool) &&
         (!('quickCategoryFilters' in data) || (data.quickCategoryFilters is list && data.quickCategoryFilters.size() <= 30 && (data.quickCategoryFilters.size() == 0 || data.quickCategoryFilters[0] is map))) &&
         (!('pinnedHeaders' in data) || data.pinnedHeaders is map) &&
         data.createdAt is timestamp &&
@@ -235,7 +238,8 @@ service cloud.firestore {
           'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
           'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
-          'floatingBarEnabled', 'floatingBarActions', 'quickCategoryFilters',
+          'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
+          'floatingBarShowLabels', 'quickCategoryFilters',
           'pinnedHeaders', 'updatedAt'
         ]);
       allow delete: if false;

@@ -61,6 +61,8 @@ interface TaskModalProps {
     >,
     editingId: string | null
   ) => void;
+  zIndex?: number;
+  registerInlineCancel?: (id: string, onCancel: () => void) => () => void;
 }
 
 export const TaskModal: React.FC<TaskModalProps> = ({
@@ -75,6 +77,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   onQuickCreateSubcategory,
   onClose,
   onSave,
+  zIndex,
+  registerInlineCancel,
 }) => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -298,6 +302,22 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       }, 40);
     }
   }, [open, editingTask]);
+
+  useEffect(() => {
+    if (!open || !addingCatOpen || !registerInlineCancel) return;
+    return registerInlineCancel('taskmodal_add_cat', () => {
+      setAddingCatOpen(false);
+      setNewCatName('');
+    });
+  }, [open, addingCatOpen, registerInlineCancel]);
+
+  useEffect(() => {
+    if (!open || !addingSubOpen || !registerInlineCancel) return;
+    return registerInlineCancel('taskmodal_add_sub', () => {
+      setAddingSubOpen(false);
+      setNewSubName('');
+    });
+  }, [open, addingSubOpen, registerInlineCancel]);
 
   if (!open) return null;
 
@@ -567,6 +587,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
   return (
     <div
+      style={zIndex ? { zIndex } : undefined}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4"
       onClick={onClose}
     >

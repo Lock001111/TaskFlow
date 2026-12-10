@@ -71,6 +71,7 @@ interface CalendarViewProps {
   onImportGoogleEventAsTask: (event: GoogleCalendarEvent) => void;
   onRescheduleTaskDate?: (taskId: string, targetDateStr: string, isReminder: boolean) => void;
   onOpenTwoWaySync?: () => void;
+  registerInlineCancel?: (id: string, onCancel: () => void) => () => void;
 }
 
 interface DayTaskEntry {
@@ -108,6 +109,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onImportGoogleEventAsTask,
   onRescheduleTaskDate,
   onOpenTwoWaySync,
+  registerInlineCancel,
 }) => {
   const [showAddEventForm, setShowAddEventForm] = useState(false);
   const [evSummary, setEvSummary] = useState('');
@@ -120,6 +122,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   useEffect(() => {
     setEvCalendarId(targetCalendarId || 'primary');
   }, [targetCalendarId]);
+
+  useEffect(() => {
+    if (!showAddEventForm || !registerInlineCancel) return;
+    return registerInlineCancel('calendar_add_event', () => {
+      setShowAddEventForm(false);
+    });
+  }, [showAddEventForm, registerInlineCancel]);
 
   const todayStr = toDateStr(new Date());
 

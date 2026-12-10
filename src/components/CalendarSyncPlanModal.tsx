@@ -12,6 +12,7 @@ interface CalendarSyncPlanModalProps {
     taskToGoogleIds: string[];
     unlinkedCreateIds: string[];
   }) => void;
+  zIndex?: number;
 }
 
 export const CalendarSyncPlanModal: React.FC<CalendarSyncPlanModalProps> = ({
@@ -19,6 +20,7 @@ export const CalendarSyncPlanModal: React.FC<CalendarSyncPlanModalProps> = ({
   calendars,
   onClose,
   onExecute,
+  zIndex,
 }) => {
   const [g2tIds, setG2tIds] = useState<string[]>([]);
   const [t2gIds, setT2gIds] = useState<string[]>([]);
@@ -49,6 +51,7 @@ export const CalendarSyncPlanModal: React.FC<CalendarSyncPlanModalProps> = ({
 
   return (
     <div
+      style={zIndex ? { zIndex } : undefined}
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >

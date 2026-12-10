@@ -241,6 +241,8 @@ export interface WorkspaceSettings {
   defaultTaskViewMode?: TaskViewMode;
   floatingBarEnabled?: boolean;
   floatingBarActions?: FloatingBarActionId[];
+  floatingBarQuickFilterIds?: string[];
+  floatingBarShowLabels?: boolean;
   quickCategoryFilters?: QuickCategoryFilterItem[];
   autoBackupEnabled: boolean;
   autoBackupIntervalMinutes: number;

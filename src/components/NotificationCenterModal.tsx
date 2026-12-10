@@ -12,6 +12,7 @@ interface NotificationCenterModalProps {
   onClearAll: () => void;
   onCompleteTaskFromNotif: (taskId: string) => void;
   onSnoozeNotification: (notifId: string, minutes: number) => void;
+  zIndex?: number;
 }
 
 export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = ({
@@ -24,11 +25,13 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   onClearAll,
   onCompleteTaskFromNotif,
   onSnoozeNotification,
+  zIndex,
 }) => {
   if (!open) return null;
 
   return (
     <div
+      style={zIndex ? { zIndex } : undefined}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-0 sm:p-4"
       onClick={onClose}
     >

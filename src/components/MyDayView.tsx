@@ -332,9 +332,9 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
           return (
             <div
               key={cKey}
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs"
+              style={{ borderColor: `${catBucket.color}88` }}
+              className="rounded-xl border-2 bg-white/85 dark:bg-slate-900/55 overflow-hidden shadow-xs"
             >
-              <div className="h-[3px] w-full" style={{ backgroundColor: catBucket.color }} />
               <button
                 type="button"
                 onClick={() => toggleGroupCollapse(cKey)}
@@ -412,9 +412,9 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
           return (
             <div
               key={cKey}
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs"
+              style={{ borderColor: `${catBucket.color}88` }}
+              className="rounded-xl border-2 bg-white/85 dark:bg-slate-900/55 overflow-hidden shadow-xs"
             >
-              <div className="h-[3px] w-full" style={{ backgroundColor: catBucket.color }} />
               <button
                 type="button"
                 onClick={() => toggleGroupCollapse(cKey)}

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BellRing,
@@ -36,9 +36,11 @@ interface TaskCardProps {
   templates: NotificationTemplate[];
   isCalendarConnected: boolean;
   density?: TaskDensity;
+  variant?: 'list' | 'kanban';
   selectable?: boolean;
   selected?: boolean;
   draggableCard?: boolean;
+  registerInlineCancel?: (id: string, onCancel: () => void) => () => void;
   onToggleSelect?: (id: string) => void;
   onToggleComplete: (id: string) => void;
   onEdit: (id: string) => void;
@@ -59,9 +61,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   templates,
   isCalendarConnected,
   density = 'normal',
+  variant = 'list',
   selectable = false,
   selected = false,
   draggableCard = false,
+  registerInlineCancel,
   onToggleSelect,
   onToggleComplete,
   onEdit,
@@ -76,8 +80,19 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   onDragStartCard,
 }) => {
   const [quickSub, setQuickSub] = useState('');
+  const [quickSubFocused, setQuickSubFocused] = useState(false);
+  const quickSubRef = useRef<HTMLInputElement>(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
   const touchRef = useRef<{ x: number; y: number; lock: 'h' | 'v' | null } | null>(null);
+
+  useEffect(() => {
+    if (!quickSubFocused || !registerInlineCancel) return;
+    return registerInlineCancel(`taskcard_quicksub_${task.id}`, () => {
+      setQuickSub('');
+      setQuickSubFocused(false);
+      quickSubRef.current?.blur();
+    });
+  }, [quickSubFocused, registerInlineCancel, task.id]);
 
   const prio = getPriorityMeta(task.priority);
   const catColor = getCategoryColor(categories, task.category);
@@ -205,12 +220,170 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             : { transform: 'translateX(0)', transition: 'transform 180ms ease-out' }
         }
         className={`relative border transition-shadow hover:shadow-sm ${
-          isCompact ? 'rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-1.5' : 'rounded-xl p-3 sm:p-4'
+          variant === 'kanban'
+            ? 'rounded-xl p-3'
+            : isCompact
+            ? 'rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-1.5'
+            : 'rounded-xl p-3 sm:p-4'
         } ${cardSurfaceClass} ${
           selected ? 'ring-2 ring-indigo-500/50 border-indigo-400 dark:border-indigo-600' : ''
         }`}
       >
-        {isCompact ? (
+        {variant === 'kanban' ? (
+          <div className="space-y-2.5">
+            {/* Kanban Row 1: Select/Grip/Done + Title + Compact Actions */}
+            <div className="flex items-start gap-2">
+              {draggableCard && (
+                <span
+                  className="hidden sm:inline-flex mt-0.5 text-slate-300 dark:text-slate-600 cursor-grab active:cursor-grabbing shrink-0"
+                  title="Seret tugas"
+                >
+                  <GripVertical className="w-3.5 h-3.5" />
+                </span>
+              )}
+              {selectable && onToggleSelect && (
+                <input
+                  type="checkbox"
+                  checked={selected}
+                  onChange={() => onToggleSelect(task.id)}
+                  aria-label={`Pilih ${task.title}`}
+                  className="mt-1 w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => onToggleComplete(task.id)}
+                aria-label={task.status === 'completed' ? 'Aktifkan kembali' : 'Tandai selesai'}
+                className={`mt-0.5 w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                  task.status === 'completed'
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:border-indigo-500'
+                }`}
+              >
+                {task.status === 'completed' && <Check className="w-3 h-3 stroke-[3]" />}
+              </button>
+
+              <h3
+                className={`flex-1 min-w-0 text-[13px] font-bold leading-snug break-words ${
+                  task.status === 'completed'
+                    ? 'line-through text-slate-500 dark:text-slate-400'
+                    : 'text-slate-900 dark:text-slate-100'
+                }`}
+              >
+                {task.title}
+              </h3>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {task.status === 'active' && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(task.id)}
+                    title="Edit tugas"
+                    className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer flex items-center justify-center"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onDelete(task.id)}
+                  title="Hapus tugas (ke Tempat Sampah)"
+                  className="w-7 h-7 rounded-md border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 cursor-pointer flex items-center justify-center"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Kanban Row 2: Priority + Category/Sub + Recurrence */}
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span
+                className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${prio.badgeClass}`}
+              >
+                {prio.label}
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 font-semibold text-slate-700 dark:text-slate-200 max-w-full">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: catColor }}
+                />
+                <span className="truncate">
+                  {task.category || 'Umum'}
+                  {task.subcategory ? ` / ${task.subcategory}` : ''}
+                </span>
+              </span>
+              {hasSchedule && task.recurrence !== 'none' && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                  <Repeat className="w-2.5 h-2.5 shrink-0" />
+                  {recLabel}
+                </span>
+              )}
+              {task.needsDetails && task.status === 'active' && (
+                <button
+                  type="button"
+                  onClick={() => onEdit(task.id)}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10px] font-semibold text-amber-700 dark:text-amber-300 cursor-pointer"
+                >
+                  <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                  Lengkapi
+                </button>
+              )}
+            </div>
+
+            {/* Kanban Row 3: Full-width Schedule Spotlight */}
+            <div
+              className={`rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 tabular-nums ${spotlightClass}`}
+            >
+              <span className="text-[10.5px] font-bold flex items-center gap-1 truncate">
+                {hasRem && <BellRing className="w-3 h-3 shrink-0" />}
+                <span className="truncate">{getDeadlineCountdownLabel(task)}</span>
+              </span>
+              <span className="text-[11px] font-bold shrink-0">
+                {hasDl
+                  ? formatDisplayDate(task.dueDate, task.dueTime)
+                  : hasRem
+                  ? formatDisplayDate(task.reminderDate, task.reminderTime)
+                  : 'Fleksibel'}
+              </span>
+            </div>
+
+            {/* Kanban Row 4: Subtasks summary + Tags */}
+            {(subs.length > 0 || tags.length > 0 || task.googleCalendarEventId) && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800/80 text-[10.5px]">
+                {subs.length > 0 && (
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums mr-1">
+                    <span>Sub {doneCount}/{subs.length}</span>
+                    <span className="w-10 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden inline-block">
+                      <span
+                        className="block h-full bg-indigo-600 dark:bg-indigo-500 rounded-full"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </span>
+                  </span>
+                )}
+                {task.googleCalendarEventId && (
+                  <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400 font-semibold">
+                    <CalendarCheck className="w-3 h-3" />
+                    GCal
+                  </span>
+                )}
+                {tags.map((tg) => (
+                  <button
+                    key={tg}
+                    type="button"
+                    onClick={() => onTagClick && onTagClick(tg)}
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/40 font-semibold text-emerald-700 dark:text-emerald-300 ${
+                      onTagClick ? 'hover:bg-emerald-100 cursor-pointer' : ''
+                    }`}
+                  >
+                    <Hash className="w-2.5 h-2.5" />
+                    {tg}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : isCompact ? (
           <div className="flex items-center justify-between gap-2">
             {/* Compact Left */}
             <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -624,8 +797,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         </div>
         )}
 
-        {/* Subtask Section (full in normal density) */}
-        {!isCompact && (
+        {/* Subtask Section (full in normal list density) */}
+        {variant !== 'kanban' && !isCompact && (
           <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
             {subs.length > 0 && (
               <>
@@ -693,10 +866,21 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
             {task.status === 'active' && (
               <input
+                ref={quickSubRef}
                 type="text"
                 value={quickSub}
+                onFocus={() => setQuickSubFocused(true)}
+                onBlur={() => setQuickSubFocused(false)}
                 onChange={(e) => setQuickSub(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setQuickSub('');
+                    setQuickSubFocused(false);
+                    e.currentTarget.blur();
+                    return;
+                  }
                   if (e.key === 'Enter' && quickSub.trim()) {
                     e.preventDefault();
                     onAddSubtask(task.id, quickSub.trim());

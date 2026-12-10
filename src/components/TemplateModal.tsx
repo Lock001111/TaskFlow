@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookMarked, CheckSquare, Plus, Trash2, X } from 'lucide-react';
 import type { CategoryGroup, Priority, RecurrenceType, TaskTemplate } from '../types/taskflow';
 import { getCategoryColor, getPriorityMeta, uid } from '../lib/utils';
@@ -12,6 +12,8 @@ interface TemplateModalProps {
   onUseTemplateInEditor: (tpl: TaskTemplate) => void;
   onSaveTemplate: (tpl: TaskTemplate) => void;
   onDeleteTemplate: (tplId: string) => void;
+  zIndex?: number;
+  registerInlineCancel?: (id: string, onCancel: () => void) => () => void;
 }
 
 export const TemplateModal: React.FC<TemplateModalProps> = ({
@@ -23,6 +25,8 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
   onUseTemplateInEditor,
   onSaveTemplate,
   onDeleteTemplate,
+  zIndex,
+  registerInlineCancel,
 }) => {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
@@ -32,6 +36,13 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
   const [recurrence, setRecurrence] = useState<RecurrenceType>('none');
   const [defaultTime, setDefaultTime] = useState('09:00');
   const [subtasksText, setSubtasksText] = useState('');
+
+  useEffect(() => {
+    if (!open || !creating || !registerInlineCancel) return;
+    return registerInlineCancel('templatemodal_create', () => {
+      setCreating(false);
+    });
+  }, [open, creating, registerInlineCancel]);
 
   if (!open) return null;
 
@@ -66,6 +77,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
 
   return (
     <div
+      style={zIndex ? { zIndex } : undefined}
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -275,10 +287,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                     <div className="flex flex-wrap justify-end gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => {
-                          onUseTemplateInEditor(tpl);
-                          onClose();
-                        }}
+                        onClick={() => onUseTemplateInEditor(tpl)}
                         className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-h-[34px]"
                       >
                         Sesuaikan Jadwal

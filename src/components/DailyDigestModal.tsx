@@ -26,6 +26,7 @@ interface DailyDigestModalProps {
   categories: CategoryGroup[];
   onEditTask: (id: string) => void;
   onSmartReschedule: (updates: { taskId: string; targetDate: string }[], label: string) => void;
+  zIndex?: number;
 }
 
 export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
@@ -35,6 +36,7 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
   categories,
   onEditTask,
   onSmartReschedule,
+  zIndex,
 }) => {
   const todayStr = toDateStr(new Date());
   const tomorrowStr = toDateStr(addDays(new Date(), 1));
@@ -130,6 +132,7 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
 
   return (
     <div
+      style={zIndex ? { zIndex } : undefined}
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
@@ -279,10 +282,7 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
                         </span>
                         <button
                           type="button"
-                          onClick={() => {
-                            onClose();
-                            onEditTask(t.id);
-                          }}
+                          onClick={() => onEditTask(t.id)}
                           className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                         >
                           Edit

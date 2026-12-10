@@ -20,6 +20,7 @@ interface ExportPreviewModalProps {
   completedHistory: CompletedHistoryItem[];
   onClose: () => void;
   onConfirmDownload: () => void;
+  zIndex?: number;
 }
 
 export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
@@ -32,6 +33,7 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
   completedHistory,
   onClose,
   onConfirmDownload,
+  zIndex,
 }) => {
   if (!open || !type) return null;
 
@@ -41,6 +43,7 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
 
   return (
     <div
+      style={zIndex ? { zIndex } : undefined}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-0 sm:p-4"
       onClick={onClose}
     >

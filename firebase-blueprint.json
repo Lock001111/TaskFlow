@@ -56,6 +56,12 @@
         "floatingBarActions": {
           "type": "array"
         },
+        "floatingBarQuickFilterIds": {
+          "type": "array"
+        },
+        "floatingBarShowLabels": {
+          "type": "boolean"
+        },
         "quickCategoryFilters": {
           "type": "array"
         },

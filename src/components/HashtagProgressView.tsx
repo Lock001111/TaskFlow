@@ -13,6 +13,7 @@ interface HashtagProgressViewProps {
   onFilterByTagInTasks: (tag: string) => void;
   onToggleCompleteTask: (id: string) => void;
   onEditTask: (id: string) => void;
+  zIndex?: number;
 }
 
 interface TagProgressBucket {
@@ -35,6 +36,7 @@ export const HashtagProgressView: React.FC<HashtagProgressViewProps> = ({
   onFilterByTagInTasks,
   onToggleCompleteTask,
   onEditTask,
+  zIndex,
 }) => {
   const [search, setSearch] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -123,6 +125,7 @@ export const HashtagProgressView: React.FC<HashtagProgressViewProps> = ({
 
   return (
     <div
+      style={zIndex ? { zIndex } : undefined}
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
@@ -277,10 +280,7 @@ export const HashtagProgressView: React.FC<HashtagProgressViewProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                onClose();
-                                onEditTask(t.id);
-                              }}
+                              onClick={() => onEditTask(t.id)}
                               className="flex-1 min-w-0 text-left cursor-pointer"
                             >
                               <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">

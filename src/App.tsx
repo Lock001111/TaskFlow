@@ -346,8 +346,11 @@ export default function App() {
   const sentNotificationsRef = useRef<Record<string, string>>(sentNotifications);
   sentNotificationsRef.current = sentNotifications;
 
-  // LIFO overlay stack + Anti-dead-loop mobile Back sentinel + Left-edge swipe refs
+  // LIFO overlay + inline-edit cancel stacks + Anti-dead-loop mobile Back sentinel + Left-edge swipe refs
   const overlayStackRef = useRef<OverlayKey[]>([]);
+  const [overlayStack, setOverlayStack] = useState<OverlayKey[]>([]);
+  const inlineCancelStackRef = useRef<{ id: string; onCancel: () => void }[]>([]);
+  const [inlineCancelCount, setInlineCancelCount] = useState(0);
   const hasBackSentinelRef = useRef(false);
   const ignoreNextPopstateRef = useRef(false);
   const currentViewRef = useRef<AppView>(currentView);
@@ -875,14 +878,46 @@ export default function App() {
     }
   }, []);
 
+  const registerInlineCancel = useCallback((id: string, onCancel: () => void) => {
+    inlineCancelStackRef.current = [
+      ...inlineCancelStackRef.current.filter((item) => item.id !== id),
+      { id, onCancel },
+    ];
+    setInlineCancelCount(inlineCancelStackRef.current.length);
+    return () => {
+      const before = inlineCancelStackRef.current.length;
+      const next = inlineCancelStackRef.current.filter((item) => item.id !== id);
+      if (next.length !== before) {
+        inlineCancelStackRef.current = next;
+        setInlineCancelCount(next.length);
+      }
+    };
+  }, []);
+
+  const popTopInlineCancel = useCallback((): boolean => {
+    const stack = inlineCancelStackRef.current;
+    if (stack.length === 0) return false;
+    const top = stack[stack.length - 1];
+    inlineCancelStackRef.current = stack.slice(0, -1);
+    setInlineCancelCount(inlineCancelStackRef.current.length);
+    top.onCancel();
+    return true;
+  }, []);
+
   const closeTopmostOverlay = useCallback((): boolean => {
     const stack = overlayStackRef.current;
     if (stack.length === 0) return false;
     const top = stack[stack.length - 1];
     overlayStackRef.current = stack.slice(0, -1);
+    setOverlayStack(overlayStackRef.current);
     closeOverlayByKey(top);
     return true;
   }, [closeOverlayByKey]);
+
+  const getOverlayZIndex = (key: OverlayKey) => {
+    const idx = overlayStack.indexOf(key);
+    return idx >= 0 ? 50 + idx * 2 : 50;
+  };
 
   const activeOverlayFlags: [OverlayKey, boolean][] = [
     ['sidebar', sidebarOpen],
@@ -913,9 +948,17 @@ export default function App() {
         nextStack.push(k);
       }
     });
+    const prevStack = overlayStackRef.current;
+    const changed =
+      prevStack.length !== nextStack.length ||
+      prevStack.some((item, idx) => item !== nextStack[idx]);
     overlayStackRef.current = nextStack;
+    if (changed) {
+      setOverlayStack(nextStack);
+    }
 
-    const isHome = nextStack.length === 0 && currentView === 'tasks';
+    const isHome =
+      nextStack.length === 0 && inlineCancelCount === 0 && currentView === 'tasks';
     if (!isHome) {
       if (!hasBackSentinelRef.current) {
         try {
@@ -940,6 +983,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeOverlayCount,
+    inlineCancelCount,
     currentView,
     sidebarOpen,
     settingsDetailCategoryName,
@@ -966,6 +1010,9 @@ export default function App() {
       }
       // Browser already consumed our sentinel when Back triggered popstate
       hasBackSentinelRef.current = false;
+      if (popTopInlineCancel()) {
+        return;
+      }
       if (closeTopmostOverlay()) {
         return;
       }
@@ -975,7 +1022,7 @@ export default function App() {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [closeTopmostOverlay]);
+  }, [closeTopmostOverlay, popTopInlineCancel]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -985,6 +1032,10 @@ export default function App() {
         return;
       }
       if (e.key === 'Escape') {
+        if (popTopInlineCancel()) {
+          e.preventDefault();
+          return;
+        }
         if (closeTopmostOverlay()) {
           e.preventDefault();
         }
@@ -992,7 +1043,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [closeTopmostOverlay]);
+  }, [closeTopmostOverlay, popTopInlineCancel]);
 
   useEffect(() => {
     let rafId: number | null = null;
@@ -4360,6 +4411,72 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Quick Category / Subcategory Custom Filter Buttons near top controls */}
+                  {(() => {
+                    const customQuickCats = (settings.quickCategoryFilters || [])
+                      .filter((q) => q.enabled)
+                      .sort((a, b) => a.order - b.order);
+                    if (customQuickCats.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 inline-flex items-center gap-1 shrink-0 mr-0.5">
+                          <Tag className="w-3 h-3" />
+                          Kategori:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFilterCategory('all');
+                            setFilterSubcategory('all');
+                            setTaskPage(1);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                            filterCategory === 'all' && filterSubcategory === 'all'
+                              ? 'bg-indigo-600 border-indigo-600 text-white'
+                              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                          }`}
+                        >
+                          Semua
+                        </button>
+                        {customQuickCats.map((item) => {
+                          const catColor = getCategoryColor(settings.categories, item.category);
+                          const isActive =
+                            filterCategory.toLowerCase() === item.category.toLowerCase() &&
+                            (item.subcategory
+                              ? filterSubcategory.toLowerCase() === item.subcategory.toLowerCase()
+                              : filterSubcategory === 'all');
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                if (isActive) {
+                                  setFilterCategory('all');
+                                  setFilterSubcategory('all');
+                                } else {
+                                  setFilterCategory(item.category);
+                                  setFilterSubcategory(item.subcategory || 'all');
+                                }
+                                setTaskPage(1);
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                                isActive
+                                  ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white'
+                                  : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                              }`}
+                            >
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: catColor }}
+                              />
+                              <span>{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
                   {/* Row 2: Periode Grid-Wrap Chips */}
                   <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
                     <span className="text-[11px] font-bold uppercase tracking-wide text-slate-400 dark:text-slate-500 mr-1 shrink-0">
@@ -4636,81 +4753,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Quick Category / Subcategory Custom Filter Buttons */}
-                  {(() => {
-                    const customQuickCats = (settings.quickCategoryFilters || [])
-                      .filter((q) => q.enabled)
-                      .sort((a, b) => a.order - b.order);
-                    return (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
-                        <span className="text-[11px] font-bold text-slate-400 inline-flex items-center gap-1 shrink-0 mr-0.5">
-                          <Tag className="w-3 h-3" />
-                          Kategori Cepat:
-                        </span>
-                        {customQuickCats.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFilterCategory('all');
-                              setFilterSubcategory('all');
-                              setTaskPage(1);
-                            }}
-                            className={`px-2 py-1 sm:py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
-                              filterCategory === 'all' && filterSubcategory === 'all'
-                                ? 'bg-indigo-600 border-indigo-600 text-white'
-                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
-                            }`}
-                          >
-                            Semua
-                          </button>
-                        )}
-                        {customQuickCats.map((item) => {
-                          const catColor = getCategoryColor(settings.categories, item.category);
-                          const isActive =
-                            filterCategory.toLowerCase() === item.category.toLowerCase() &&
-                            (item.subcategory
-                              ? filterSubcategory.toLowerCase() === item.subcategory.toLowerCase()
-                              : filterSubcategory === 'all');
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => {
-                                if (isActive) {
-                                  setFilterCategory('all');
-                                  setFilterSubcategory('all');
-                                } else {
-                                  setFilterCategory(item.category);
-                                  setFilterSubcategory(item.subcategory || 'all');
-                                }
-                                setTaskPage(1);
-                              }}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 sm:py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                                isActive
-                                  ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white'
-                                  : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
-                              }`}
-                            >
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: catColor }}
-                              />
-                              <span>{item.label}</span>
-                            </button>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          onClick={() => setQuickCatFilterModalOpen(true)}
-                          className="inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 rounded-md border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:border-indigo-400 cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>{customQuickCats.length === 0 ? 'Buat Tombol Kategori' : 'Atur'}</span>
-                        </button>
-                      </div>
-                    );
-                  })()}
-
                   {/* Quick Hashtag Filter Ribbon when tags exist (Grid Wrap) */}
                   {knownTags.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
@@ -4986,7 +5028,7 @@ export default function App() {
                     });
 
                     return (
-                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 items-start">
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:flex lg:overflow-x-auto 2xl:grid 2xl:grid-cols-4 gap-3.5 items-start pb-2">
                         {kanbanCols.map((col) => {
                           const colTasks = colItemsMap.get(col.key) || [];
                           const isOver = dragOverKanbanCol === col.key;
@@ -5006,7 +5048,7 @@ export default function App() {
                                   handleKanbanDropTask(draggedId, col.key);
                                 }
                               }}
-                              className={`rounded-xl border p-2.5 space-y-2.5 min-h-[260px] transition-all ${col.accent} ${
+                              className={`rounded-xl border p-3 space-y-2.5 min-h-[260px] lg:min-w-[295px] lg:flex-1 2xl:min-w-0 transition-all ${col.accent} ${
                                 isOver ? 'ring-2 ring-indigo-500 border-indigo-500' : ''
                               }`}
                             >
@@ -5018,7 +5060,7 @@ export default function App() {
                                   {colTasks.length}
                                 </span>
                               </div>
-                              <div className="space-y-2">
+                              <div className="space-y-2.5">
                                 {colTasks.length === 0 ? (
                                   <div className="py-8 text-center text-[11px] text-slate-400 border border-dashed border-slate-300/70 dark:border-slate-700 rounded-lg">
                                     Seret tugas ke sini
@@ -5031,7 +5073,8 @@ export default function App() {
                                       categories={settings.categories}
                                       templates={settings.notificationTemplates}
                                       isCalendarConnected={Boolean(calendarAccessToken)}
-                                      density="compact"
+                                      variant="kanban"
+                                      registerInlineCancel={registerInlineCancel}
                                       draggableCard={true}
                                       selectable={bulkSelectMode}
                                       selected={selectedTaskIds.includes(t.id)}
@@ -5079,9 +5122,9 @@ export default function App() {
                       return (
                         <div
                           key={cKey}
-                          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs"
+                          style={{ borderColor: `${catBucket.color}88` }}
+                          className="rounded-xl border-2 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs"
                         >
-                          <div className="h-[3px] w-full" style={{ backgroundColor: catBucket.color }} />
                           <button
                             type="button"
                             onClick={() =>
@@ -5147,6 +5190,7 @@ export default function App() {
                                         templates={settings.notificationTemplates}
                                         isCalendarConnected={Boolean(calendarAccessToken)}
                                         density={taskDensity}
+                                        registerInlineCancel={registerInlineCancel}
                                         selectable={bulkSelectMode}
                                         selected={selectedTaskIds.includes(t.id)}
                                         onToggleSelect={toggleSelectTask}
@@ -5187,11 +5231,11 @@ export default function App() {
                       return (
                         <div
                           key={sKey}
-                          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs"
+                          style={sec.color ? { borderColor: `${sec.color}88` } : undefined}
+                          className={`rounded-xl border-2 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs ${
+                            sec.color ? '' : 'border-slate-300 dark:border-slate-700'
+                          }`}
                         >
-                          {sec.color && (
-                            <div className="h-[3px] w-full" style={{ backgroundColor: sec.color }} />
-                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -5253,6 +5297,7 @@ export default function App() {
                                   templates={settings.notificationTemplates}
                                   isCalendarConnected={Boolean(calendarAccessToken)}
                                   density={taskDensity}
+                                  registerInlineCancel={registerInlineCancel}
                                   selectable={bulkSelectMode}
                                   selected={selectedTaskIds.includes(t.id)}
                                   onToggleSelect={toggleSelectTask}
@@ -5292,6 +5337,7 @@ export default function App() {
                         templates={settings.notificationTemplates}
                         isCalendarConnected={Boolean(calendarAccessToken)}
                         density={taskDensity}
+                        registerInlineCancel={registerInlineCancel}
                         selectable={bulkSelectMode}
                         selected={selectedTaskIds.includes(t.id)}
                         onToggleSelect={toggleSelectTask}
@@ -5351,6 +5397,7 @@ export default function App() {
                 calendars={calendars}
                 targetCalendarId={settings.targetCalendarId}
                 googleEvents={googleEvents}
+                registerInlineCancel={registerInlineCancel}
                 onChangeMonth={(d) => {
                   let m = calMonth + d;
                   let y = calYear;
@@ -5570,11 +5617,23 @@ export default function App() {
                     nextCalMap[cleanNew] = nextCalMap[oldName];
                     delete nextCalMap[oldName];
                   }
+                  const nextQuickFilters = (settings.quickCategoryFilters || []).map((qf) =>
+                    qf.category.toLowerCase() === oldName.toLowerCase()
+                      ? { ...qf, category: cleanNew }
+                      : qf
+                  );
+                  const nextTemplates = (settings.taskTemplates || []).map((tpl) =>
+                    tpl.category.toLowerCase() === oldName.toLowerCase()
+                      ? { ...tpl, category: cleanNew }
+                      : tpl
+                  );
                   handleUpdateSettings({
                     categories: settings.categories.map((c) =>
                       c.id === catId ? { ...c, name: cleanNew } : c
                     ),
                     categoryCalendarMap: nextCalMap,
+                    quickCategoryFilters: nextQuickFilters,
+                    taskTemplates: nextTemplates,
                   });
                   const nowIso = new Date().toISOString();
                   const affected = tasks
@@ -5591,6 +5650,15 @@ export default function App() {
                   }
                   addLog('Kategori', `Ubah "${oldName}" menjadi "${cleanNew}"`);
                   showToast('Kategori Diperbarui', `${oldName} -> ${cleanNew}`, 'success');
+                }}
+                onUpdateCategoryColor={(catId, color) => {
+                  const cleanColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#4f46e5';
+                  handleUpdateSettings({
+                    categories: settings.categories.map((c) =>
+                      c.id === catId ? { ...c, color: cleanColor } : c
+                    ),
+                  });
+                  showToast('Warna Kategori Diperbarui', '', 'success');
                 }}
                 onDeleteCategory={(catId) => {
                   if (settings.categories.length <= 1) {
@@ -5650,6 +5718,73 @@ export default function App() {
                         : c
                     ),
                   });
+                }}
+                onRenameSubcategory={(catId, oldSub, newSub) => {
+                  const cleanNew = newSub.trim().slice(0, MAX_CATEGORY_LEN);
+                  if (!cleanNew) {
+                    showToast('Nama subkategori tidak boleh kosong', '', 'warning');
+                    return;
+                  }
+                  const cat = settings.categories.find((c) => c.id === catId);
+                  if (!cat || cleanNew === oldSub) return;
+                  if (
+                    (cat.subcategories || []).some(
+                      (s) => s !== oldSub && s.toLowerCase() === cleanNew.toLowerCase()
+                    )
+                  ) {
+                    showToast('Subkategori Duplikat', cleanNew, 'warning');
+                    return;
+                  }
+                  const nextQuickFilters = (settings.quickCategoryFilters || []).map((qf) =>
+                    qf.category.toLowerCase() === cat.name.toLowerCase() &&
+                    (qf.subcategory || '').toLowerCase() === oldSub.toLowerCase()
+                      ? { ...qf, subcategory: cleanNew }
+                      : qf
+                  );
+                  const nextTemplates = (settings.taskTemplates || []).map((tpl) =>
+                    tpl.category.toLowerCase() === cat.name.toLowerCase() &&
+                    (tpl.subcategory || '').toLowerCase() === oldSub.toLowerCase()
+                      ? { ...tpl, subcategory: cleanNew }
+                      : tpl
+                  );
+                  handleUpdateSettings({
+                    categories: settings.categories.map((c) =>
+                      c.id === catId
+                        ? {
+                            ...c,
+                            subcategories: sortSubcategoriesAlpha(
+                              Array.from(
+                                new Set(
+                                  (c.subcategories || []).map((s) =>
+                                    s === oldSub ? cleanNew : s
+                                  )
+                                )
+                              )
+                            ).slice(0, 50),
+                          }
+                        : c
+                    ),
+                    quickCategoryFilters: nextQuickFilters,
+                    taskTemplates: nextTemplates,
+                  });
+                  const nowIso = new Date().toISOString();
+                  const affected = tasks
+                    .filter((t) => t.category === cat.name && t.subcategory === oldSub)
+                    .map((t) => ({ ...t, subcategory: cleanNew, updatedAt: nowIso }));
+                  if (affected.length > 0) {
+                    const affectedMap = new Map(affected.map((t) => [t.id, t]));
+                    setTasks((prev) => prev.map((t) => affectedMap.get(t.id) || t));
+                    if (user) {
+                      affected.forEach((nt) =>
+                        trackCloudWrite(
+                          updateTaskDetailsInCloud(user.uid, nt),
+                          'Ubah subkategori tugas'
+                        )
+                      );
+                    }
+                  }
+                  addLog('Subkategori', `Ubah "${oldSub}" menjadi "${cleanNew}"`);
+                  showToast('Subkategori Diperbarui', `${oldSub} -> ${cleanNew}`, 'success');
                 }}
                 onDeleteSubcategory={(catId, subName) => {
                   const cat = settings.categories.find((c) => c.id === catId);
@@ -5760,6 +5895,8 @@ export default function App() {
                 onOpenQuickCategoryFilterModal={() => setQuickCatFilterModalOpen(true)}
                 detailCategoryName={settingsDetailCategoryName}
                 onDetailCategoryNameChange={setSettingsDetailCategoryName}
+                detailCategoryZIndex={getOverlayZIndex('settingsDetailCategory')}
+                registerInlineCancel={registerInlineCancel}
                 onOpenExportPreview={(type, title, scope, author) =>
                   setExportPreview({ open: true, type, title, scope, author })
                 }
@@ -5930,6 +6067,8 @@ export default function App() {
         knownTags={knownTags}
         onQuickCreateCategory={handleQuickCreateCategory}
         onQuickCreateSubcategory={handleQuickCreateSubcategory}
+        zIndex={getOverlayZIndex('taskModal')}
+        registerInlineCancel={registerInlineCancel}
         onClose={() => {
           setTaskModalOpen(false);
           setTaskPrefillDraft(null);
@@ -5946,10 +6085,10 @@ export default function App() {
         defaultDatePreset="none"
         categories={settings.categories}
         quickPresets={settings.quickAddPresets}
+        zIndex={getOverlayZIndex('quickSheet')}
         onQuickCreate={handleQuickCreate}
         onOpenFullModal={handleOpenFullModalFromQuick}
         onOpenPresetModal={() => {
-          setQuickSheetOpen(false);
           setPresetModalOpen(true);
         }}
       />
@@ -5959,6 +6098,7 @@ export default function App() {
         presets={settings.quickAddPresets}
         categories={settings.categories}
         knownTags={knownTags}
+        zIndex={getOverlayZIndex('presetModal')}
         onClose={() => setPresetModalOpen(false)}
         onSavePresets={(nextPresets) => {
           handleUpdateSettings({ quickAddPresets: nextPresets });
@@ -5970,6 +6110,7 @@ export default function App() {
         open={quickCatFilterModalOpen}
         categories={settings.categories}
         filters={settings.quickCategoryFilters || []}
+        zIndex={getOverlayZIndex('quickCatFilterModal')}
         onClose={() => setQuickCatFilterModalOpen(false)}
         onSave={(nextFilters) => {
           handleUpdateSettings({ quickCategoryFilters: nextFilters });
@@ -5981,6 +6122,8 @@ export default function App() {
         open={templateModalOpen}
         templates={settings.taskTemplates || []}
         categories={settings.categories}
+        zIndex={getOverlayZIndex('templateModal')}
+        registerInlineCancel={registerInlineCancel}
         onClose={() => setTemplateModalOpen(false)}
         onUseTemplateInstant={handleUseTemplateInstant}
         onUseTemplateInEditor={handleUseTemplateInEditor}
@@ -6002,6 +6145,7 @@ export default function App() {
         open={notifModalOpen}
         notifications={inAppNotifications}
         permissionStatus={pushPermission}
+        zIndex={getOverlayZIndex('notifModal')}
         onClose={() => setNotifModalOpen(false)}
         onRequestPermission={handleRequestPushPermission}
         onTestUrgentPush={handleTestUrgentPush}
@@ -6021,6 +6165,7 @@ export default function App() {
         author={exportPreview.author}
         tasksToPrint={getExportTasks(exportPreview.scope)}
         completedHistory={completedHistory}
+        zIndex={getOverlayZIndex('exportPreview')}
         onClose={() => setExportPreview((p) => ({ ...p, open: false }))}
         onConfirmDownload={async () => {
           if (exportPreview.type === 'excel') {
@@ -6047,6 +6192,7 @@ export default function App() {
 
       <CommandPaletteModal
         open={commandPaletteOpen}
+        zIndex={getOverlayZIndex('commandPalette')}
         onClose={() => setCommandPaletteOpen(false)}
         tasks={tasks}
         categories={settings.categories}
@@ -6089,6 +6235,7 @@ export default function App() {
 
       <DailyDigestModal
         open={digestModalOpen}
+        zIndex={getOverlayZIndex('digestModal')}
         onClose={() => setDigestModalOpen(false)}
         tasks={tasks}
         categories={settings.categories}
@@ -6103,6 +6250,7 @@ export default function App() {
 
       <HashtagProgressView
         open={hashtagProgressOpen}
+        zIndex={getOverlayZIndex('hashtagProgress')}
         onClose={() => setHashtagProgressOpen(false)}
         tasks={tasks}
         completedHistory={completedHistory}
@@ -6125,6 +6273,7 @@ export default function App() {
 
       <TrashModal
         open={trashModalOpen}
+        zIndex={getOverlayZIndex('trashModal')}
         onClose={() => setTrashModalOpen(false)}
         trashedTasks={trashedTasks}
         categories={settings.categories}
@@ -6136,6 +6285,7 @@ export default function App() {
       <CalendarSyncPlanModal
         plan={twoWaySyncPlan}
         calendars={calendars}
+        zIndex={getOverlayZIndex('twoWaySync')}
         onClose={() => setTwoWaySyncPlan(null)}
         onExecute={handleExecuteTwoWaySync}
       />
@@ -6143,21 +6293,55 @@ export default function App() {
       <ConfirmModal
         dialog={confirmDialog}
         busy={confirmBusy}
+        zIndex={getOverlayZIndex('confirm')}
         onClose={() => setConfirmDialog(null)}
       />
 
       <OfflineIndicator />
 
-      {/* Customizable Scroll Floating Navigation Bar (Daftar Tugas) */}
-      {currentView === 'tasks' &&
+      {/* Customizable Scroll Floating Navigation Bar (Daftar Tugas & Fokus Hari Ini) */}
+      {(currentView === 'tasks' || currentView === 'myday') &&
         scrolledPastTasksHeader &&
         settings.floatingBarEnabled !== false &&
         activeOverlayCount === 0 &&
         (() => {
-          const actions: FloatingBarActionId[] =
+          const CANONICAL_FLOATING_BAR_ORDER: FloatingBarActionId[] = [
+            'bulk',
+            'density',
+            'viewMode',
+            'filterPanel',
+            'overdue',
+            'inbox',
+            'quickAdd',
+            'reset',
+            'scrollTop',
+          ];
+          const enabledSet = new Set<FloatingBarActionId>(
             Array.isArray(settings.floatingBarActions) && settings.floatingBarActions.length > 0
               ? settings.floatingBarActions
-              : DEFAULT_FLOATING_BAR_ACTIONS;
+              : DEFAULT_FLOATING_BAR_ACTIONS
+          );
+          const tasksOnlyIds = new Set<FloatingBarActionId>([
+            'bulk',
+            'density',
+            'viewMode',
+            'filterPanel',
+            'inbox',
+          ]);
+          const actions = CANONICAL_FLOATING_BAR_ORDER.filter(
+            (id) => enabledSet.has(id) && (currentView === 'tasks' || !tasksOnlyIds.has(id))
+          );
+
+          const quickFilterSelectedIds = new Set(settings.floatingBarQuickFilterIds || []);
+          const quickFilterButtons = (settings.quickCategoryFilters || [])
+            .filter((q) => q.enabled && quickFilterSelectedIds.has(q.id))
+            .sort((a, b) => a.order - b.order);
+
+          const showLabels = settings.floatingBarShowLabels !== false;
+          const btnBasePad = showLabels
+            ? 'px-2.5 py-1.5 sm:px-3 sm:py-1.5 text-[11px] sm:text-xs'
+            : 'px-2.5 py-1.5 sm:px-2.5 sm:py-2 text-[11px] sm:text-xs';
+
           const renderActionButton = (actionId: FloatingBarActionId) => {
             switch (actionId) {
               case 'bulk':
@@ -6171,14 +6355,16 @@ export default function App() {
                         return !v;
                       })
                     }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                    title="Pilih Banyak (Bulk)"
+                    aria-label="Pilih Banyak"
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
                       bulkSelectMode || selectedTaskIds.length > 0
                         ? 'bg-indigo-600 border-indigo-600 text-white'
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
                     }`}
                   >
-                    <CheckSquare className="w-3.5 h-3.5" />
-                    <span>Pilih</span>
+                    <CheckSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? '' : 'sr-only'}>Pilih</span>
                   </button>
                 );
               case 'density':
@@ -6189,14 +6375,18 @@ export default function App() {
                     onClick={() =>
                       setTaskDensity((d) => (d === 'normal' ? 'compact' : 'normal'))
                     }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                    title={taskDensity === 'compact' ? 'Ubah ke Mode Normal' : 'Ubah ke Mode Padat'}
+                    aria-label={taskDensity === 'compact' ? 'Mode Normal' : 'Mode Padat'}
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
                       taskDensity === 'compact'
                         ? 'bg-sky-600 border-sky-600 text-white'
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-sky-400'
                     }`}
                   >
-                    <Rows3 className="w-3.5 h-3.5" />
-                    <span>{taskDensity === 'compact' ? 'Normal' : 'Padat'}</span>
+                    <Rows3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? '' : 'sr-only'}>
+                      {taskDensity === 'compact' ? 'Normal' : 'Padat'}
+                    </span>
                   </button>
                 );
               case 'viewMode':
@@ -6207,18 +6397,22 @@ export default function App() {
                     onClick={() =>
                       setTaskViewMode((m) => (m === 'list' ? 'kanban' : 'list'))
                     }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                    title={taskViewMode === 'kanban' ? 'Tampilan Daftar' : 'Tampilan Kanban'}
+                    aria-label={taskViewMode === 'kanban' ? 'Tampilan Daftar' : 'Tampilan Kanban'}
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
                       taskViewMode === 'kanban'
                         ? 'bg-indigo-600 border-indigo-600 text-white'
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
                     }`}
                   >
                     {taskViewMode === 'kanban' ? (
-                      <LayoutList className="w-3.5 h-3.5" />
+                      <LayoutList className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     ) : (
-                      <Columns3 className="w-3.5 h-3.5" />
+                      <Columns3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     )}
-                    <span>{taskViewMode === 'kanban' ? 'Daftar' : 'Kanban'}</span>
+                    <span className={showLabels ? '' : 'sr-only'}>
+                      {taskViewMode === 'kanban' ? 'Daftar' : 'Kanban'}
+                    </span>
                   </button>
                 );
               case 'filterPanel':
@@ -6233,31 +6427,44 @@ export default function App() {
                         block: 'start',
                       });
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-indigo-400 text-[11px] font-semibold cursor-pointer"
+                    title="Buka Panel Filter"
+                    aria-label="Filter"
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-indigo-400 font-semibold cursor-pointer transition-colors`}
                   >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>Filter</span>
+                    <SlidersHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? '' : 'sr-only'}>Filter</span>
                   </button>
                 );
-              case 'overdue':
+              case 'overdue': {
+                const isOverdueOn =
+                  currentView === 'myday'
+                    ? myDayFocusScope === 'overdue'
+                    : filterStatus === 'overdue';
                 return (
                   <button
                     key={actionId}
                     type="button"
                     onClick={() => {
-                      setFilterStatus((s) => (s === 'overdue' ? 'active' : 'overdue'));
-                      setTaskPage(1);
+                      if (currentView === 'myday') {
+                        setMyDayFocusScope((s) => (s === 'overdue' ? 'all' : 'overdue'));
+                      } else {
+                        setFilterStatus((s) => (s === 'overdue' ? 'active' : 'overdue'));
+                        setTaskPage(1);
+                      }
                     }}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                      filterStatus === 'overdue'
+                    title="Filter Cepat Tugas Terlambat"
+                    aria-label="Filter Terlambat"
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
+                      isOverdueOn
                         ? 'bg-rose-600 border-rose-600 text-white'
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-rose-400'
                     }`}
                   >
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    <span>Terlambat</span>
+                    <AlertTriangle className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? '' : 'sr-only'}>Terlambat</span>
                   </button>
                 );
+              }
               case 'inbox':
                 return (
                   <button
@@ -6267,26 +6474,16 @@ export default function App() {
                       setFilterNeedsDetails((v) => !v);
                       setTaskPage(1);
                     }}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                    title="Filter Cepat Input Cepat"
+                    aria-label="Filter Input Cepat"
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
                       filterNeedsDetails
                         ? 'bg-amber-600 border-amber-600 text-white'
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-amber-400'
                     }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Input Cepat</span>
-                  </button>
-                );
-              case 'reset':
-                return (
-                  <button
-                    key={actionId}
-                    type="button"
-                    onClick={resetFilters}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 hover:bg-rose-100 text-[11px] font-semibold cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset</span>
+                    <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? '' : 'sr-only'}>Input Cepat</span>
                   </button>
                 );
               case 'quickAdd':
@@ -6298,10 +6495,32 @@ export default function App() {
                       setQuickSheetInitial({ title: '', description: '' });
                       setQuickSheetOpen(true);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
+                    title="Buka Catat Cepat"
+                    aria-label="Catat Cepat"
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer transition-colors`}
                   >
-                    <Zap className="w-3.5 h-3.5" />
-                    <span>Catat</span>
+                    <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? '' : 'sr-only'}>Catat</span>
+                  </button>
+                );
+              case 'reset':
+                return (
+                  <button
+                    key={actionId}
+                    type="button"
+                    onClick={() => {
+                      if (currentView === 'myday') {
+                        setMyDayFocusScope('all');
+                      } else {
+                        resetFilters();
+                      }
+                    }}
+                    title="Reset Filter"
+                    aria-label="Reset Filter"
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 hover:bg-rose-100 font-semibold cursor-pointer transition-colors`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? '' : 'sr-only'}>Reset</span>
                   </button>
                 );
               case 'scrollTop':
@@ -6310,20 +6529,72 @@ export default function App() {
                     key={actionId}
                     type="button"
                     onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                    aria-label="Gulir ke atas"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-indigo-400 text-[11px] font-semibold cursor-pointer"
+                    title="Gulir ke Atas"
+                    aria-label="Gulir ke Atas"
+                    className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-indigo-400 font-semibold cursor-pointer transition-colors`}
                   >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Atas</span>
+                    <ArrowUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span className={showLabels ? 'hidden sm:inline' : 'sr-only'}>Atas</span>
                   </button>
                 );
             }
           };
 
           return (
-            <div className="fixed bottom-17 sm:bottom-5 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-35 pointer-events-none flex justify-center">
-              <div className="pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 rounded-2xl border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl max-w-full">
+            <div className="fixed bottom-17 left-3 right-3 sm:bottom-auto sm:top-16 sm:left-1/2 lg:left-[calc(50%+8rem)] sm:right-auto sm:-translate-x-1/2 z-35 pointer-events-none flex justify-center sm:max-w-[calc(100vw-2rem)] lg:max-w-[calc(100vw-18rem)]">
+              <div className="pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 px-2.5 py-2 sm:px-3.5 sm:py-2 rounded-2xl border border-slate-300 dark:border-slate-600 ring-1 ring-slate-900/10 dark:ring-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl max-w-full">
                 {actions.map(renderActionButton)}
+                {quickFilterButtons.length > 0 && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden sm:inline-block"
+                    />
+                    {quickFilterButtons.map((qf) => {
+                      const catColor = getCategoryColor(settings.categories, qf.category);
+                      const isActive =
+                        currentView === 'tasks' &&
+                        filterCategory.toLowerCase() === qf.category.toLowerCase() &&
+                        (qf.subcategory
+                          ? filterSubcategory.toLowerCase() === qf.subcategory.toLowerCase()
+                          : filterSubcategory === 'all');
+                      return (
+                        <button
+                          key={`float_qf_${qf.id}`}
+                          type="button"
+                          onClick={() => {
+                            if (currentView !== 'tasks') {
+                              setCurrentView('tasks');
+                              setFilterCategory(qf.category);
+                              setFilterSubcategory(qf.subcategory || 'all');
+                            } else if (isActive) {
+                              setFilterCategory('all');
+                              setFilterSubcategory('all');
+                            } else {
+                              setFilterCategory(qf.category);
+                              setFilterSubcategory(qf.subcategory || 'all');
+                            }
+                            setTaskPage(1);
+                          }}
+                          title={`Filter Kategori: ${qf.label}`}
+                          aria-label={`Filter Kategori: ${qf.label}`}
+                          className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
+                            isActive
+                              ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white'
+                              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: catColor }}
+                          />
+                          <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                          <span className={showLabels ? '' : 'sr-only'}>{qf.label}</span>
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -6332,9 +6603,9 @@ export default function App() {
                   }}
                   title="Atur tombol toolbar melayang"
                   aria-label="Atur tombol toolbar melayang"
-                  className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-slate-500 hover:text-indigo-600 cursor-pointer"
+                  className="inline-flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-slate-500 hover:text-indigo-600 cursor-pointer"
                 >
-                  <Settings className="w-3.5 h-3.5" />
+                  <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </button>
               </div>
             </div>
@@ -6356,7 +6627,7 @@ export default function App() {
       </button>
 
       {/* Toasts */}
-      <div className="fixed bottom-20 lg:bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-50 flex flex-col gap-2 sm:w-full sm:max-w-sm pointer-events-none">
+      <div className="fixed bottom-20 lg:bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-[90] flex flex-col gap-2 sm:w-full sm:max-w-sm pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}

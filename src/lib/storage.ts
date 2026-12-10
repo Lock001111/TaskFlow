@@ -408,6 +408,17 @@ export function sanitizeWorkspaceSettings(
       }
       return cleaned.length > 0 ? cleaned : [...DEFAULT_FLOATING_BAR_ACTIONS];
     })(),
+    floatingBarQuickFilterIds: Array.isArray(s.floatingBarQuickFilterIds)
+      ? Array.from(
+          new Set(
+            s.floatingBarQuickFilterIds
+              .slice(0, MAX_QUICK_CAT_FILTERS)
+              .map((id) => sanitizeId(id, 'qcf'))
+              .filter(Boolean)
+          )
+        )
+      : [],
+    floatingBarShowLabels: s.floatingBarShowLabels !== false,
     quickCategoryFilters: Array.isArray(s.quickCategoryFilters)
       ? s.quickCategoryFilters
           .slice(0, MAX_QUICK_CAT_FILTERS)
@@ -613,6 +624,8 @@ export function createDefaultSettings(): WorkspaceSettings {
     defaultTaskViewMode: 'list',
     floatingBarEnabled: true,
     floatingBarActions: [...DEFAULT_FLOATING_BAR_ACTIONS],
+    floatingBarQuickFilterIds: [],
+    floatingBarShowLabels: true,
     quickCategoryFilters: [],
     autoBackupEnabled: false,
     autoBackupIntervalMinutes: 60,

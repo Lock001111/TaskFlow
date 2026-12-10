@@ -64,6 +64,7 @@ interface QuickAddBarProps {
   onQuickCreate: (payload: QuickAddSubmitPayload) => void;
   onOpenFullModal: (prefill: QuickAddSubmitPayload) => void;
   onOpenPresetModal?: () => void;
+  zIndex?: number;
 }
 
 export const QuickAddBar: React.FC<QuickAddBarProps> = ({
@@ -78,6 +79,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   onQuickCreate,
   onOpenFullModal,
   onOpenPresetModal,
+  zIndex,
 }) => {
   const [rawInput, setRawInput] = useState(initialText);
   const [extraDesc, setExtraDesc] = useState(initialDescription);
@@ -626,6 +628,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   if (variant === 'sheet') {
     return (
       <div
+        style={zIndex ? { zIndex } : undefined}
         className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
         onClick={(e) => {
           if (e.target === e.currentTarget && onClose) onClose();

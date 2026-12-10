@@ -187,6 +187,18 @@ function sanitizeFloatingBarActionsForCloud(actions?: FloatingBarActionId[]): Fl
   return out.length > 0 ? out : [...DEFAULT_FLOATING_BAR_ACTIONS];
 }
 
+function sanitizeFloatingBarQuickFilterIdsForCloud(ids?: string[]): string[] {
+  if (!Array.isArray(ids)) return [];
+  const out: string[] = [];
+  for (const id of ids.slice(0, MAX_QUICK_CAT_FILTERS)) {
+    const clean = typeof id === 'string' ? sanitizeId(id, 'qcf') : '';
+    if (clean && !out.includes(clean)) {
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 function sanitizeQuickCategoryFiltersForCloud(list?: QuickCategoryFilterItem[]) {
   return (list || [])
     .slice(0, MAX_QUICK_CAT_FILTERS)
@@ -236,6 +248,8 @@ export async function ensureWorkspaceDoc(
         defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
         floatingBarEnabled: settings.floatingBarEnabled !== false,
         floatingBarActions: sanitizeFloatingBarActionsForCloud(settings.floatingBarActions),
+        floatingBarQuickFilterIds: sanitizeFloatingBarQuickFilterIdsForCloud(settings.floatingBarQuickFilterIds),
+        floatingBarShowLabels: settings.floatingBarShowLabels !== false,
         quickCategoryFilters: sanitizeQuickCategoryFiltersForCloud(settings.quickCategoryFilters),
         pinnedHeaders: settings.pinnedHeaders || {
           myday: false,
@@ -281,6 +295,8 @@ export async function syncWorkspaceSettingsToCloud(
       defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
       floatingBarEnabled: settings.floatingBarEnabled !== false,
       floatingBarActions: sanitizeFloatingBarActionsForCloud(settings.floatingBarActions),
+      floatingBarQuickFilterIds: sanitizeFloatingBarQuickFilterIdsForCloud(settings.floatingBarQuickFilterIds),
+      floatingBarShowLabels: settings.floatingBarShowLabels !== false,
       quickCategoryFilters: sanitizeQuickCategoryFiltersForCloud(settings.quickCategoryFilters),
       pinnedHeaders: settings.pinnedHeaders || {
         myday: false,
@@ -832,6 +848,11 @@ export function subscribeToUserCloudData(
           floatingBarActions: Array.isArray(d.floatingBarActions)
             ? (d.floatingBarActions as FloatingBarActionId[])
             : undefined,
+          floatingBarQuickFilterIds: Array.isArray(d.floatingBarQuickFilterIds)
+            ? (d.floatingBarQuickFilterIds.filter((x) => typeof x === 'string') as string[])
+            : undefined,
+          floatingBarShowLabels:
+            typeof d.floatingBarShowLabels === 'boolean' ? d.floatingBarShowLabels : undefined,
           quickCategoryFilters: Array.isArray(d.quickCategoryFilters)
             ? (d.quickCategoryFilters as QuickCategoryFilterItem[])
             : undefined,

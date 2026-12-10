@@ -43,6 +43,7 @@ interface CommandPaletteModalProps {
   onEditTask: (id: string) => void;
   onToggleCompleteTask: (id: string) => void;
   onMoveTaskTomorrow: (id: string) => void;
+  zIndex?: number;
 }
 
 interface PaletteCommand {
@@ -74,6 +75,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onEditTask,
   onToggleCompleteTask,
   onMoveTaskTomorrow,
+  zIndex,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
@@ -302,6 +304,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
       onClose();
       return;
     }
@@ -336,6 +339,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   return (
     <div
+      style={zIndex ? { zIndex } : undefined}
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-start justify-center p-3 sm:pt-16 overflow-y-auto"
       onClick={onClose}
     >

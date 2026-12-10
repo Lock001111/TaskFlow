@@ -14,17 +14,20 @@ interface ConfirmModalProps {
   dialog: ConfirmDialogState | null;
   onClose: () => void;
   busy?: boolean;
+  zIndex?: number;
 }
 
 export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   dialog,
   onClose,
   busy = false,
+  zIndex,
 }) => {
   if (!dialog || !dialog.open) return null;
 
   return (
     <div
+      style={zIndex ? { zIndex } : undefined}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
       onClick={onClose}
     >
