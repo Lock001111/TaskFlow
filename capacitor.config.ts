@@ -1,0 +1,37 @@
+import type { CapacitorConfig } from '@capacitor/cli';
+
+const liveServerUrl = process.env.CAPACITOR_SERVER_URL?.trim();
+
+const config: CapacitorConfig = {
+  appId: 'com.taskflowpro.app',
+  appName: 'TaskFlow Pro',
+  webDir: 'dist',
+  server: {
+    androidScheme: 'https',
+    ...(liveServerUrl
+      ? {
+          url: liveServerUrl,
+          cleartext: liveServerUrl.startsWith('http://'),
+        }
+      : {}),
+  },
+  plugins: {
+    LocalNotifications: {
+      smallIcon: 'ic_stat_taskflow',
+      iconColor: '#4f46e5',
+    },
+    SplashScreen: {
+      launchShowDuration: 500,
+      backgroundColor: '#4f46e5',
+      showSpinner: false,
+      androidScaleType: 'CENTER_CROP',
+    },
+    StatusBar: {
+      overlaysWebView: false,
+      style: 'DARK',
+      backgroundColor: '#4f46e5',
+    },
+  },
+};
+
+export default config;

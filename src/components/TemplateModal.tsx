@@ -38,6 +38,13 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
   const [subtasksText, setSubtasksText] = useState('');
 
   useEffect(() => {
+    if (!open) return;
+    if (!categories.some((c) => c.name === category)) {
+      setCategory(categories[0]?.name || 'Umum');
+    }
+  }, [open, categories, category]);
+
+  useEffect(() => {
     if (!open || !creating || !registerInlineCancel) return;
     return registerInlineCancel('templatemodal_create', () => {
       setCreating(false);

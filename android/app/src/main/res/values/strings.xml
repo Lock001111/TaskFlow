@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">TaskFlow Pro</string>
+    <string name="title_activity_main">TaskFlow Pro</string>
+    <string name="package_name">com.taskflowpro.app</string>
+    <string name="custom_url_scheme">com.taskflowpro.app</string>
+</resources>

@@ -429,13 +429,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         Kesiapan Native Companion & Widget Android
                       </h3>
                       <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                        Bridge snapshot fokus harian & antrean quick-capture sudah aktif agar siap dibungkus ke aplikasi native (Capacitor/Android Widget) di masa mendatang.
+                        {runtimeMode === 'capacitor-native'
+                          ? 'Aplikasi berjalan di mode Android Hybrid (Capacitor). Alarm pengingat terjadwal langsung ke sistem Android dan snapshot widget tersinkron.'
+                          : 'Bridge snapshot fokus harian & antrean quick-capture sudah aktif untuk integrasi aplikasi Android Hybrid.'}
                       </p>
                     </div>
                     <span className="px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
                       Mode:{' '}
                       {runtimeMode === 'capacitor-native'
-                        ? 'Native Container'
+                        ? 'Android Native (Capacitor)'
                         : runtimeMode === 'pwa-standalone'
                         ? 'PWA Standalone'
                         : 'PWA Browser'}
@@ -700,23 +702,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {(() => {
               const fbEnabled = settings.floatingBarEnabled !== false;
               const fbShowLabels = settings.floatingBarShowLabels !== false;
-              const fbActions: FloatingBarActionId[] =
-                Array.isArray(settings.floatingBarActions) && settings.floatingBarActions.length > 0
-                  ? settings.floatingBarActions
-                  : [...DEFAULT_FLOATING_BAR_ACTIONS];
               const fbQuickFilterIds = Array.isArray(settings.floatingBarQuickFilterIds)
                 ? settings.floatingBarQuickFilterIds
                 : [];
               const activeQuickFilters = (settings.quickCategoryFilters || [])
                 .filter((q) => q.enabled)
                 .sort((a, b) => a.order - b.order);
+              const hasActiveQuickFilters = fbQuickFilterIds.some((id) =>
+                activeQuickFilters.some((q) => q.id === id)
+              );
+              const fbActions: FloatingBarActionId[] = Array.isArray(settings.floatingBarActions)
+                ? settings.floatingBarActions.length > 0 || hasActiveQuickFilters
+                  ? settings.floatingBarActions
+                  : [...DEFAULT_FLOATING_BAR_ACTIONS]
+                : [...DEFAULT_FLOATING_BAR_ACTIONS];
 
               const toggleAction = (id: FloatingBarActionId) => {
                 const exists = fbActions.includes(id);
                 const next = exists
                   ? fbActions.filter((a) => a !== id)
                   : [...fbActions, id];
-                if (next.length === 0 && fbQuickFilterIds.length === 0) return;
+                if (next.length === 0 && !hasActiveQuickFilters) return;
                 onUpdateSettings({ floatingBarActions: next });
               };
 
@@ -725,6 +731,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 const next = exists
                   ? fbQuickFilterIds.filter((id) => id !== filterId)
                   : [...fbQuickFilterIds, filterId];
+                const nextHasQuick = next.some((id) =>
+                  activeQuickFilters.some((q) => q.id === id)
+                );
+                if (!nextHasQuick && fbActions.length === 0) {
+                  onUpdateSettings({
+                    floatingBarQuickFilterIds: next,
+                    floatingBarActions: [...DEFAULT_FLOATING_BAR_ACTIONS],
+                  });
+                  return;
+                }
                 onUpdateSettings({ floatingBarQuickFilterIds: next });
               };
 
@@ -1773,46 +1789,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
             </div>
 
-            {/* Background Push & FCM Registration */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                    <Smartphone className="w-4 h-4 text-indigo-600" />
-                    Background Push Notifikasi (Service Worker & FCM)
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                    Daftarkan Service Worker Periodic Sync & perangkat Firebase Cloud Messaging (FCM) agar pengingat tetap aktif dengan tombol aksi <strong>Tandai Selesai</strong> & <strong>Tunda 15m</strong>.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onActivateBackgroundPush}
-                  className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shrink-0"
-                >
-                  Aktifkan Background Push & FCM
-                </button>
-              </div>
+            {/* Background Push & Native Alarm Registration */}
+            {(() => {
+              const isNativeAndroid = detectAppRuntimeMode() === 'capacitor-native';
+              return (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                        <Smartphone className="w-4 h-4 text-indigo-600" />
+                        {isNativeAndroid
+                          ? 'Notifikasi Pengingat Native Android (Terjadwal Otomatis)'
+                          : 'Background Push Notifikasi (Service Worker & FCM)'}
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        {isNativeAndroid
+                          ? 'Seluruh jadwal pengingat dan deadline otomatis dijadwalkan ke Alarm Android agar tetap berbunyi tepat waktu meski aplikasi ditutup, lengkap dengan tombol Tandai Selesai & Tunda 15m.'
+                          : 'Daftarkan Service Worker Periodic Sync & perangkat Firebase Cloud Messaging (FCM) agar pengingat tetap aktif dengan tombol aksi Tandai Selesai & Tunda 15m.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onActivateBackgroundPush}
+                      className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shrink-0"
+                    >
+                      {isNativeAndroid ? 'Aktifkan Izin Notifikasi Android' : 'Aktifkan Background Push & FCM'}
+                    </button>
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Izin OS / Browser</div>
-                  <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
-                    {pushPermission === 'granted'
-                      ? 'Diizinkan'
-                      : pushPermission === 'denied'
-                      ? 'Diblokir'
-                      : 'Belum Diminta'}
-                  </div>
-                </div>
-                <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Periodic Sync SW</div>
-                  <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
-                    {bgPushStatus?.periodicSyncRegistered
-                      ? 'Terdaftar (15m)'
-                      : 'Mode Fallback Aktif'}
-                  </div>
-                </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">Izin OS / Browser</div>
+                      <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                        {pushPermission === 'granted'
+                          ? 'Diizinkan'
+                          : pushPermission === 'denied'
+                          ? 'Diblokir'
+                          : 'Belum Diminta'}
+                      </div>
+                    </div>
+                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {isNativeAndroid ? 'Penjadwal Alarm OS' : 'Periodic Sync SW'}
+                      </div>
+                      <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5">
+                        {isNativeAndroid
+                          ? pushPermission === 'granted'
+                            ? 'Aktif (LocalNotifications)'
+                            : 'Menunggu Izin OS'
+                          : bgPushStatus?.periodicSyncRegistered
+                          ? 'Terdaftar (15m)'
+                          : 'Mode Fallback Aktif'}
+                      </div>
+                    </div>
                 <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">Token Perangkat FCM</div>
                   <div className="font-bold text-slate-800 dark:text-slate-100 mt-0.5 truncate">
@@ -1823,24 +1852,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Web Push VAPID Public Key Firebase (Opsional untuk FCM Server Push)
-                </label>
-                <input
-                  type="text"
-                  value={settings.fcmVapidKey || ''}
-                  onChange={(e) => onUpdateSettings({ fcmVapidKey: e.target.value.trim() })}
-                  placeholder="Tempel public VAPID key dari Firebase Console → Cloud Messaging → Web Push certificates..."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100 font-mono"
-                />
-                {bgPushStatus?.error && (
-                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
-                    {bgPushStatus.error}
-                  </p>
-                )}
-              </div>
+              {!isNativeAndroid && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    Web Push VAPID Public Key Firebase (Opsional untuk FCM Server Push)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.fcmVapidKey || ''}
+                    onChange={(e) => onUpdateSettings({ fcmVapidKey: e.target.value.trim() })}
+                    placeholder="Tempel public VAPID key dari Firebase Console → Cloud Messaging → Web Push certificates..."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100 font-mono"
+                  />
+                  {bgPushStatus?.error && (
+                    <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
+                      {bgPushStatus.error}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
+              );
+            })()}
 
             <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40">
               <span className="text-xs font-bold text-slate-700 dark:text-slate-200 w-full sm:w-auto">
@@ -2284,18 +2317,81 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                  Snapshot Backup Internal ({internalBackups.length}/10)
-                </h4>
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                    Snapshot Backup Internal ({internalBackups.length}/10)
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Simpan salinan cadangan otomatis di penyimpanan aplikasi tanpa mengunduh file berulang kali.
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => onRunFullBackup('Snapshot Cepat', false)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold cursor-pointer min-h-[34px]"
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold cursor-pointer min-h-[36px]"
                 >
                   + Buat Snapshot
                 </button>
+              </div>
+
+              {/* Pengaturan Snapshot Otomatis Internal */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                      Snapshot Otomatis Internal
+                    </label>
+                    <select
+                      value={settings.autoSnapshotEnabled ? 'true' : 'false'}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          autoSnapshotEnabled: e.target.value === 'true',
+                          lastAutoSnapshotAt:
+                            e.target.value === 'true' && !settings.lastAutoSnapshotAt
+                              ? new Date().toISOString()
+                              : settings.lastAutoSnapshotAt,
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
+                    >
+                      <option value="false">Nonaktif</option>
+                      <option value="true">Aktif (Otomatis Terjadwal)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                      Periode Snapshot Otomatis
+                    </label>
+                    <select
+                      value={settings.autoSnapshotIntervalMinutes || 1440}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          autoSnapshotIntervalMinutes: Number(e.target.value) || 1440,
+                        })
+                      }
+                      disabled={!settings.autoSnapshotEnabled}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs disabled:opacity-60"
+                    >
+                      <option value={15}>Setiap 15 Menit</option>
+                      <option value={30}>Setiap 30 Menit</option>
+                      <option value={60}>Setiap 1 Jam</option>
+                      <option value={360}>Setiap 6 Jam</option>
+                      <option value={720}>Setiap 12 Jam</option>
+                      <option value={1440}>Harian (24 Jam)</option>
+                      <option value={10080}>Mingguan (7 Hari)</option>
+                    </select>
+                  </div>
+                </div>
+                {settings.autoSnapshotEnabled && (
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {settings.lastAutoSnapshotAt
+                      ? `Snapshot otomatis terakhir: ${new Date(settings.lastAutoSnapshotAt).toLocaleString('id-ID')}`
+                      : 'Menunggu jadwal snapshot otomatis pertama.'}
+                  </div>
+                )}
               </div>
 
               {/* Mobile Snapshot Cards (< md) */}

@@ -331,7 +331,7 @@ export function exportTasksToPdf(params: {
     doc.text(`Halaman ${i} dari ${totalP}`, 196, 289, { align: 'right' });
   }
 
-  doc.save(`Laporan_TaskFlow_${toDateStr(new Date())}.pdf`);
+  downloadBlob(doc.output('blob'), `Laporan_TaskFlow_${toDateStr(new Date())}.pdf`);
 }
 
 export async function downloadExcelImportTemplate() {

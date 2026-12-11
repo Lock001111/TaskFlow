@@ -255,6 +255,9 @@ export interface WorkspaceSettings {
   autoBackupWriteLocal: boolean;
   lastAutoBackupAt: string | null;
   backupFolderName: string;
+  autoSnapshotEnabled?: boolean;
+  autoSnapshotIntervalMinutes?: number;
+  lastAutoSnapshotAt?: string | null;
   pinnedHeaders: PinnedHeaders;
 }
 

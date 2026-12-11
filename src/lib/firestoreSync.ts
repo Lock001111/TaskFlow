@@ -175,7 +175,10 @@ function sanitizeCategoryCalendarMap(map?: Record<string, string>): Record<strin
   return out;
 }
 
-function sanitizeFloatingBarActionsForCloud(actions?: FloatingBarActionId[]): FloatingBarActionId[] {
+function sanitizeFloatingBarActionsForCloud(
+  actions?: FloatingBarActionId[],
+  hasQuickFilters = false
+): FloatingBarActionId[] {
   const valid = new Set(ALL_FLOATING_BAR_ACTIONS.map((a) => a.id));
   if (!Array.isArray(actions)) return [...DEFAULT_FLOATING_BAR_ACTIONS];
   const out: FloatingBarActionId[] = [];
@@ -184,6 +187,7 @@ function sanitizeFloatingBarActionsForCloud(actions?: FloatingBarActionId[]): Fl
       out.push(a as FloatingBarActionId);
     }
   }
+  if (out.length === 0 && hasQuickFilters) return [];
   return out.length > 0 ? out : [...DEFAULT_FLOATING_BAR_ACTIONS];
 }
 
@@ -247,10 +251,19 @@ export async function ensureWorkspaceDoc(
         defaultTaskDensity: settings.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
         defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
         floatingBarEnabled: settings.floatingBarEnabled !== false,
-        floatingBarActions: sanitizeFloatingBarActionsForCloud(settings.floatingBarActions),
+        floatingBarActions: sanitizeFloatingBarActionsForCloud(
+          settings.floatingBarActions,
+          (settings.floatingBarQuickFilterIds || []).length > 0
+        ),
         floatingBarQuickFilterIds: sanitizeFloatingBarQuickFilterIdsForCloud(settings.floatingBarQuickFilterIds),
         floatingBarShowLabels: settings.floatingBarShowLabels !== false,
         quickCategoryFilters: sanitizeQuickCategoryFiltersForCloud(settings.quickCategoryFilters),
+        autoSnapshotEnabled: Boolean(settings.autoSnapshotEnabled),
+        autoSnapshotIntervalMinutes:
+          typeof settings.autoSnapshotIntervalMinutes === 'number' &&
+          settings.autoSnapshotIntervalMinutes > 0
+            ? Math.max(5, Math.min(43200, Math.round(settings.autoSnapshotIntervalMinutes)))
+            : 1440,
         pinnedHeaders: settings.pinnedHeaders || {
           myday: false,
           tasks: false,
@@ -294,10 +307,19 @@ export async function syncWorkspaceSettingsToCloud(
       defaultTaskDensity: settings.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
       defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
       floatingBarEnabled: settings.floatingBarEnabled !== false,
-      floatingBarActions: sanitizeFloatingBarActionsForCloud(settings.floatingBarActions),
+      floatingBarActions: sanitizeFloatingBarActionsForCloud(
+        settings.floatingBarActions,
+        (settings.floatingBarQuickFilterIds || []).length > 0
+      ),
       floatingBarQuickFilterIds: sanitizeFloatingBarQuickFilterIdsForCloud(settings.floatingBarQuickFilterIds),
       floatingBarShowLabels: settings.floatingBarShowLabels !== false,
       quickCategoryFilters: sanitizeQuickCategoryFiltersForCloud(settings.quickCategoryFilters),
+      autoSnapshotEnabled: Boolean(settings.autoSnapshotEnabled),
+      autoSnapshotIntervalMinutes:
+        typeof settings.autoSnapshotIntervalMinutes === 'number' &&
+        settings.autoSnapshotIntervalMinutes > 0
+          ? Math.max(5, Math.min(43200, Math.round(settings.autoSnapshotIntervalMinutes)))
+          : 1440,
       pinnedHeaders: settings.pinnedHeaders || {
         myday: false,
         tasks: false,
@@ -391,9 +413,10 @@ export async function updateTaskCycleOrCompleteInCloud(
 }
 
 export async function reopenTaskInCloud(userId: string, taskId: string): Promise<void> {
-  const path = `users/${userId}/tasks/${taskId}`;
+  const safeId = sanitizeId(taskId, 'tsk');
+  const path = `users/${userId}/tasks/${safeId}`;
   try {
-    await updateDoc(doc(db, 'users', userId, 'tasks', taskId), {
+    await updateDoc(doc(db, 'users', userId, 'tasks', safeId), {
       status: 'active',
       completedAt: null,
       updatedAt: serverTimestamp(),
@@ -410,9 +433,10 @@ export async function updateTaskCalendarLinkInCloud(
   googleCalendarId: string,
   googleCalendarUpdatedAt?: string
 ): Promise<void> {
-  const path = `users/${userId}/tasks/${taskId}`;
+  const safeId = sanitizeId(taskId, 'tsk');
+  const path = `users/${userId}/tasks/${safeId}`;
   try {
-    await updateDoc(doc(db, 'users', userId, 'tasks', taskId), {
+    await updateDoc(doc(db, 'users', userId, 'tasks', safeId), {
       googleCalendarEventId: googleCalendarEventId.slice(0, 256),
       googleCalendarId: googleCalendarId.slice(0, 256),
       googleCalendarUpdatedAt: (googleCalendarUpdatedAt || '').slice(0, 40),
@@ -424,9 +448,10 @@ export async function updateTaskCalendarLinkInCloud(
 }
 
 export async function deleteTaskFromCloud(userId: string, taskId: string): Promise<void> {
-  const path = `users/${userId}/tasks/${taskId}`;
+  const safeId = sanitizeId(taskId, 'tsk');
+  const path = `users/${userId}/tasks/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'users', userId, 'tasks', taskId));
+    await deleteDoc(doc(db, 'users', userId, 'tasks', safeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -436,18 +461,19 @@ export async function moveTaskToTrashInCloud(
   userId: string,
   trashed: TrashedTaskItem
 ): Promise<void> {
-  const trashPath = `users/${userId}/trashedTasks/${trashed.id}`;
+  const safeId = sanitizeId(trashed.id, 'tsk');
+  const trashPath = `users/${userId}/trashedTasks/${safeId}`;
   try {
-    await setDoc(doc(db, 'users', userId, 'trashedTasks', trashed.id), {
+    await setDoc(doc(db, 'users', userId, 'trashedTasks', safeId), {
       ...sanitizeTaskForCreate(trashed, userId),
       deletedAt: (trashed.deletedAt || new Date().toISOString()).slice(0, 40),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, trashPath);
   }
-  const taskPath = `users/${userId}/tasks/${trashed.id}`;
+  const taskPath = `users/${userId}/tasks/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'users', userId, 'tasks', trashed.id));
+    await deleteDoc(doc(db, 'users', userId, 'tasks', safeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, taskPath);
   }
@@ -457,19 +483,21 @@ export async function restoreTaskFromTrashInCloud(
   userId: string,
   task: TaskItem
 ): Promise<void> {
+  const safeId = sanitizeId(task.id, 'tsk');
   await createTaskInCloud(userId, task);
-  const trashPath = `users/${userId}/trashedTasks/${task.id}`;
+  const trashPath = `users/${userId}/trashedTasks/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'users', userId, 'trashedTasks', task.id));
+    await deleteDoc(doc(db, 'users', userId, 'trashedTasks', safeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, trashPath);
   }
 }
 
 export async function deleteTrashedTaskFromCloud(userId: string, taskId: string): Promise<void> {
-  const path = `users/${userId}/trashedTasks/${taskId}`;
+  const safeId = sanitizeId(taskId, 'tsk');
+  const path = `users/${userId}/trashedTasks/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'users', userId, 'trashedTasks', taskId));
+    await deleteDoc(doc(db, 'users', userId, 'trashedTasks', safeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -513,9 +541,10 @@ export async function deleteCompletedHistoryFromCloud(
   userId: string,
   historyId: string
 ): Promise<void> {
-  const path = `users/${userId}/completedHistory/${historyId}`;
+  const safeId = sanitizeId(historyId, 'hist');
+  const path = `users/${userId}/completedHistory/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'users', userId, 'completedHistory', historyId));
+    await deleteDoc(doc(db, 'users', userId, 'completedHistory', safeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -559,9 +588,10 @@ export async function deleteArchivedHistoryFromCloud(
   userId: string,
   historyId: string
 ): Promise<void> {
-  const path = `users/${userId}/archivedHistory/${historyId}`;
+  const safeId = sanitizeId(historyId, 'hist');
+  const path = `users/${userId}/archivedHistory/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'users', userId, 'archivedHistory', historyId));
+    await deleteDoc(doc(db, 'users', userId, 'archivedHistory', safeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -644,7 +674,7 @@ export async function migrateLocalDataToCloud(
       );
       const existingIds = new Set(existingTasksSnap.docs.map((d) => d.id));
       for (const t of safeTasks) {
-        if (!existingIds.has(t.id)) {
+        if (!existingIds.has(sanitizeId(t.id, 'tsk'))) {
           await createTaskInCloud(userId, t);
         }
       }
@@ -661,7 +691,7 @@ export async function migrateLocalDataToCloud(
       );
       const existingHistIds = new Set(existingHistSnap.docs.map((d) => d.id));
       for (const h of safeHistory.slice(0, 50)) {
-        if (!existingHistIds.has(h.id)) {
+        if (!existingHistIds.has(sanitizeId(h.id, 'hist'))) {
           await addCompletedHistoryToCloud(userId, h);
         }
       }
@@ -856,6 +886,12 @@ export function subscribeToUserCloudData(
           quickCategoryFilters: Array.isArray(d.quickCategoryFilters)
             ? (d.quickCategoryFilters as QuickCategoryFilterItem[])
             : undefined,
+          autoSnapshotEnabled:
+            typeof d.autoSnapshotEnabled === 'boolean' ? d.autoSnapshotEnabled : undefined,
+          autoSnapshotIntervalMinutes:
+            typeof d.autoSnapshotIntervalMinutes === 'number'
+              ? d.autoSnapshotIntervalMinutes
+              : undefined,
           pinnedHeaders: d.pinnedHeaders || undefined,
           lastSyncAt: new Date().toISOString(),
         });

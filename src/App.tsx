@@ -116,12 +116,22 @@ import {
   type TwoWaySyncPlan,
 } from './lib/googleCalendar';
 import {
+  checkNativeNotificationPermission,
   dispatchSystemPushNotification,
   evaluateDueAndUrgentNotifications,
+  initNativeNotificationChannelsAndActions,
+  isCapacitorNativeRuntime,
   registerBackgroundPushAndFcm,
   requestPushNotificationPermission,
   subscribeForegroundFcm,
+  subscribeNativeNotificationEvents,
+  syncNativeScheduledNotifications,
 } from './lib/notifications';
+import {
+  hideNativeSplashScreen,
+  setupCapacitorAppListeners,
+  setupNativeStatusBar,
+} from './lib/capacitorLifecycle';
 import {
   createCleanGuestPayload,
   createDefaultSettings,
@@ -277,6 +287,7 @@ export default function App() {
   const [taskViewMode, setTaskViewMode] = useState<TaskViewMode>('list');
   const [kanbanMode, setKanbanMode] = useState<KanbanGroupMode>('schedule');
   const [taskDensity, setTaskDensity] = useState<TaskDensity>('normal');
+  const [myDayDensity, setMyDayDensity] = useState<TaskDensity>('compact');
   const [bulkSelectMode, setBulkSelectMode] = useState(false);
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [bulkMoveDate, setBulkMoveDate] = useState(() => toDateStr(addDays(new Date(), 1)));
@@ -346,6 +357,7 @@ export default function App() {
   const initBackupTriggeredRef = useRef(false);
   const snoozeTimersRef = useRef<number[]>([]);
   const lastCloudErrorToastRef = useRef<number>(0);
+  const runUrgentCheckRef = useRef<() => Promise<void>>(async () => {});
   const sentNotificationsRef = useRef<Record<string, string>>(sentNotifications);
   sentNotificationsRef.current = sentNotifications;
 
@@ -491,6 +503,13 @@ export default function App() {
       setInternalBackups(backups);
       setBackupDirHandle(dirHandle);
       setHydrated(true);
+      void hideNativeSplashScreen();
+      if (isCapacitorNativeRuntime()) {
+        void initNativeNotificationChannelsAndActions();
+        void checkNativeNotificationPermission().then((perm) => {
+          if (active) setPushPermission(perm);
+        });
+      }
     })();
     return () => {
       active = false;
@@ -508,7 +527,7 @@ export default function App() {
     publishWidgetFocusSnapshot(tasks);
   }, [hydrated, tasks]);
 
-  // 3. Apply Dark Mode class on <html>
+  // 3. Apply Dark Mode class on <html> & native Android StatusBar
   useEffect(() => {
     const isDark = settings.theme === 'dark';
     document.documentElement.classList.toggle('dark', isDark);
@@ -516,6 +535,7 @@ export default function App() {
     if (metaTheme) {
       metaTheme.setAttribute('content', isDark ? '#0f172a' : '#4f46e5');
     }
+    void setupNativeStatusBar(isDark);
   }, [settings.theme]);
 
   const resetWorkspaceForAccountSwitch = useCallback(
@@ -732,6 +752,7 @@ export default function App() {
       }
     };
 
+    runUrgentCheckRef.current = runCheck;
     runCheck();
     const timer = setInterval(runCheck, 15000);
     return () => clearInterval(timer);
@@ -745,9 +766,23 @@ export default function App() {
     showToast,
   ]);
 
-  // 7. Auto Backup Scheduler
+  // 6b. Sync Upcoming Task Reminders to Android OS AlarmManager via Capacitor LocalNotifications
+  useEffect(() => {
+    if (!hydrated || !isCapacitorNativeRuntime()) return;
+    const timer = window.setTimeout(() => {
+      void syncNativeScheduledNotifications({
+        tasks,
+        templates: settings.notificationTemplates,
+        pushEnabled: settings.pushEnabled !== false,
+        sentNotifications: sentNotificationsRef.current,
+      });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, tasks, settings.notificationTemplates, settings.pushEnabled, pushPermission]);
+
+  // 7. Auto Backup & Auto Snapshot Internal Scheduler
   const runFullBackup = useCallback(
-    async (trigger = 'Manual', writeLocal = false) => {
+    async (trigger = 'Manual', writeLocal = false, silentToast = false) => {
       const snap = JSON.parse(JSON.stringify(buildPayload())) as PersistedAppPayload;
       const json = JSON.stringify(snap, null, 2);
       const entry: InternalBackupEntry = {
@@ -800,7 +835,9 @@ export default function App() {
       }
 
       addLog('Backup', `Snapshot backup (${trigger}) tersimpan.`);
-      showToast('Backup Berhasil', `Slot internal: ${slotCount}/${MAX_INTERNAL_BACKUPS}`, 'success');
+      if (!silentToast) {
+        showToast('Backup Berhasil', `Slot internal: ${slotCount}/${MAX_INTERNAL_BACKUPS}`, 'success');
+      }
     },
     [buildPayload, backupDirHandle, addLog, showToast]
   );
@@ -812,22 +849,42 @@ export default function App() {
     if (!hydrated) return;
     if (internalBackups.length === 0 && !initBackupTriggeredRef.current) {
       initBackupTriggeredRef.current = true;
-      runFullBackupRef.current('Inisialisasi Awal', false);
+      runFullBackupRef.current('Inisialisasi Awal', false, true);
     }
     const timer = window.setInterval(() => {
-      if (!settings.autoBackupEnabled) return;
-      const intervalMs = (Number(settings.autoBackupIntervalMinutes) || 60) * 60000;
-      const lastMs = settings.lastAutoBackupAt
-        ? new Date(settings.lastAutoBackupAt).getTime()
-        : 0;
-      if (Date.now() - lastMs >= intervalMs) {
-        setSettings((prev) => ({ ...prev, lastAutoBackupAt: new Date().toISOString() }));
-        runFullBackupRef.current('Otomatis Terjadwal', settings.autoBackupWriteLocal !== false);
+      const nowMs = Date.now();
+      if (settings.autoBackupEnabled) {
+        const intervalMs = (Number(settings.autoBackupIntervalMinutes) || 60) * 60000;
+        const lastMs = settings.lastAutoBackupAt
+          ? new Date(settings.lastAutoBackupAt).getTime()
+          : 0;
+        if (nowMs - lastMs >= intervalMs) {
+          setSettings((prev) => ({ ...prev, lastAutoBackupAt: new Date().toISOString() }));
+          runFullBackupRef.current('Otomatis Terjadwal', settings.autoBackupWriteLocal !== false);
+        }
+      }
+      if (settings.autoSnapshotEnabled) {
+        const snapIntervalMs = (Number(settings.autoSnapshotIntervalMinutes) || 1440) * 60000;
+        const lastSnapMs = settings.lastAutoSnapshotAt
+          ? new Date(settings.lastAutoSnapshotAt).getTime()
+          : 0;
+        if (nowMs - lastSnapMs >= snapIntervalMs) {
+          setSettings((prev) => ({ ...prev, lastAutoSnapshotAt: new Date().toISOString() }));
+          runFullBackupRef.current('Snapshot Otomatis', false, true);
+        }
       }
     }, 30000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, settings.autoBackupEnabled, settings.autoBackupIntervalMinutes, settings.lastAutoBackupAt]);
+  }, [
+    hydrated,
+    settings.autoBackupEnabled,
+    settings.autoBackupIntervalMinutes,
+    settings.lastAutoBackupAt,
+    settings.autoSnapshotEnabled,
+    settings.autoSnapshotIntervalMinutes,
+    settings.lastAutoSnapshotAt,
+  ]);
 
   // 8. LIFO Overlay Stack, Keyboard Shortcuts (Ctrl+K & 1-by-1 Esc), Mobile Back (popstate), Scroll Floating Bar, & Left-Edge Swipe
   const closeOverlayByKey = useCallback((key: OverlayKey) => {
@@ -960,28 +1017,30 @@ export default function App() {
       setOverlayStack(nextStack);
     }
 
-    const isHome =
-      nextStack.length === 0 && inlineCancelCount === 0 && currentView === 'tasks';
-    if (!isHome) {
-      if (!hasBackSentinelRef.current) {
-        try {
-          window.history.pushState({ taskflowGuard: true }, '');
-          hasBackSentinelRef.current = true;
-        } catch {
-          // Ignore restricted history contexts
+    if (!isCapacitorNativeRuntime()) {
+      const isHome =
+        nextStack.length === 0 && inlineCancelCount === 0 && currentView === 'tasks';
+      if (!isHome) {
+        if (!hasBackSentinelRef.current) {
+          try {
+            window.history.pushState({ taskflowGuard: true }, '');
+            hasBackSentinelRef.current = true;
+          } catch {
+            // Ignore restricted history contexts
+          }
         }
+      } else if (hasBackSentinelRef.current) {
+        ignoreNextPopstateRef.current = true;
+        hasBackSentinelRef.current = false;
+        try {
+          window.history.back();
+        } catch {
+          ignoreNextPopstateRef.current = false;
+        }
+        window.setTimeout(() => {
+          ignoreNextPopstateRef.current = false;
+        }, 150);
       }
-    } else if (hasBackSentinelRef.current) {
-      ignoreNextPopstateRef.current = true;
-      hasBackSentinelRef.current = false;
-      try {
-        window.history.back();
-      } catch {
-        ignoreNextPopstateRef.current = false;
-      }
-      window.setTimeout(() => {
-        ignoreNextPopstateRef.current = false;
-      }, 150);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -1004,6 +1063,157 @@ export default function App() {
     exportPreview.open,
     confirmDialog,
   ]);
+
+  // Lock document & inactive popup scroll so only the topmost active overlay scrolls
+  useEffect(() => {
+    const findOverlays = () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>('.fixed.inset-0, [data-active-sidebar="true"]')
+      );
+
+    const getTopOverlay = (): HTMLElement | null => {
+      const overlays = findOverlays();
+      let top: HTMLElement | null = null;
+      let topZ = -Infinity;
+      for (const el of overlays) {
+        const zRaw = window.getComputedStyle(el).zIndex;
+        const z = zRaw === 'auto' ? 0 : Number(zRaw) || 0;
+        if (z >= topZ) {
+          topZ = z;
+          top = el;
+        }
+      }
+      return top;
+    };
+
+    const htmlEl = document.documentElement;
+    const bodyEl = document.body;
+    const prevHtmlOverflow = htmlEl.style.overflow;
+    const prevBodyOverflow = bodyEl.style.overflow;
+    const prevHtmlOverscroll = htmlEl.style.overscrollBehavior;
+    const prevBodyOverscroll = bodyEl.style.overscrollBehavior;
+    const prevBodyPaddingRight = bodyEl.style.paddingRight;
+    let locked = false;
+
+    const syncBodyLock = () => {
+      const hasOverlay = activeOverlayCount > 0 || findOverlays().length > 0;
+      if (hasOverlay && !locked) {
+        const scrollbarW = Math.max(0, window.innerWidth - htmlEl.clientWidth);
+        htmlEl.style.overflow = 'hidden';
+        bodyEl.style.overflow = 'hidden';
+        htmlEl.style.overscrollBehavior = 'none';
+        bodyEl.style.overscrollBehavior = 'none';
+        if (scrollbarW > 0) {
+          bodyEl.style.paddingRight = `${scrollbarW}px`;
+        }
+        locked = true;
+      } else if (!hasOverlay && locked) {
+        htmlEl.style.overflow = prevHtmlOverflow;
+        bodyEl.style.overflow = prevBodyOverflow;
+        htmlEl.style.overscrollBehavior = prevHtmlOverscroll;
+        bodyEl.style.overscrollBehavior = prevBodyOverscroll;
+        bodyEl.style.paddingRight = prevBodyPaddingRight;
+        locked = false;
+      }
+    };
+
+    syncBodyLock();
+
+    const canScrollWithinTopOverlay = (
+      target: EventTarget | null,
+      dx: number,
+      dy: number
+    ): boolean => {
+      const topOverlay = getTopOverlay();
+      if (!topOverlay) return true;
+      const el =
+        target instanceof HTMLElement
+          ? target
+          : target instanceof Node
+          ? target.parentElement
+          : null;
+      if (!el || !topOverlay.contains(el)) return false;
+
+      const isHorizontal = Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 0;
+      let cur: HTMLElement | null = el;
+      while (cur && topOverlay.contains(cur)) {
+        const style = window.getComputedStyle(cur);
+        if (isHorizontal) {
+          const ox = style.overflowX;
+          if ((ox === 'auto' || ox === 'scroll') && cur.scrollWidth > cur.clientWidth + 1) {
+            const atLeft = dx < 0 && cur.scrollLeft <= 0;
+            const atRight = dx > 0 && cur.scrollLeft + cur.clientWidth >= cur.scrollWidth - 1;
+            if (!atLeft && !atRight) return true;
+          }
+        } else {
+          const oy = style.overflowY;
+          if (
+            (cur.tagName === 'TEXTAREA' || oy === 'auto' || oy === 'scroll') &&
+            cur.scrollHeight > cur.clientHeight + 1
+          ) {
+            const atTop = dy < 0 && cur.scrollTop <= 0;
+            const atBottom = dy > 0 && cur.scrollTop + cur.clientHeight >= cur.scrollHeight - 1;
+            if (!atTop && !atBottom) return true;
+          }
+        }
+        if (cur === topOverlay) break;
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
+    let lastTouchX = 0;
+    let lastTouchY = 0;
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return;
+      if (!locked && activeOverlayCount === 0 && findOverlays().length === 0) return;
+      if (!canScrollWithinTopOverlay(e.target, e.deltaX, e.deltaY)) {
+        e.preventDefault();
+      }
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        lastTouchX = e.touches[0].clientX;
+        lastTouchY = e.touches[0].clientY;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      if (!locked && activeOverlayCount === 0 && findOverlays().length === 0) return;
+      const dx = lastTouchX - e.touches[0].clientX;
+      const dy = lastTouchY - e.touches[0].clientY;
+      lastTouchX = e.touches[0].clientX;
+      lastTouchY = e.touches[0].clientY;
+      if (dx === 0 && dy === 0) return;
+      if (!canScrollWithinTopOverlay(e.target, dx, dy)) {
+        e.preventDefault();
+      }
+    };
+
+    const observer = new MutationObserver(syncBodyLock);
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    document.addEventListener('wheel', onWheel, { passive: false });
+    document.addEventListener('touchstart', onTouchStart, { passive: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: false });
+
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('wheel', onWheel);
+      document.removeEventListener('touchstart', onTouchStart);
+      document.removeEventListener('touchmove', onTouchMove);
+      if (locked) {
+        htmlEl.style.overflow = prevHtmlOverflow;
+        bodyEl.style.overflow = prevBodyOverflow;
+        htmlEl.style.overscrollBehavior = prevHtmlOverscroll;
+        bodyEl.style.overscrollBehavior = prevBodyOverscroll;
+        bodyEl.style.paddingRight = prevBodyPaddingRight;
+      }
+    };
+  }, [activeOverlayCount]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -1203,7 +1413,7 @@ export default function App() {
       };
       setTasks((prev) => prev.map((t) => (t.id === taskId ? reopened : t)));
       if (user) {
-        reopenTaskInCloud(user.uid, taskId).catch(console.error);
+        trackCloudWrite(reopenTaskInCloud(user.uid, taskId), 'Aktifkan ulang tugas');
       }
       addLog('Aktifkan Ulang', target.title);
       showToast('Tugas Diaktifkan Kembali', target.title, 'info', {
@@ -1211,7 +1421,10 @@ export default function App() {
         onAction: () => {
           setTasks((prev) => prev.map((t) => (t.id === taskId ? prevSnapshot : t)));
           if (user) {
-            updateTaskCycleOrCompleteInCloud(user.uid, prevSnapshot).catch(console.error);
+            trackCloudWrite(
+              updateTaskCycleOrCompleteInCloud(user.uid, prevSnapshot),
+              'Urungkan aktifkan ulang'
+            );
           }
         },
       });
@@ -1226,6 +1439,7 @@ export default function App() {
 
     const historyEntry: CompletedHistoryItem = {
       id: uid('hist'),
+      ...(user ? { ownerId: user.uid } : {}),
       taskId: target.id,
       title: target.title,
       category: target.category,
@@ -1247,7 +1461,7 @@ export default function App() {
 
     setCompletedHistory((prev) => [historyEntry, ...prev]);
     if (user) {
-      addCompletedHistoryToCloud(user.uid, historyEntry).catch(console.error);
+      trackCloudWrite(addCompletedHistoryToCloud(user.uid, historyEntry), 'Simpan riwayat selesai');
     }
 
     let updatedTask: TaskItem;
@@ -1285,7 +1499,7 @@ export default function App() {
 
     setTasks((prev) => prev.map((t) => (t.id === taskId ? updatedTask : t)));
     if (user) {
-      updateTaskCycleOrCompleteInCloud(user.uid, updatedTask).catch(console.error);
+      trackCloudWrite(updateTaskCycleOrCompleteInCloud(user.uid, updatedTask), 'Selesaikan tugas');
     }
 
     showToast(
@@ -1298,8 +1512,18 @@ export default function App() {
           setTasks((prev) => prev.map((t) => (t.id === taskId ? prevSnapshot : t)));
           setCompletedHistory((prev) => prev.filter((h) => h.id !== historyEntry.id));
           if (user) {
-            updateTaskCycleOrCompleteInCloud(user.uid, prevSnapshot).catch(console.error);
-            deleteCompletedHistoryFromCloud(user.uid, historyEntry.id).catch(console.error);
+            if (isRegen) {
+              trackCloudWrite(
+                updateTaskCycleOrCompleteInCloud(user.uid, prevSnapshot),
+                'Urungkan regenerasi tugas'
+              );
+            } else {
+              trackCloudWrite(reopenTaskInCloud(user.uid, taskId), 'Urungkan selesai tugas');
+            }
+            trackCloudWrite(
+              deleteCompletedHistoryFromCloud(user.uid, historyEntry.id),
+              'Hapus riwayat urungkan'
+            );
           }
           addLog('Urungkan Selesai', target.title);
         },
@@ -1315,7 +1539,7 @@ export default function App() {
     setTrashedTasks((prev) => prev.filter((t) => t.id !== taskId));
     setTasks((prev) => [nextTask, ...prev.filter((t) => t.id !== taskId)]);
     if (user) {
-      restoreTaskFromTrashInCloud(user.uid, nextTask).catch(console.error);
+      trackCloudWrite(restoreTaskFromTrashInCloud(user.uid, nextTask), 'Pulihkan tugas');
     }
     addLog('Pulihkan Tugas', nextTask.title);
     if (!silent) {
@@ -1328,7 +1552,7 @@ export default function App() {
     setTrashedTasks((prev) => prev.filter((t) => t.id !== taskId));
     setDeletedIds((prev) => ({ ...prev, [taskId]: new Date().toISOString() }));
     if (user) {
-      deleteTrashedTaskFromCloud(user.uid, taskId).catch(console.error);
+      trackCloudWrite(deleteTrashedTaskFromCloud(user.uid, taskId), 'Hapus permanen sampah');
     }
     if (trashed) {
       addLog('Hapus Permanen', trashed.title);
@@ -1357,7 +1581,7 @@ export default function App() {
         });
         if (user) {
           for (const item of snapshotList) {
-            await deleteTrashedTaskFromCloud(user.uid, item.id).catch(console.error);
+            trackCloudWrite(deleteTrashedTaskFromCloud(user.uid, item.id), 'Kosongkan sampah');
           }
         }
         addLog('Kosongkan Sampah', `${snapshotList.length} tugas dihapus permanen`);
@@ -1377,7 +1601,7 @@ export default function App() {
     setSelectedTaskIds((prev) => prev.filter((id) => id !== taskId));
     setTrashedTasks((prev) => [trashedItem, ...prev.filter((t) => t.id !== taskId)]);
     if (user) {
-      moveTaskToTrashInCloud(user.uid, trashedItem).catch(console.error);
+      trackCloudWrite(moveTaskToTrashInCloud(user.uid, trashedItem), 'Pindah ke tempat sampah');
     }
     addLog('Ke Tempat Sampah', target.title);
     showToast('Dipindah ke Tempat Sampah', target.title, 'warning', {
@@ -1386,7 +1610,7 @@ export default function App() {
         setTrashedTasks((prev) => prev.filter((t) => t.id !== taskId));
         setTasks((prev) => [target, ...prev.filter((t) => t.id !== taskId)]);
         if (user) {
-          restoreTaskFromTrashInCloud(user.uid, target).catch(console.error);
+          trackCloudWrite(restoreTaskFromTrashInCloud(user.uid, target), 'Urungkan hapus tugas');
         }
         addLog('Urungkan Hapus', target.title);
       },
@@ -1494,13 +1718,16 @@ export default function App() {
               )
             );
             if (user) {
-              updateTaskCalendarLinkInCloud(
-                user.uid,
-                task.id,
-                task.googleCalendarEventId,
-                targetCal,
-                upd.updated
-              ).catch(console.error);
+              trackCloudWrite(
+                updateTaskCalendarLinkInCloud(
+                  user.uid,
+                  task.id,
+                  task.googleCalendarEventId,
+                  targetCal,
+                  upd.updated
+                ),
+                'Perbarui tautan Google Calendar'
+              );
             }
             addLog('Google Calendar', `Memperbarui acara "${task.title}"`);
             showToast('Google Calendar Diperbarui', task.title, 'success');
@@ -1524,13 +1751,16 @@ export default function App() {
               )
             );
             if (user) {
-              updateTaskCalendarLinkInCloud(
-                user.uid,
-                task.id,
-                res.eventId,
-                targetCal,
-                res.updated
-              ).catch(console.error);
+              trackCloudWrite(
+                updateTaskCalendarLinkInCloud(
+                  user.uid,
+                  task.id,
+                  res.eventId,
+                  targetCal,
+                  res.updated
+                ),
+                'Simpan tautan Google Calendar'
+              );
             }
             addLog('Google Calendar', `Menambahkan acara "${task.title}"`);
             showToast('Terkirim ke Google Calendar', task.title, 'success');
@@ -1608,14 +1838,17 @@ export default function App() {
         setTasks((prev) => prev.map((t) => changedMap.get(t.id) || t));
         if (user) {
           for (const nt of changedTasks) {
-            await updateTaskDetailsInCloud(user.uid, nt).catch(console.error);
-            await updateTaskCalendarLinkInCloud(
-              user.uid,
-              nt.id,
-              nt.googleCalendarEventId || '',
-              nt.googleCalendarId || 'primary',
-              nt.googleCalendarUpdatedAt
-            ).catch(console.error);
+            trackCloudWrite(updateTaskDetailsInCloud(user.uid, nt), 'Sync GCal ke TaskFlow');
+            trackCloudWrite(
+              updateTaskCalendarLinkInCloud(
+                user.uid,
+                nt.id,
+                nt.googleCalendarEventId || '',
+                nt.googleCalendarId || 'primary',
+                nt.googleCalendarUpdatedAt
+              ),
+              'Sync tautan GCal ke TaskFlow'
+            );
           }
         }
         updatedLocalCount = changedTasks.length;
@@ -1638,13 +1871,16 @@ export default function App() {
           )
         );
         if (user) {
-          await updateTaskCalendarLinkInCloud(
-            user.uid,
-            item.task.id,
-            item.event.id,
-            item.calendarId,
-            upd.updated
-          ).catch(console.error);
+          trackCloudWrite(
+            updateTaskCalendarLinkInCloud(
+              user.uid,
+              item.task.id,
+              item.event.id,
+              item.calendarId,
+              upd.updated
+            ),
+            'Update tautan GCal'
+          );
         }
         updatedGoogleCount += 1;
       }
@@ -1670,13 +1906,16 @@ export default function App() {
           )
         );
         if (user) {
-          await updateTaskCalendarLinkInCloud(
-            user.uid,
-            item.task.id,
-            res.eventId,
-            item.calendarId,
-            res.updated
-          ).catch(console.error);
+          trackCloudWrite(
+            updateTaskCalendarLinkInCloud(
+              user.uid,
+              item.task.id,
+              res.eventId,
+              item.calendarId,
+              res.updated
+            ),
+            'Tautan baru GCal'
+          );
         }
         createdGoogleCount += 1;
       }
@@ -1760,6 +1999,7 @@ export default function App() {
     const nowIso = new Date().toISOString();
     const newTask: TaskItem = {
       id: uid('tsk'),
+      ...(user ? { ownerId: user.uid } : {}),
       title: ev.summary.replace(/^\[TaskFlow\]\s*/i, ''),
       description: ev.description || (ev.location ? `Lokasi: ${ev.location}` : ''),
       category: settings.categories[0]?.name || 'Umum',
@@ -1790,7 +2030,7 @@ export default function App() {
     };
     setTasks((prev) => [newTask, ...prev]);
     if (user) {
-      createTaskInCloud(user.uid, newTask).catch(console.error);
+      trackCloudWrite(createTaskInCloud(user.uid, newTask), 'Impor acara GCal');
     }
     addLog('Impor Calendar', `Mengimpor "${newTask.title}" sebagai tugas`);
     showToast('Acara Diimpor ke Daftar Tugas', newTask.title, 'success');
@@ -1815,8 +2055,8 @@ export default function App() {
       perm = await requestPushNotificationPermission();
       setPushPermission(perm);
     }
-    const title = 'Uji Push Mendesak: TaskFlow Pro';
-    const body = 'Sistem notifikasi push tugas mendesak bekerja dengan baik.';
+    const title = 'Uji Notifikasi · TaskFlow Pro';
+    const body = 'Notifikasi pengingat tugas bekerja dengan baik.';
     playChime(settings.soundEnabled !== false);
     const sent = await dispatchSystemPushNotification(title, body, `test_${Date.now()}`, true);
     setInAppNotifications((prev) => [
@@ -1832,7 +2072,7 @@ export default function App() {
       ...prev,
     ]);
     showToast(
-      sent ? 'Push Mendesak Terkirim' : 'Notifikasi In-App Terkirim',
+      sent ? 'Notifikasi Terkirim' : 'Notifikasi In-App Terkirim',
       sent ? 'Cek notifikasi sistem pada perangkat Anda.' : 'Izinkan notifikasi browser untuk push OS.',
       'success'
     );
@@ -1843,15 +2083,18 @@ export default function App() {
     if (!notif) return;
     setInAppNotifications((prev) => prev.filter((n) => n.id !== notifId));
     showToast(`Ditunda ${minutes} menit`, notif.title, 'info');
+    const snoozeTitle = notif.title.startsWith('Tunda')
+      ? notif.title
+      : `Tunda ${minutes}m: ${notif.title}`;
     const tid = window.setTimeout(() => {
       snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
       playChime(runtimeHandlersRef.current.soundEnabled);
-      dispatchSystemPushNotification(`Pengingat Tunda: ${notif.title}`, notif.body, uid('snooze'), true, notif.taskId);
+      dispatchSystemPushNotification(snoozeTitle, notif.body, uid('snooze'), true, notif.taskId);
       setInAppNotifications((prev) => [
         { ...notif, id: uid('ntf'), createdAt: new Date().toISOString(), read: false },
         ...prev,
       ]);
-      showToast(`Pengingat Tunda`, notif.title, 'warning');
+      showToast(snoozeTitle, notif.body || 'Waktunya menindaklanjuti tugas ini.', 'warning');
     }, Math.max(1, minutes) * 60000);
     snoozeTimersRef.current.push(tid);
   };
@@ -1998,7 +2241,7 @@ export default function App() {
 
     setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
     if (user) {
-      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+      trackCloudWrite(updateTaskDetailsInCloud(user.uid, updated), 'Geser ke besok');
     }
     addLog('Geser Jadwal', `"${updated.title}" digeser ke ${tomorrowStr}`);
     showToast('Digeser ke Besok', updated.title, 'info', {
@@ -2006,7 +2249,7 @@ export default function App() {
       onAction: () => {
         setTasks((prev) => prev.map((t) => (t.id === taskId ? prevSnapshot : t)));
         if (user) {
-          updateTaskDetailsInCloud(user.uid, prevSnapshot).catch(console.error);
+          trackCloudWrite(updateTaskDetailsInCloud(user.uid, prevSnapshot), 'Urungkan geser jadwal');
         }
       },
     });
@@ -2035,7 +2278,7 @@ export default function App() {
         };
     setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
     if (user) {
-      updateTaskDetailsInCloud(user.uid, updated).catch(console.error);
+      trackCloudWrite(updateTaskDetailsInCloud(user.uid, updated), 'Pindah tanggal tugas');
     }
     addLog('Pindah Tanggal', `"${updated.title}" -> ${targetDateStr}`);
     showToast('Jadwal Diperbarui', `${updated.title} -> ${targetDateStr}`, 'success', {
@@ -2043,7 +2286,7 @@ export default function App() {
       onAction: () => {
         setTasks((prev) => prev.map((t) => (t.id === taskId ? prevSnapshot : t)));
         if (user) {
-          updateTaskDetailsInCloud(user.uid, prevSnapshot).catch(console.error);
+          trackCloudWrite(updateTaskDetailsInCloud(user.uid, prevSnapshot), 'Urungkan pindah tanggal');
         }
       },
     });
@@ -2166,7 +2409,7 @@ export default function App() {
     const finalUpdated = updated;
     setTasks((prev) => prev.map((t) => (t.id === taskId ? finalUpdated : t)));
     if (user) {
-      updateTaskDetailsInCloud(user.uid, finalUpdated).catch(console.error);
+      trackCloudWrite(updateTaskDetailsInCloud(user.uid, finalUpdated), 'Pindah kartu Kanban');
     }
     addLog('Kanban Pindah', `"${finalUpdated.title}": ${actionMsg}`);
     showToast(actionMsg, finalUpdated.title, 'info', {
@@ -2174,7 +2417,7 @@ export default function App() {
       onAction: () => {
         setTasks((prev) => prev.map((t) => (t.id === taskId ? prevSnapshot : t)));
         if (user) {
-          updateTaskDetailsInCloud(user.uid, prevSnapshot).catch(console.error);
+          trackCloudWrite(updateTaskDetailsInCloud(user.uid, prevSnapshot), 'Urungkan Kanban');
         }
       },
     });
@@ -2208,6 +2451,7 @@ export default function App() {
       const doneCount = (target.subtasks || []).filter((s) => s.done).length;
       const hist: CompletedHistoryItem = {
         id: uid('hist'),
+        ...(user ? { ownerId: user.uid } : {}),
         taskId: target.id,
         title: target.title,
         category: target.category,
@@ -2263,8 +2507,12 @@ export default function App() {
     setTasks((prev) => prev.map((t) => updatedMap.get(t.id) || t));
     setSelectedTaskIds([]);
     if (user) {
-      createdHistories.forEach((h) => addCompletedHistoryToCloud(user.uid, h).catch(console.error));
-      updatedTasks.forEach((t) => updateTaskCycleOrCompleteInCloud(user.uid, t).catch(console.error));
+      createdHistories.forEach((h) =>
+        trackCloudWrite(addCompletedHistoryToCloud(user.uid, h), 'Riwayat selesai massal')
+      );
+      updatedTasks.forEach((t) =>
+        trackCloudWrite(updateTaskCycleOrCompleteInCloud(user.uid, t), 'Selesai tugas massal')
+      );
     }
     addLog('Aksi Massal', `Menyelesaikan ${updatedTasks.length} tugas`);
     showToast(`${updatedTasks.length} Tugas Diselesaikan`, '', 'success', {
@@ -2273,11 +2521,22 @@ export default function App() {
         setTasks((prev) => prev.map((t) => prevSnapshots.get(t.id) || t));
         setCompletedHistory((prev) => prev.filter((h) => !histIds.has(h.id)));
         if (user) {
-          prevSnapshots.forEach((pt) =>
-            updateTaskCycleOrCompleteInCloud(user.uid, pt).catch(console.error)
-          );
+          prevSnapshots.forEach((pt) => {
+            const wasMarkedCompleted = updatedMap.get(pt.id)?.status === 'completed';
+            if (wasMarkedCompleted) {
+              trackCloudWrite(reopenTaskInCloud(user.uid, pt.id), 'Urungkan selesai massal');
+            } else {
+              trackCloudWrite(
+                updateTaskCycleOrCompleteInCloud(user.uid, pt),
+                'Urungkan regenerasi massal'
+              );
+            }
+          });
           createdHistories.forEach((h) =>
-            deleteCompletedHistoryFromCloud(user.uid, h.id).catch(console.error)
+            trackCloudWrite(
+              deleteCompletedHistoryFromCloud(user.uid, h.id),
+              'Hapus riwayat selesai massal'
+            )
           );
         }
       },
@@ -2383,7 +2642,9 @@ export default function App() {
     setTrashedTasks((prev) => [...trashedBatch, ...prev.filter((t) => !idSet.has(t.id))]);
     setSelectedTaskIds([]);
     if (user) {
-      trashedBatch.forEach((tr) => moveTaskToTrashInCloud(user.uid, tr).catch(console.error));
+      trashedBatch.forEach((tr) =>
+        trackCloudWrite(moveTaskToTrashInCloud(user.uid, tr), 'Hapus massal ke sampah')
+      );
     }
     addLog('Aksi Massal Sampah', `${targets.length} tugas dipindah ke Tempat Sampah`);
     showToast(`${targets.length} Tugas ke Tempat Sampah`, '', 'warning', {
@@ -2392,7 +2653,9 @@ export default function App() {
         setTrashedTasks((prev) => prev.filter((t) => !idSet.has(t.id)));
         setTasks((prev) => [...targets, ...prev.filter((t) => !idSet.has(t.id))]);
         if (user) {
-          targets.forEach((t) => restoreTaskFromTrashInCloud(user.uid, t).catch(console.error));
+          targets.forEach((t) =>
+            trackCloudWrite(restoreTaskFromTrashInCloud(user.uid, t), 'Urungkan hapus massal')
+          );
         }
       },
     });
@@ -2404,8 +2667,8 @@ export default function App() {
     setArchivedHistory((prev) => prev.filter((h) => h.id !== id));
     setCompletedHistory((prev) => [item, ...prev.filter((h) => h.id !== id)]);
     if (user) {
-      addCompletedHistoryToCloud(user.uid, item).catch(console.error);
-      deleteArchivedHistoryFromCloud(user.uid, id).catch(console.error);
+      trackCloudWrite(addCompletedHistoryToCloud(user.uid, item), 'Keluarkan dari arsip');
+      trackCloudWrite(deleteArchivedHistoryFromCloud(user.uid, id), 'Hapus arsip lama');
     }
     showToast('Dikeluarkan dari Arsip', item.title, 'info');
   };
@@ -2435,14 +2698,14 @@ export default function App() {
       setArchivedHistory((prev) => [...toArchive, ...prev.filter((h) => !moveIds.has(h.id))]);
       if (user) {
         toArchive.forEach((h) => {
-          addArchivedHistoryToCloud(user.uid, h).catch(console.error);
-          deleteCompletedHistoryFromCloud(user.uid, h.id).catch(console.error);
+          trackCloudWrite(addArchivedHistoryToCloud(user.uid, h), 'Auto-arsip riwayat');
+          trackCloudWrite(deleteCompletedHistoryFromCloud(user.uid, h.id), 'Hapus riwayat terarsip');
         });
       }
       addLog('Auto-Arsip', `${toArchive.length} riwayat (> ${days} hari) dipindah ke Arsip`);
       showToast('Arsip Otomatis Selesai', `${toArchive.length} riwayat lama dipindah ke Arsip.`, 'success');
     },
-    [settings.autoArchiveDays, completedHistory, user, addLog, showToast]
+    [settings.autoArchiveDays, completedHistory, user, addLog, showToast, trackCloudWrite]
   );
 
   const handleMarkDetailsReady = (taskId: string) => {
@@ -2487,6 +2750,7 @@ export default function App() {
     const todayStr = toDateStr(new Date());
     const newTask: TaskItem = {
       id: uid('tsk'),
+      ...(user ? { ownerId: user.uid } : {}),
       title: tpl.name,
       description: tpl.description || '',
       category: tpl.category || settings.categories[0]?.name || 'Umum',
@@ -2520,7 +2784,7 @@ export default function App() {
     };
     setTasks((prev) => [newTask, ...prev]);
     if (user) {
-      createTaskInCloud(user.uid, newTask).catch(console.error);
+      trackCloudWrite(createTaskInCloud(user.uid, newTask), 'Buat tugas dari template');
     }
     addLog('Pakai Template', `Membuat "${newTask.title}" dari template`);
     showToast('Tugas Dibuat dari Template', newTask.title, 'success');
@@ -2624,7 +2888,7 @@ export default function App() {
           snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
           playChime(runtimeHandlersRef.current.soundEnabled);
           dispatchSystemPushNotification(
-            `Pengingat Tunda: ${target.title}`,
+            `Tunda 15m: ${target.title}`,
             `Jadwal: ${target.dueDate || 'Fleksibel'} ${target.dueTime || ''}`,
             uid('snooze'),
             true,
@@ -2665,7 +2929,7 @@ export default function App() {
           snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
           playChime(runtimeHandlersRef.current.soundEnabled);
           dispatchSystemPushNotification(
-            `Pengingat Tunda: ${target.title}`,
+            `Tunda 15m: ${target.title}`,
             `Jadwal: ${target.dueDate || 'Fleksibel'} ${target.dueTime || ''}`,
             uid('snooze'),
             true,
@@ -2697,7 +2961,7 @@ export default function App() {
             snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
             playChime(soundEnabled);
             dispatchSystemPushNotification(
-              `Pengingat Tunda: ${target.title}`,
+              `Tunda 15m: ${target.title}`,
               `Jadwal: ${target.dueDate || 'Fleksibel'} ${target.dueTime || ''}`,
               uid('snooze'),
               true,
@@ -2735,13 +2999,99 @@ export default function App() {
       unsubFcm = unsub;
     });
 
+    let unsubNativeNotifs: (() => Promise<void>) | null = null;
+    void subscribeNativeNotificationEvents({
+      onAction: (actionId, taskId, notifTitle, notifBody) => {
+        const {
+          handleToggleTaskComplete: toggleFn,
+          tasks: currentTasks,
+          showToast: toastFn,
+        } = runtimeHandlersRef.current;
+        const target = currentTasks.find((t) => t.id === taskId);
+        if (actionId === 'complete') {
+          if (target && target.status === 'active') {
+            toggleFn(taskId);
+          }
+        } else if (actionId === 'snooze') {
+          const titleText = target?.title || notifTitle || 'Pengingat Tugas';
+          const snoozeTitle = `Tunda 15m: ${titleText}`;
+          const snoozeBody =
+            notifBody || `Jadwal: ${target?.dueDate || 'Fleksibel'} ${target?.dueTime || ''}`;
+          toastFn('Pengingat Ditunda 15 Menit', titleText, 'info');
+          void dispatchSystemPushNotification(
+            snoozeTitle,
+            snoozeBody,
+            uid('snooze'),
+            true,
+            taskId,
+            new Date(Date.now() + 15 * 60000)
+          );
+        } else if (target) {
+          setCurrentView('tasks');
+          setPrefillDate(null);
+          setTaskPrefillDraft(null);
+          setEditingTaskId(target.id);
+          setTaskModalOpen(true);
+        }
+      },
+      onReceived: (tag, title, body, taskId, urgent) => {
+        if (!sentNotificationsRef.current[tag]) {
+          const nowIso = new Date().toISOString();
+          sentNotificationsRef.current = { ...sentNotificationsRef.current, [tag]: nowIso };
+          setSentNotifications((prev) => ({ ...prev, [tag]: nowIso }));
+          runtimeHandlersRef.current.setInAppNotifications((prev) => [
+            {
+              id: uid('ntf'),
+              title,
+              body,
+              taskId: taskId || 'native',
+              urgent: Boolean(urgent),
+              createdAt: nowIso,
+              read: false,
+            },
+            ...prev,
+          ].slice(0, 80));
+        }
+      },
+    }).then((cleanup) => {
+      unsubNativeNotifs = cleanup;
+    });
+
+    let unsubCapacitorLifecycle: (() => Promise<void>) | null = null;
+    void setupCapacitorAppListeners({
+      onHardwareBack: () => {
+        if (popTopInlineCancel()) return true;
+        if (closeTopmostOverlay()) return true;
+        if (currentViewRef.current !== 'tasks') {
+          setCurrentView('tasks');
+          return true;
+        }
+        return false;
+      },
+      onForegroundResume: () => {
+        void checkNativeNotificationPermission().then(setPushPermission);
+        void runUrgentCheckRef.current();
+        publishWidgetFocusSnapshot(runtimeHandlersRef.current.tasks);
+        window.dispatchEvent(new CustomEvent('taskflow:native-quick-capture'));
+      },
+      onOpenView: (view) => setCurrentView(view),
+      onOpenQuickSheet: () => {
+        setQuickSheetInitial({ title: '', description: '' });
+        setQuickSheetOpen(true);
+      },
+    }).then((cleanup) => {
+      unsubCapacitorLifecycle = cleanup;
+    });
+
     return () => {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', onSwMessage);
       }
       if (unsubFcm) unsubFcm();
+      if (unsubNativeNotifs) void unsubNativeNotifs();
+      if (unsubCapacitorLifecycle) void unsubCapacitorLifecycle();
     };
-  }, []);
+  }, [closeTopmostOverlay, popTopInlineCancel]);
 
   // 11. Auto-Archive Scheduler (once after hydration) & Native Companion Bridge
   useEffect(() => {
@@ -3380,7 +3730,8 @@ export default function App() {
       <div className="grid grid-cols-1 lg:grid-cols-[256px_1fr] min-h-screen">
         {/* Sidebar */}
         <aside
-          className={`fixed lg:sticky top-0 left-0 z-40 h-screen w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-4 flex flex-col gap-4 overflow-y-auto transition-transform duration-200 ${
+          data-active-sidebar={sidebarOpen ? 'true' : undefined}
+          className={`fixed lg:sticky top-0 left-0 z-40 h-screen w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] flex flex-col gap-4 overflow-y-auto transition-transform duration-200 ${
             sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
           }`}
         >
@@ -3550,10 +3901,23 @@ export default function App() {
                 {internalBackups.length}/{MAX_INTERNAL_BACKUPS}
               </span>
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              {settings.autoBackupEnabled
-                ? `Auto-backup: Aktif (${settings.autoBackupIntervalMinutes}m)`
-                : 'Auto-backup: Nonaktif'}
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+              <div>
+                {settings.autoSnapshotEnabled
+                  ? `Auto-snapshot: ${
+                      (settings.autoSnapshotIntervalMinutes || 1440) >= 1440
+                        ? `${Math.round((settings.autoSnapshotIntervalMinutes || 1440) / 1440)}h`
+                        : (settings.autoSnapshotIntervalMinutes || 1440) >= 60
+                        ? `${Math.round((settings.autoSnapshotIntervalMinutes || 1440) / 60)}j`
+                        : `${settings.autoSnapshotIntervalMinutes}m`
+                    }`
+                  : 'Auto-snapshot: Nonaktif'}
+              </div>
+              <div>
+                {settings.autoBackupEnabled
+                  ? `Auto-backup file: ${settings.autoBackupIntervalMinutes}m`
+                  : 'Auto-backup file: Nonaktif'}
+              </div>
             </div>
           </div>
 
@@ -3623,7 +3987,7 @@ export default function App() {
         {/* Main Workspace */}
         <div className="flex flex-col min-w-0">
           {/* Top Bar */}
-          <header className="sticky top-0 z-25 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+          <header className="sticky top-0 z-25 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 pt-[env(safe-area-inset-top)] min-h-[calc(3.5rem+env(safe-area-inset-top))] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-1 min-w-0">
               <button
                 type="button"
@@ -3686,12 +4050,9 @@ export default function App() {
                 onClick={() => setCommandPaletteOpen(true)}
                 title="Command Palette (Ctrl+K / Cmd+K)"
                 aria-label="Command Palette"
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer min-h-[40px]"
+                className="hidden md:inline-flex p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-h-[40px] min-w-[40px] items-center justify-center"
               >
-                <Command className="w-3.5 h-3.5 text-indigo-500" />
-                <kbd className="text-[10px] font-mono px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-700 border border-slate-200 dark:border-slate-600">
-                  ⌘K
-                </kbd>
+                <Command className="w-4 h-4 text-indigo-500" />
               </button>
 
               <button
@@ -3792,7 +4153,7 @@ export default function App() {
           </header>
 
           {/* Content Container */}
-          <main className="p-3 pb-24 sm:p-5 lg:pb-6 max-w-[1400px] w-full mx-auto space-y-3 sm:space-y-4">
+          <main className="p-3 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:p-5 lg:pb-6 max-w-[1400px] w-full mx-auto space-y-3 sm:space-y-4">
             {/* Mobile Full-Width Search Input (scrolls cleanly with content) */}
             <div className="sm:hidden relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -4261,6 +4622,8 @@ export default function App() {
                 focusScope={myDayFocusScope}
                 onResetFocusScope={() => setMyDayFocusScope('all')}
                 onTogglePin={() => toggleViewPin('myday')}
+                density={myDayDensity}
+                onToggleDensity={() => setMyDayDensity((d) => (d === 'normal' ? 'compact' : 'normal'))}
                 onQuickCreate={handleQuickCreate}
                 onOpenFullModal={handleOpenFullModalFromQuick}
                 onOpenPresetModal={() => setPresetModalOpen(true)}
@@ -5558,6 +5921,7 @@ export default function App() {
                   const nowIso = new Date().toISOString();
                   const newTask: TaskItem = {
                     id: uid('tsk'),
+                    ...(user ? { ownerId: user.uid } : {}),
                     title: h.title,
                     description: 'Dibuat ulang dari riwayat.',
                     category: h.category || 'Umum',
@@ -5592,7 +5956,7 @@ export default function App() {
                   };
                   setTasks((prev) => [newTask, ...prev]);
                   if (user) {
-                    createTaskInCloud(user.uid, newTask).catch(console.error);
+                    trackCloudWrite(createTaskInCloud(user.uid, newTask), 'Duplikasi dari riwayat');
                   }
                   setCurrentView('tasks');
                   showToast('Tugas dibuat ulang', h.title, 'success');
@@ -5728,6 +6092,16 @@ export default function App() {
                     quickCategoryFilters: nextQuickFilters,
                     taskTemplates: nextTemplates,
                   });
+                  if (filterCategory.toLowerCase() === oldName.toLowerCase()) {
+                    setFilterCategory(cleanNew);
+                  }
+                  setTrashedTasks((prev) =>
+                    prev.map((tr) =>
+                      tr.category.toLowerCase() === oldName.toLowerCase()
+                        ? { ...tr, category: cleanNew }
+                        : tr
+                    )
+                  );
                   const nowIso = new Date().toISOString();
                   const affected = tasks
                     .filter((t) => t.category === oldName)
@@ -5771,10 +6145,44 @@ export default function App() {
                       const fallback = remaining[0].name;
                       const nextCalMap = { ...(settings.categoryCalendarMap || {}) };
                       delete nextCalMap[target.name];
+                      const nextQuickFilters = (settings.quickCategoryFilters || []).filter(
+                        (qf) => qf.category.toLowerCase() !== target.name.toLowerCase()
+                      );
+                      const validQuickIds = new Set(
+                        nextQuickFilters.filter((q) => q.enabled).map((q) => q.id)
+                      );
+                      const nextFloatingQuickIds = (settings.floatingBarQuickFilterIds || []).filter(
+                        (id) => validQuickIds.has(id)
+                      );
+                      const nextFloatingActions =
+                        (settings.floatingBarActions || []).length === 0 &&
+                        nextFloatingQuickIds.length === 0
+                          ? [...DEFAULT_FLOATING_BAR_ACTIONS]
+                          : settings.floatingBarActions;
+                      const nextTemplates = (settings.taskTemplates || []).map((tpl) =>
+                        tpl.category.toLowerCase() === target.name.toLowerCase()
+                          ? { ...tpl, category: fallback, subcategory: '' }
+                          : tpl
+                      );
                       handleUpdateSettings({
                         categories: remaining,
                         categoryCalendarMap: nextCalMap,
+                        quickCategoryFilters: nextQuickFilters,
+                        floatingBarQuickFilterIds: nextFloatingQuickIds,
+                        floatingBarActions: nextFloatingActions,
+                        taskTemplates: nextTemplates,
                       });
+                      if (filterCategory.toLowerCase() === target.name.toLowerCase()) {
+                        setFilterCategory('all');
+                        setFilterSubcategory('all');
+                      }
+                      setTrashedTasks((prev) =>
+                        prev.map((tr) =>
+                          tr.category.toLowerCase() === target.name.toLowerCase()
+                            ? { ...tr, category: fallback, subcategory: '' }
+                            : tr
+                        )
+                      );
                       const nowIso = new Date().toISOString();
                       const affected = tasks
                         .filter((t) => t.category === target.name)
@@ -5793,6 +6201,8 @@ export default function App() {
                           );
                         }
                       }
+                      addLog('Kategori', `Hapus "${target.name}" (tugas dipindah ke ${fallback})`);
+                      showToast('Kategori Dihapus', target.name, 'info');
                     },
                   });
                 }}
@@ -5860,6 +6270,21 @@ export default function App() {
                     quickCategoryFilters: nextQuickFilters,
                     taskTemplates: nextTemplates,
                   });
+                  if (
+                    (filterCategory === 'all' ||
+                      filterCategory.toLowerCase() === cat.name.toLowerCase()) &&
+                    filterSubcategory.toLowerCase() === oldSub.toLowerCase()
+                  ) {
+                    setFilterSubcategory(cleanNew);
+                  }
+                  setTrashedTasks((prev) =>
+                    prev.map((tr) =>
+                      tr.category.toLowerCase() === cat.name.toLowerCase() &&
+                      (tr.subcategory || '').toLowerCase() === oldSub.toLowerCase()
+                        ? { ...tr, subcategory: cleanNew }
+                        : tr
+                    )
+                  );
                   const nowIso = new Date().toISOString();
                   const affected = tasks
                     .filter((t) => t.category === cat.name && t.subcategory === oldSub)
@@ -5881,6 +6306,34 @@ export default function App() {
                 }}
                 onDeleteSubcategory={(catId, subName) => {
                   const cat = settings.categories.find((c) => c.id === catId);
+                  const nextQuickFilters = cat
+                    ? (settings.quickCategoryFilters || []).filter(
+                        (qf) =>
+                          !(
+                            qf.category.toLowerCase() === cat.name.toLowerCase() &&
+                            (qf.subcategory || '').toLowerCase() === subName.toLowerCase()
+                          )
+                      )
+                    : settings.quickCategoryFilters || [];
+                  const validQuickIds = new Set(
+                    nextQuickFilters.filter((q) => q.enabled).map((q) => q.id)
+                  );
+                  const nextFloatingQuickIds = (settings.floatingBarQuickFilterIds || []).filter(
+                    (id) => validQuickIds.has(id)
+                  );
+                  const nextFloatingActions =
+                    (settings.floatingBarActions || []).length === 0 &&
+                    nextFloatingQuickIds.length === 0
+                      ? [...DEFAULT_FLOATING_BAR_ACTIONS]
+                      : settings.floatingBarActions;
+                  const nextTemplates = cat
+                    ? (settings.taskTemplates || []).map((tpl) =>
+                        tpl.category.toLowerCase() === cat.name.toLowerCase() &&
+                        (tpl.subcategory || '').toLowerCase() === subName.toLowerCase()
+                          ? { ...tpl, subcategory: '' }
+                          : tpl
+                      )
+                    : settings.taskTemplates;
                   handleUpdateSettings({
                     categories: settings.categories.map((c) =>
                       c.id === catId
@@ -5892,8 +6345,27 @@ export default function App() {
                           }
                         : c
                     ),
+                    quickCategoryFilters: nextQuickFilters,
+                    floatingBarQuickFilterIds: nextFloatingQuickIds,
+                    floatingBarActions: nextFloatingActions,
+                    taskTemplates: nextTemplates,
                   });
                   if (cat) {
+                    if (
+                      (filterCategory === 'all' ||
+                        filterCategory.toLowerCase() === cat.name.toLowerCase()) &&
+                      filterSubcategory.toLowerCase() === subName.toLowerCase()
+                    ) {
+                      setFilterSubcategory('all');
+                    }
+                    setTrashedTasks((prev) =>
+                      prev.map((tr) =>
+                        tr.category.toLowerCase() === cat.name.toLowerCase() &&
+                        (tr.subcategory || '').toLowerCase() === subName.toLowerCase()
+                          ? { ...tr, subcategory: '' }
+                          : tr
+                      )
+                    );
                     const nowIso = new Date().toISOString();
                     const affected = tasks
                       .filter((t) => t.category === cat.name && t.subcategory === subName)
@@ -6206,7 +6678,22 @@ export default function App() {
         zIndex={getOverlayZIndex('quickCatFilterModal')}
         onClose={() => setQuickCatFilterModalOpen(false)}
         onSave={(nextFilters) => {
-          handleUpdateSettings({ quickCategoryFilters: nextFilters });
+          const validEnabledIds = new Set(
+            nextFilters.filter((q) => q.enabled).map((q) => q.id)
+          );
+          const nextFloatingQuickIds = (settings.floatingBarQuickFilterIds || []).filter((id) =>
+            validEnabledIds.has(id)
+          );
+          const nextFloatingActions =
+            (settings.floatingBarActions || []).length === 0 &&
+            nextFloatingQuickIds.length === 0
+              ? [...DEFAULT_FLOATING_BAR_ACTIONS]
+              : settings.floatingBarActions;
+          handleUpdateSettings({
+            quickCategoryFilters: nextFilters,
+            floatingBarQuickFilterIds: nextFloatingQuickIds,
+            floatingBarActions: nextFloatingActions,
+          });
           showToast('Tombol Filter Kategori Disimpan', '', 'success');
         }}
       />
@@ -6412,14 +6899,20 @@ export default function App() {
             'reset',
             'scrollTop',
           ];
+          const quickFilterSelectedIds = new Set(settings.floatingBarQuickFilterIds || []);
+          const quickFilterButtons = (settings.quickCategoryFilters || [])
+            .filter((q) => q.enabled && quickFilterSelectedIds.has(q.id))
+            .sort((a, b) => a.order - b.order);
+
           const enabledSet = new Set<FloatingBarActionId>(
-            Array.isArray(settings.floatingBarActions) && settings.floatingBarActions.length > 0
-              ? settings.floatingBarActions
+            Array.isArray(settings.floatingBarActions)
+              ? settings.floatingBarActions.length > 0 || quickFilterButtons.length > 0
+                ? settings.floatingBarActions
+                : DEFAULT_FLOATING_BAR_ACTIONS
               : DEFAULT_FLOATING_BAR_ACTIONS
           );
           const tasksOnlyIds = new Set<FloatingBarActionId>([
             'bulk',
-            'density',
             'viewMode',
             'filterPanel',
             'inbox',
@@ -6427,11 +6920,6 @@ export default function App() {
           const actions = CANONICAL_FLOATING_BAR_ORDER.filter(
             (id) => enabledSet.has(id) && (currentView === 'tasks' || !tasksOnlyIds.has(id))
           );
-
-          const quickFilterSelectedIds = new Set(settings.floatingBarQuickFilterIds || []);
-          const quickFilterButtons = (settings.quickCategoryFilters || [])
-            .filter((q) => q.enabled && quickFilterSelectedIds.has(q.id))
-            .sort((a, b) => a.order - b.order);
 
           const showLabels = settings.floatingBarShowLabels !== false;
           const btnBasePad = showLabels
@@ -6463,28 +6951,35 @@ export default function App() {
                     <span className={showLabels ? '' : 'sr-only'}>Pilih</span>
                   </button>
                 );
-              case 'density':
+              case 'density': {
+                const activeDensity = currentView === 'myday' ? myDayDensity : taskDensity;
+                const toggleActiveDensity = () => {
+                  if (currentView === 'myday') {
+                    setMyDayDensity((d) => (d === 'normal' ? 'compact' : 'normal'));
+                  } else {
+                    setTaskDensity((d) => (d === 'normal' ? 'compact' : 'normal'));
+                  }
+                };
                 return (
                   <button
                     key={actionId}
                     type="button"
-                    onClick={() =>
-                      setTaskDensity((d) => (d === 'normal' ? 'compact' : 'normal'))
-                    }
-                    title={taskDensity === 'compact' ? 'Ubah ke Mode Normal' : 'Ubah ke Mode Padat'}
-                    aria-label={taskDensity === 'compact' ? 'Mode Normal' : 'Mode Padat'}
+                    onClick={toggleActiveDensity}
+                    title={activeDensity === 'compact' ? 'Ubah ke Mode Normal' : 'Ubah ke Mode Padat'}
+                    aria-label={activeDensity === 'compact' ? 'Mode Normal' : 'Mode Padat'}
                     className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
-                      taskDensity === 'compact'
+                      activeDensity === 'compact'
                         ? 'bg-sky-600 border-sky-600 text-white'
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-sky-400'
                     }`}
                   >
                     <Rows3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     <span className={showLabels ? '' : 'sr-only'}>
-                      {taskDensity === 'compact' ? 'Normal' : 'Padat'}
+                      {activeDensity === 'compact' ? 'Padat' : 'Normal'}
                     </span>
                   </button>
                 );
+              }
               case 'viewMode':
                 return (
                   <button
@@ -6726,7 +7221,7 @@ export default function App() {
           };
 
           return (
-            <div className="fixed bottom-17 left-3 right-3 sm:bottom-auto sm:top-16 sm:left-1/2 lg:left-[calc(50%+8rem)] sm:right-auto sm:-translate-x-1/2 z-35 pointer-events-none flex justify-center sm:max-w-[calc(100vw-2rem)] lg:max-w-[calc(100vw-18rem)]">
+            <div className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] left-3 right-3 sm:bottom-auto sm:top-[calc(4rem+env(safe-area-inset-top))] sm:left-1/2 lg:left-[calc(50%+8rem)] sm:right-auto sm:-translate-x-1/2 z-35 pointer-events-none flex justify-center sm:max-w-[calc(100vw-2rem)] lg:max-w-[calc(100vw-18rem)]">
               <div className="pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 px-2.5 py-2 sm:px-3.5 sm:py-2 rounded-2xl border border-slate-300 dark:border-slate-600 ring-1 ring-slate-900/10 dark:ring-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl max-w-full">
                 {actions.map(renderActionButton)}
                 {quickFilterButtons.length > 0 && (
@@ -6793,14 +7288,14 @@ export default function App() {
           setQuickSheetOpen(true);
         }}
         aria-label="Catat Tugas Cepat"
-        className="fixed bottom-4 right-3 sm:right-5 z-40 lg:hidden inline-flex items-center gap-1.5 px-4 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold shadow-xl transition-all cursor-pointer min-h-[44px]"
+        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-3 sm:right-5 z-40 lg:hidden inline-flex items-center gap-1.5 px-4 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold shadow-xl transition-all cursor-pointer min-h-[44px]"
       >
         <Zap className="w-4 h-4 shrink-0" />
         <span>Catat Cepat</span>
       </button>
 
       {/* Toasts */}
-      <div className="fixed bottom-20 lg:bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-[90] flex flex-col gap-2 sm:w-full sm:max-w-sm pointer-events-none">
+      <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(1rem+env(safe-area-inset-bottom))] left-3 right-3 sm:left-auto sm:right-4 z-[90] flex flex-col gap-2 sm:w-full sm:max-w-sm pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}

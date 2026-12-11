@@ -65,6 +65,12 @@
         "quickCategoryFilters": {
           "type": "array"
         },
+        "autoSnapshotEnabled": {
+          "type": "boolean"
+        },
+        "autoSnapshotIntervalMinutes": {
+          "type": "integer"
+        },
         "pinnedHeaders": {
           "type": "object"
         },

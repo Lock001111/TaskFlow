@@ -1,12 +1,30 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { detectAppRuntimeMode } from '../lib/nativeBridge';
 
 export const PWAInstallButton: React.FC<{ variant?: 'topbar' | 'settings' }> = ({
   variant = 'topbar',
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const isCapacitorNative = detectAppRuntimeMode() === 'capacitor-native';
+
+  useEffect(() => {
+    if (!showIOSGuide) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowIOSGuide(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showIOSGuide]);
+
+  if (isCapacitorNative) {
+    return null;
+  }
 
   if (isInstalled) {
     if (variant === 'settings') {

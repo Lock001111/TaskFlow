@@ -9,15 +9,15 @@ self.addEventListener('push', (event) => {
   } catch {
     payload = {
       notification: {
-        title: 'Pengingat Tugas TaskFlow Pro',
-        body: event.data ? event.data.text() : 'Ada tugas mendesak yang perlu perhatian Anda.',
+        title: 'Pengingat Tugas',
+        body: event.data ? event.data.text() : 'Ada tugas yang perlu perhatian Anda.',
       },
     };
   }
 
   const notif = payload.notification || payload;
   const data = payload.data || {};
-  const title = notif.title || 'Pengingat TaskFlow Pro';
+  const title = notif.title || 'Pengingat Tugas';
   const body = notif.body || 'Periksa jadwal tugas Anda sekarang.';
   const taskId = data.taskId || '';
   const urgent = data.urgent === true || data.urgent === 'true';
@@ -114,7 +114,7 @@ async function checkDueTasksFromIndexedDB() {
         const prefix = isDeadline
           ? isOverdue
             ? 'Terlambat'
-            : 'Segera Jatuh Tempo'
+            : 'Deadline'
           : 'Pengingat';
         await self.registration.showNotification(
           `${prefix}: ${t.title}`,

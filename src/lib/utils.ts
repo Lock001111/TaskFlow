@@ -565,7 +565,27 @@ export function playChime(soundEnabled: boolean): void {
   }
 }
 
-export function downloadBlob(blob: Blob, filename: string): void {
+export async function downloadBlob(blob: Blob, filename: string): Promise<void> {
+  const win =
+    typeof window !== 'undefined'
+      ? (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } })
+      : null;
+  const isNative = Boolean(win?.Capacitor?.isNativePlatform?.());
+  if (isNative && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      const file = new File([blob], filename, {
+        type: blob.type || 'application/octet-stream',
+      });
+      const navShare = navigator as Navigator & { canShare?: (data?: ShareData) => boolean };
+      if (!navShare.canShare || navShare.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: filename });
+        return;
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      // Fallback to anchor download below
+    }
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -573,5 +593,5 @@ export function downloadBlob(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Filter, Plus, Trash2, X } from 'lucide-react';
 import {
   MAX_QUICK_CAT_FILTERS,
@@ -32,6 +32,17 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
   const [selectedCat, setSelectedCat] = useState(categories[0]?.name || 'Umum');
   const [selectedSub, setSelectedSub] = useState('');
   const [customLabel, setCustomLabel] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const catObj = categories.find((c) => c.name === selectedCat);
+    if (!catObj) {
+      setSelectedCat(categories[0]?.name || 'Umum');
+      setSelectedSub('');
+    } else if (selectedSub && !(catObj.subcategories || []).includes(selectedSub)) {
+      setSelectedSub('');
+    }
+  }, [open, categories, selectedCat, selectedSub]);
 
   if (!open) return null;
 

@@ -1,0 +1,86 @@
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { SplashScreen } from '@capacitor/splash-screen';
+import { StatusBar, Style } from '@capacitor/status-bar';
+import type { AppView } from '../types/taskflow';
+import { enqueueNativeQuickCapture } from './nativeBridge';
+
+export async function hideNativeSplashScreen(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await SplashScreen.hide({ fadeOutDuration: 200 });
+  } catch {
+    // Ignore on unsupported platforms
+  }
+}
+
+export async function setupNativeStatusBar(darkMode: boolean): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await StatusBar.setOverlaysWebView({ overlay: false });
+    await StatusBar.setStyle({ style: darkMode ? Style.Dark : Style.Dark });
+    await StatusBar.setBackgroundColor({ color: darkMode ? '#0f172a' : '#4f46e5' });
+  } catch {
+    // Ignore if StatusBar plugin unavailable
+  }
+}
+
+export async function setupCapacitorAppListeners(callbacks: {
+  onHardwareBack: () => boolean;
+  onForegroundResume: () => void;
+  onOpenView?: (view: AppView) => void;
+  onOpenQuickSheet?: () => void;
+}): Promise<() => Promise<void>> {
+  if (!Capacitor.isNativePlatform()) {
+    return async () => {};
+  }
+
+  const handles: { remove: () => Promise<void> }[] = [];
+
+  try {
+    const backHandle = await CapacitorApp.addListener('backButton', () => {
+      const handled = callbacks.onHardwareBack();
+      if (!handled) {
+        void CapacitorApp.minimizeApp();
+      }
+    });
+    handles.push(backHandle);
+
+    const stateHandle = await CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) {
+        callbacks.onForegroundResume();
+      }
+    });
+    handles.push(stateHandle);
+
+    const urlHandle = await CapacitorApp.addListener('appUrlOpen', ({ url }) => {
+      if (!url) return;
+      try {
+        const parsed = new URL(url);
+        const viewParam = parsed.searchParams.get('view') as AppView | null;
+        if (viewParam && ['myday', 'tasks', 'calendar', 'history', 'settings'].includes(viewParam)) {
+          callbacks.onOpenView?.(viewParam);
+        }
+        const actionParam = parsed.searchParams.get('action');
+        if (actionParam === 'quick-add') {
+          callbacks.onOpenQuickSheet?.();
+        }
+        const qcText = parsed.searchParams.get('quickcapture') || parsed.searchParams.get('text');
+        if (qcText && qcText.trim()) {
+          enqueueNativeQuickCapture(qcText.trim(), 'deep-link');
+        }
+      } catch {
+        // Ignore malformed deep link URLs
+      }
+    });
+    handles.push(urlHandle);
+  } catch {
+    // Ignore listener errors
+  }
+
+  return async () => {
+    for (const h of handles) {
+      await h.remove().catch(() => {});
+    }
+  };
+}

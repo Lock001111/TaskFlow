@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { Preferences } from '@capacitor/preferences';
 import type { Priority, TaskItem } from '../types/taskflow';
 import { hasValidDeadline, hasValidReminder, parseDueTimestamp, toDateStr, uid } from './utils';
 
@@ -35,18 +37,10 @@ const WIDGET_SNAPSHOT_KEY = 'TaskFlowPro_WidgetSnapshot_v1';
 const QUICK_QUEUE_KEY = 'TaskFlowPro_NativeQuickQueue_v1';
 
 interface CapacitorLikeWindow extends Window {
-  Capacitor?: {
-    isNativePlatform?: () => boolean;
-    Plugins?: {
-      Preferences?: {
-        set?: (opts: { key: string; value: string }) => Promise<void>;
-        remove?: (opts: { key: string }) => Promise<void>;
-      };
-    };
-  };
   AndroidBridge?: {
     updateWidgetSnapshot?: (json: string) => void;
   };
+  __TASKFLOW_PENDING_ANDROID_SHARE__?: string[];
   __TASKFLOW_NATIVE_BRIDGE__?: {
     getSnapshot: () => WidgetFocusSnapshot | null;
     enqueueQuickCapture: (rawText: string, source?: NativeQuickCaptureItem['source']) => void;
@@ -55,8 +49,7 @@ interface CapacitorLikeWindow extends Window {
 
 export function detectAppRuntimeMode(): AppRuntimeMode {
   if (typeof window === 'undefined') return 'pwa-browser';
-  const w = window as CapacitorLikeWindow;
-  if (w.Capacitor?.isNativePlatform?.()) return 'capacitor-native';
+  if (Capacitor.isNativePlatform()) return 'capacitor-native';
   if (
     window.matchMedia?.('(display-mode: standalone)').matches ||
     (window.navigator as { standalone?: boolean }).standalone === true
@@ -147,13 +140,11 @@ export function publishWidgetFocusSnapshot(
   } catch {
     // Optional bridge
   }
-  try {
-    void w.Capacitor?.Plugins?.Preferences?.set?.({
+  if (Capacitor.isNativePlatform()) {
+    void Preferences.set({
       key: WIDGET_SNAPSHOT_KEY,
       value: serialized,
-    });
-  } catch {
-    // Optional Capacitor Preferences plugin
+    }).catch(() => {});
   }
   return snapshot;
 }
@@ -198,6 +189,23 @@ export function enqueueNativeQuickCapture(
 export function consumePendingNativeQuickAdds(): NativeQuickCaptureItem[] {
   if (typeof window === 'undefined') return [];
   const collected: NativeQuickCaptureItem[] = [];
+  const w = window as CapacitorLikeWindow;
+
+  // Drain any cold-launch Android ACTION_SEND payloads buffered before React mounted
+  if (Array.isArray(w.__TASKFLOW_PENDING_ANDROID_SHARE__) && w.__TASKFLOW_PENDING_ANDROID_SHARE__.length > 0) {
+    for (const txt of w.__TASKFLOW_PENDING_ANDROID_SHARE__) {
+      if (typeof txt === 'string' && txt.trim()) {
+        collected.push({
+          id: uid('shr'),
+          rawText: txt.trim().slice(0, 300),
+          receivedAt: new Date().toISOString(),
+          source: 'share-target',
+        });
+      }
+    }
+    w.__TASKFLOW_PENDING_ANDROID_SHARE__ = [];
+  }
+
   try {
     const raw = localStorage.getItem(QUICK_QUEUE_KEY);
     if (raw) {
@@ -231,7 +239,9 @@ export function consumePendingNativeQuickAdds(): NativeQuickCaptureItem[] {
 
   try {
     const params = new URLSearchParams(window.location.search);
-    const qcParam = params.get('quickcapture') || params.get('text') || params.get('title');
+    const isWebShareSheet = params.get('action') === 'share';
+    const qcParam =
+      params.get('quickcapture') || (!isWebShareSheet ? params.get('text') || params.get('title') : null);
     if (qcParam && qcParam.trim()) {
       collected.push({
         id: uid('url'),
@@ -262,20 +272,14 @@ export function clearNativeBridgeData(): void {
     // Ignore storage removal errors
   }
   const w = window as CapacitorLikeWindow;
+  w.__TASKFLOW_PENDING_ANDROID_SHARE__ = [];
   try {
     w.AndroidBridge?.updateWidgetSnapshot?.('');
   } catch {
     // Optional bridge
   }
-  try {
-    const prefs = w.Capacitor?.Plugins?.Preferences;
-    if (prefs?.remove) {
-      void prefs.remove({ key: WIDGET_SNAPSHOT_KEY });
-    } else if (prefs?.set) {
-      void prefs.set({ key: WIDGET_SNAPSHOT_KEY, value: '' });
-    }
-  } catch {
-    // Optional Capacitor Preferences plugin
+  if (Capacitor.isNativePlatform()) {
+    void Preferences.remove({ key: WIDGET_SNAPSHOT_KEY }).catch(() => {});
   }
 }
 

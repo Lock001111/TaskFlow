@@ -16,6 +16,11 @@
   }
 }
 
+.fixed.inset-0,
+.fixed.inset-0 * {
+  overscroll-behavior: contain;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

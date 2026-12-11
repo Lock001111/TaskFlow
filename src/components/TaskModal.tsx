@@ -603,10 +603,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               {editingTask ? 'Edit Tugas' : 'Tambah Tugas Baru'}
             </h2>
             {!editingTask && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {enterFlowActive
-                  ? 'Mode Enter Berurutan aktif: Judul → Deskripsi → Kategori → Subkategori → Simpan'
-                  : 'Mode Enter standar (navigasi berurutan dihentikan untuk sesi ini)'}
+                  ? 'Enter berurutan: Judul → Deskripsi → Kategori → Subkategori → Simpan'
+                  : 'Mode Enter standar'}
               </p>
             )}
           </div>
@@ -646,21 +646,21 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             </div>
 
             <div className="sm:col-span-2">
-              <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
                   Deskripsi / Catatan
                 </label>
                 <div className="flex items-center gap-2">
                   {!editingTask && enterFlowActive && (
-                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400 hidden sm:inline">
-                      Shift+Enter = baris baru · Enter = lanjut
+                    <span className="text-[10.5px] text-slate-400 dark:text-slate-500 hidden sm:inline">
+                      Shift+Enter = baris baru
                     </span>
                   )}
                   <button
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={insertNewlineAtCursor}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 cursor-pointer"
                   >
                     <CornerDownLeft className="w-3 h-3" />
                     Baris Baru
@@ -675,19 +675,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 onChange={(e) => setDescription(e.target.value)}
                 onKeyDown={handleDescKeyDown}
                 onKeyUp={handleDescKeyUp}
-                placeholder={
-                  !editingTask && enterFlowActive
-                    ? 'Detail pekerjaan... (HP: tahan Enter agak lama untuk baris baru; tekan Enter singkat untuk lanjut)'
-                    : 'Detail pekerjaan...'
-                }
+                placeholder="Detail pekerjaan atau catatan tambahan..."
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
               />
             </div>
 
-            <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+            <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+              <div className="min-w-0">
+                <div className="min-h-[24px] flex items-center justify-between gap-1.5 mb-1.5">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 truncate">
                     Grup Kategori
                   </label>
                   {onQuickCreateCategory && (
@@ -699,10 +695,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                         setAddingSubOpen(false);
                         setCatSubFeedback('');
                       }}
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 cursor-pointer"
+                      className="inline-flex items-center gap-0.5 h-6 px-2 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 cursor-pointer shrink-0"
                     >
                       <Plus className="w-3 h-3" />
-                      Kategori
+                      Baru
                     </button>
                   )}
                 </div>
@@ -719,7 +715,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                     }
                   }}
                   onKeyDown={handleCategoryKeyDown}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full h-10 sm:h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                 >
                   {categories.map((c) => (
                     <option key={c.id} value={c.name}>
@@ -729,10 +725,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 </select>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                    Subkategori (Opsional)
+              <div className="min-w-0">
+                <div className="min-h-[24px] flex items-center justify-between gap-1.5 mb-1.5">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 truncate">
+                    Subkategori
                   </label>
                   {onQuickCreateSubcategory && (
                     <button
@@ -743,10 +739,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                         setAddingCatOpen(false);
                         setCatSubFeedback('');
                       }}
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                      className="inline-flex items-center gap-0.5 h-6 px-2 rounded-md bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer shrink-0"
                     >
                       <Plus className="w-3 h-3" />
-                      Sub
+                      Baru
                     </button>
                   )}
                 </div>
@@ -755,7 +751,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                   value={subcategory}
                   onChange={(e) => setSubcategory(e.target.value)}
                   onKeyDown={handleSubcategoryKeyDown}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full h-10 sm:h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                 >
                   <option value="">-- Tanpa Subkategori --</option>
                   {availableSubs.map((s) => (
@@ -766,17 +762,19 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Prioritas
-                </label>
+              <div className="min-w-0">
+                <div className="min-h-[24px] flex items-center justify-between gap-1.5 mb-1.5">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 truncate">
+                    Prioritas
+                  </label>
+                </div>
                 <select
                   value={priority}
                   onChange={(e) => {
                     stopEnterFlow();
                     setPriority(e.target.value as Priority);
                   }}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full h-10 sm:h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                 >
                   <option value="low">Rendah</option>
                   <option value="medium">Sedang</option>
@@ -800,7 +798,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                     Tutup
                   </button>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <input
                     type="text"
                     maxLength={MAX_CATEGORY_LEN}
@@ -814,31 +812,34 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                       }
                     }}
                     placeholder="Contoh: Proyek Klien, Hobi, Rumah..."
-                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                    className="flex-1 h-9 px-3 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                   />
-                  <div className="flex items-center gap-1">
-                    {INLINE_CAT_COLORS.map((col) => (
-                      <button
-                        key={col}
-                        type="button"
-                        onClick={() => setNewCatColor(col)}
-                        aria-label={`Pilih warna ${col}`}
-                        className={`w-5 h-5 rounded-full border-2 cursor-pointer transition-transform ${
-                          newCatColor === col
-                            ? 'border-slate-900 dark:border-white scale-110'
-                            : 'border-transparent'
-                        }`}
-                        style={{ backgroundColor: col }}
-                      />
-                    ))}
-                  </div>
                   <button
                     type="button"
                     onClick={handleSaveInlineCategory}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[34px]"
+                    className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shrink-0"
                   >
                     Simpan Kategori
                   </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+                    Warna:
+                  </span>
+                  {INLINE_CAT_COLORS.map((col) => (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() => setNewCatColor(col)}
+                      aria-label={`Pilih warna ${col}`}
+                      className={`w-5 h-5 rounded-full border-2 cursor-pointer transition-transform ${
+                        newCatColor === col
+                          ? 'border-slate-900 dark:border-white scale-110'
+                          : 'border-transparent'
+                      }`}
+                      style={{ backgroundColor: col }}
+                    />
+                  ))}
                 </div>
               </div>
             )}
@@ -857,7 +858,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                     Tutup
                   </button>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <input
                     type="text"
                     maxLength={MAX_CATEGORY_LEN}
@@ -871,12 +872,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                       }
                     }}
                     placeholder={`Nama subkategori baru dalam ${category}...`}
-                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                    className="flex-1 h-9 px-3 rounded-lg border border-emerald-200 dark:border-emerald-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                   <button
                     type="button"
                     onClick={handleSaveInlineSubcategory}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer min-h-[34px]"
+                    className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shrink-0"
                   >
                     Simpan Subkategori
                   </button>
@@ -966,7 +967,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 {hasDeadline ? (
                   <>
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
                         Tanggal Deadline *
                       </label>
                       <input
@@ -976,12 +977,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                           stopEnterFlow();
                           setDueDate(e.target.value);
                         }}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                        className="w-full h-10 sm:h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
                         Jam Deadline
                       </label>
                       <input
@@ -991,14 +992,14 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                           stopEnterFlow();
                           setDueTime(e.target.value);
                         }}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                        className="w-full h-10 sm:h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                       />
                     </div>
                   </>
                 ) : (
                   <>
                     <div>
-                      <label className="block text-xs font-bold text-teal-700 dark:text-teal-300 mb-1">
+                      <label className="block text-xs font-bold text-teal-700 dark:text-teal-300 mb-1.5">
                         Tanggal Reminder *
                       </label>
                       <input
@@ -1008,12 +1009,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                           stopEnterFlow();
                           setReminderDate(e.target.value);
                         }}
-                        className="w-full px-3 py-2 rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50/40 dark:bg-teal-950/20 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+                        className="w-full h-10 sm:h-9 px-3 rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50/40 dark:bg-teal-950/20 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold text-teal-700 dark:text-teal-300 mb-1">
+                      <label className="block text-xs font-bold text-teal-700 dark:text-teal-300 mb-1.5">
                         Jam Reminder
                       </label>
                       <input
@@ -1023,14 +1024,14 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                           stopEnterFlow();
                           setReminderTime(e.target.value);
                         }}
-                        className="w-full px-3 py-2 rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50/40 dark:bg-teal-950/20 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+                        className="w-full h-10 sm:h-9 px-3 rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50/40 dark:bg-teal-950/20 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
                       />
                     </div>
                   </>
                 )}
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                <div className={recurrence === 'custom' ? '' : 'sm:col-span-2'}>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
                     Pengulangan
                   </label>
                   <select
@@ -1039,7 +1040,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                       stopEnterFlow();
                       setRecurrence(e.target.value as RecurrenceType);
                     }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                    className="w-full h-10 sm:h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                   >
                     <option value="none">Sekali</option>
                     <option value="daily">Harian</option>
@@ -1052,11 +1053,13 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
                 {recurrence === 'custom' && (
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
                       Interval Kustom
                     </label>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs text-slate-500 dark:text-slate-400">Tiap</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                        Tiap
+                      </span>
                       <input
                         type="number"
                         min={1}
@@ -1066,7 +1069,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                           stopEnterFlow();
                           setCustomVal(Number(e.target.value) || 1);
                         }}
-                        className="w-20 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
+                        className="w-20 h-10 sm:h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
                       />
                       <select
                         value={customUnit}
@@ -1074,7 +1077,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                           stopEnterFlow();
                           setCustomUnit(e.target.value as CustomIntervalUnit);
                         }}
-                        className="flex-1 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
+                        className="flex-1 h-10 sm:h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
                       >
                         <option value="days">Hari</option>
                         <option value="weeks">Minggu</option>
@@ -1108,15 +1111,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                   </div>
                 )}
 
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
+                <div className="sm:col-span-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">
                     Pengaturan Pengingat & Notifikasi Push
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {visibleTemplates.map((tpl) => (
                       <label
                         key={tpl.id}
-                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer"
+                        className="flex items-center gap-2 px-2.5 py-1.5 min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer"
                       >
                         <input
                           type="checkbox"
@@ -1125,15 +1128,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                             stopEnterFlow();
                             toggleNotifyOffset(tpl.key);
                           }}
-                          className="rounded border-slate-300 text-indigo-600"
+                          className="rounded border-slate-300 text-indigo-600 shrink-0"
                         />
                         <span className="truncate">{tpl.label}</span>
                       </label>
                     ))}
                   </div>
 
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 w-full sm:w-auto">
+                  <div className="mt-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 w-full sm:w-auto shrink-0">
                       Kustom:
                     </span>
                     <input
@@ -1142,12 +1145,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                       value={customNotifVal}
                       onChange={(e) => setCustomNotifVal(e.target.value)}
                       placeholder="Angka"
-                      className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 min-h-[38px] sm:min-h-[34px]"
+                      className="w-20 h-10 sm:h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
                     />
                     <select
                       value={customNotifUnit}
                       onChange={(e) => setCustomNotifUnit(e.target.value as 'days' | 'hours')}
-                      className="flex-1 sm:flex-initial px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 min-h-[38px] sm:min-h-[34px]"
+                      className="flex-1 sm:flex-initial h-10 sm:h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
                     >
                       <option value="days">Hari Sebelum</option>
                       <option value="hours">Jam Sebelum</option>
@@ -1155,9 +1158,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                     <button
                       type="button"
                       onClick={handleAddCustomNotif}
-                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[38px] sm:min-h-[34px]"
+                      className="inline-flex items-center justify-center gap-1 h-10 sm:h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shrink-0"
                     >
-                      + Tambah
+                      <Plus className="w-3.5 h-3.5" />
+                      Tambah
                     </button>
                   </div>
 
@@ -1187,11 +1191,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             )}
 
             {/* Hashtags (#tag) Manager */}
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-2 pt-3 border-t border-slate-100 dark:border-slate-800">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
                 Hashtag Pelacakan Lintas Kategori ({tags.length}/{MAX_TAGS})
               </label>
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
                 <div className="relative flex-1">
                   <Hash className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
@@ -1205,13 +1209,13 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                       }
                     }}
                     placeholder="Ketik hashtag (mis. proyekA, pergi) lalu Enter..."
-                    className="w-full pl-7 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
+                    className="w-full h-10 sm:h-9 pl-7 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={() => handleAddTag()}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shrink-0 min-h-[38px] sm:min-h-[34px]"
+                  className="inline-flex items-center justify-center gap-1 h-10 sm:h-9 min-w-[92px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Tag
@@ -1260,11 +1264,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             </div>
 
             {/* Subtasks */}
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-2 pt-3 border-t border-slate-100 dark:border-slate-800">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
                 Daftar Subtask ({subtasks.length}/{MAX_SUBTASKS})
               </label>
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
                 <input
                   type="text"
                   value={subInput}
@@ -1276,12 +1280,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                     }
                   }}
                   placeholder="Ketik subtask lalu Enter..."
-                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
+                  className="flex-1 h-10 sm:h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100"
                 />
                 <button
                   type="button"
                   onClick={handleAddSubtask}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shrink-0 min-h-[38px] sm:min-h-[34px]"
+                  className="inline-flex items-center justify-center gap-1 h-10 sm:h-9 min-w-[92px] px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Tambah
@@ -1349,14 +1353,14 @@ export const TaskModal: React.FC<TaskModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-h-[40px]"
+            className="inline-flex items-center justify-center min-w-[100px] h-10 px-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
           >
             Batal
           </button>
           <button
             ref={submitBtnRef}
             type="submit"
-            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-400 text-white text-xs font-semibold cursor-pointer min-h-[40px]"
+            className="inline-flex items-center justify-center min-w-[120px] h-10 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-400 text-white text-xs font-semibold cursor-pointer"
           >
             Simpan Tugas
           </button>

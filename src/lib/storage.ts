@@ -399,6 +399,8 @@ export function sanitizeWorkspaceSettings(
     floatingBarEnabled: s.floatingBarEnabled !== false,
     floatingBarActions: (() => {
       const validIds = new Set(ALL_FLOATING_BAR_ACTIONS.map((a) => a.id));
+      const hasQuickFilterIds =
+        Array.isArray(s.floatingBarQuickFilterIds) && s.floatingBarQuickFilterIds.length > 0;
       if (!Array.isArray(s.floatingBarActions)) return [...DEFAULT_FLOATING_BAR_ACTIONS];
       const cleaned: FloatingBarActionId[] = [];
       for (const item of s.floatingBarActions.slice(0, 20)) {
@@ -406,6 +408,7 @@ export function sanitizeWorkspaceSettings(
           cleaned.push(item as FloatingBarActionId);
         }
       }
+      if (cleaned.length === 0 && hasQuickFilterIds) return [];
       return cleaned.length > 0 ? cleaned : [...DEFAULT_FLOATING_BAR_ACTIONS];
     })(),
     floatingBarQuickFilterIds: Array.isArray(s.floatingBarQuickFilterIds)
@@ -447,6 +450,13 @@ export function sanitizeWorkspaceSettings(
     autoBackupWriteLocal: s.autoBackupWriteLocal !== false,
     lastAutoBackupAt: typeof s.lastAutoBackupAt === 'string' ? s.lastAutoBackupAt.slice(0, 40) : null,
     backupFolderName: typeof s.backupFolderName === 'string' ? s.backupFolderName.slice(0, 120) : '',
+    autoSnapshotEnabled: Boolean(s.autoSnapshotEnabled),
+    autoSnapshotIntervalMinutes:
+      typeof s.autoSnapshotIntervalMinutes === 'number' && s.autoSnapshotIntervalMinutes > 0
+        ? Math.max(5, Math.min(43200, Math.round(s.autoSnapshotIntervalMinutes)))
+        : 1440,
+    lastAutoSnapshotAt:
+      typeof s.lastAutoSnapshotAt === 'string' ? s.lastAutoSnapshotAt.slice(0, 40) : null,
     pinnedHeaders: {
       myday: Boolean(s.pinnedHeaders?.myday),
       tasks: Boolean(s.pinnedHeaders?.tasks),
@@ -632,6 +642,9 @@ export function createDefaultSettings(): WorkspaceSettings {
     autoBackupWriteLocal: true,
     lastAutoBackupAt: null,
     backupFolderName: '',
+    autoSnapshotEnabled: false,
+    autoSnapshotIntervalMinutes: 1440,
+    lastAutoSnapshotAt: null,
     pinnedHeaders: { myday: false, tasks: false, calendar: false, history: false, settings: false },
   };
 }
