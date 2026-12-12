@@ -5,6 +5,9 @@ on:
     branches: ['main', 'master']
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
@@ -53,17 +56,18 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          NEXT_VERSION_CODE=$((121 + ${{ github.run_number }}))
+          APP_VER=$(node -p "require('../package.json').version")
+          NEXT_VERSION_CODE=$((122 + ${{ github.run_number }}))
           mkdir -p build-apk-out
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
             export ANDROID_KEYSTORE_PATH="$(pwd)/app/release.keystore"
-            ./gradlew assembleRelease -PVERSION_CODE="$NEXT_VERSION_CODE" --no-daemon --stacktrace
-            cp app/build/outputs/apk/release/app-release.apk build-apk-out/TaskFlowPro-signed.apk
+            ./gradlew assembleRelease -PVERSION_CODE="$NEXT_VERSION_CODE" -PVERSION_NAME="$APP_VER" --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk "build-apk-out/TaskFlowPro-v${APP_VER}-signed.apk"
             rm -f app/release.keystore
           else
-            ./gradlew assembleDebug -PVERSION_CODE="$NEXT_VERSION_CODE" --no-daemon --stacktrace
-            cp app/build/outputs/apk/debug/app-debug.apk build-apk-out/TaskFlowPro-debug.apk
+            ./gradlew assembleDebug -PVERSION_CODE="$NEXT_VERSION_CODE" -PVERSION_NAME="$APP_VER" --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk "build-apk-out/TaskFlowPro-v${APP_VER}-debug.apk"
           fi
 
       - name: Upload APK artifact
@@ -72,3 +76,21 @@ jobs:
           name: TaskFlowPro-android-apk
           path: android/build-apk-out/*.apk
           retention-days: 30
+
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APP_VER=$(node -p "require('./package.json').version")
+          TAG="v${APP_VER}"
+          APK_PATH=$(ls android/build-apk-out/*.apk | head -n 1)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if echo "$APK_PATH" | grep -q "signed.apk"; then
+              gh release delete-asset "$TAG" "TaskFlowPro-${TAG}-debug.apk" --yes >/dev/null 2>&1 || true
+            fi
+            gh release upload "$TAG" "$APK_PATH" --clobber
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --title "TaskFlow Pro ${TAG}" \
+              --notes "Build Android APK otomatis untuk TaskFlow Pro ${TAG} (build #${{ github.run_number }})."
+          fi

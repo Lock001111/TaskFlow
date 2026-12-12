@@ -31,6 +31,14 @@ const config: CapacitorConfig = {
       style: 'DARK',
       backgroundColor: '#4f46e5',
     },
+    SocialLogin: {
+      providers: {
+        google: true,
+        facebook: false,
+        apple: false,
+        twitter: false,
+      },
+    },
   },
 };
 

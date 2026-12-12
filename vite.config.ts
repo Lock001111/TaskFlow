@@ -7,8 +7,15 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   const basePath = process.env.VITE_BASE_PATH || '/';
+  const pkg = JSON.parse(
+    fs.readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8')
+  ) as {version?: string};
+  const appVersion = process.env.VITE_APP_VERSION?.trim() || pkg.version || '1.2.2';
   return {
     base: basePath,
+    define: {
+      'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),

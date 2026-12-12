@@ -1,8 +1,11 @@
+import { Capacitor } from '@capacitor/core';
+import { SocialLogin } from '@capgo/capacitor-social-login';
 import { getApps, initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
@@ -119,17 +122,91 @@ export function subscribeAuthState(
   });
 }
 
+function formatNativeGoogleAuthError(error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes('USER_CANCELLED') || message.toLowerCase().includes('cancelled by user')) {
+    return new Error('Login Google dibatalkan.');
+  }
+  if (message.includes('28444') || message.includes('Developer console')) {
+    return new Error(
+      'Konfigurasi OAuth Android belum terdaftar di Firebase/Google Cloud Console (SHA-1 & package com.taskflowpro.app). Detail: ' +
+        message
+    );
+  }
+  return error instanceof Error ? error : new Error(message);
+}
+
 export async function googleSignIn(): Promise<{ user: User; accessToken: string | null }> {
   try {
     isSigningIn = true;
+    if (Capacitor.isNativePlatform()) {
+      await SocialLogin.initialize({
+        google: {
+          webClientId: firebaseOAuthConfig.oAuthClientId,
+          mode: 'online',
+          skipAuthOnlyAuthorizationAfterSignIn: true,
+        },
+      });
+      const response = await SocialLogin.login({
+        provider: 'google',
+        options: {
+          style: 'standard',
+        },
+      });
+      if (response.result.responseType !== 'online' || !response.result.idToken) {
+        throw new Error('Token ID Google tidak diterima dari perangkat Android.');
+      }
+      const credential = GoogleAuthProvider.credential(response.result.idToken);
+      const firebaseResult = await signInWithCredential(auth, credential);
+      return { user: firebaseResult.user, accessToken: cachedAccessToken };
+    }
+
     const result = await signInWithPopup(auth, cloudSyncProvider);
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (error) {
+    if (Capacitor.isNativePlatform()) {
+      throw formatNativeGoogleAuthError(error);
+    }
+    throw error;
   } finally {
     isSigningIn = false;
   }
 }
 
 export async function connectGoogleCalendar(): Promise<{ user: User; accessToken: string }> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await SocialLogin.initialize({
+        google: {
+          webClientId: firebaseOAuthConfig.oAuthClientId,
+          mode: 'online',
+          skipAuthOnlyAuthorizationAfterSignIn: false,
+        },
+      });
+      const response = await SocialLogin.login({
+        provider: 'google',
+        options: {
+          scopes: GOOGLE_CALENDAR_SCOPES,
+          forceRefreshToken: true,
+          style: 'standard',
+        },
+      });
+      if (response.result.responseType !== 'online' || !response.result.accessToken?.token) {
+        throw new Error('Gagal mendapatkan token akses Google Calendar dari autentikasi Google.');
+      }
+      const accessToken = response.result.accessToken.token;
+      cachedAccessToken = accessToken;
+
+      const fallbackUser = {
+        email: response.result.profile?.email || auth.currentUser?.email || null,
+        displayName: response.result.profile?.name || auth.currentUser?.displayName || null,
+      } as unknown as User;
+      return { user: fallbackUser, accessToken };
+    } catch (error) {
+      throw formatNativeGoogleAuthError(error);
+    }
+  }
+
   const result = await signInWithPopup(calendarAuth, calendarProvider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (!credential?.accessToken) {
@@ -149,5 +226,19 @@ export function clearCalendarAccessToken(): void {
 
 export async function googleSignOut(): Promise<void> {
   cachedAccessToken = null;
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await SocialLogin.initialize({
+        google: {
+          webClientId: firebaseOAuthConfig.oAuthClientId,
+          mode: 'online',
+          skipAuthOnlyAuthorizationAfterSignIn: true,
+        },
+      });
+      await SocialLogin.logout({ provider: 'google' });
+    } catch {
+      // Ignore native logout errors if no native session is active
+    }
+  }
   await Promise.allSettled([signOut(auth), signOut(calendarAuth)]);
 }
