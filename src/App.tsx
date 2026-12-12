@@ -7312,7 +7312,13 @@ export default function App() {
             <div className="min-w-0 flex-1">
               <div className="font-bold text-slate-900 dark:text-slate-100">{t.title}</div>
               {t.msg && (
-                <div className="text-slate-500 dark:text-slate-400 mt-0.5 truncate">{t.msg}</div>
+                <div
+                  className={`text-slate-500 dark:text-slate-400 mt-0.5 ${
+                    t.type === 'danger' || t.type === 'warning' ? 'break-words' : 'truncate'
+                  }`}
+                >
+                  {t.msg}
+                </div>
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
