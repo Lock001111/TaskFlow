@@ -38,18 +38,37 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Build web bundle & sync Capacitor Android
+        env:
+          CAPACITOR_SERVER_URL: ${{ vars.CAPACITOR_SERVER_URL }}
         run: npm run android:sync
 
       - name: Grant gradlew execute permission
         run: chmod +x android/gradlew
 
-      - name: Build Debug APK
+      - name: Build APK (Signed Release if Keystore Secret set, else Debug)
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          NEXT_VERSION_CODE=$((121 + ${{ github.run_number }}))
+          mkdir -p build-apk-out
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            export ANDROID_KEYSTORE_PATH="$(pwd)/app/release.keystore"
+            ./gradlew assembleRelease -PVERSION_CODE="$NEXT_VERSION_CODE" --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk build-apk-out/TaskFlowPro-signed.apk
+            rm -f app/release.keystore
+          else
+            ./gradlew assembleDebug -PVERSION_CODE="$NEXT_VERSION_CODE" --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk build-apk-out/TaskFlowPro-debug.apk
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6
         with:
-          name: TaskFlowPro-android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: TaskFlowPro-android-apk
+          path: android/build-apk-out/*.apk
           retention-days: 30
