@@ -23,7 +23,9 @@ export interface WidgetFocusSnapshot {
   todayActiveCount: number;
   overdueCount: number;
   inboxPendingCount: number;
+  activeCount: number;
   topTasks: WidgetFocusTaskItem[];
+  activeTasks: WidgetFocusTaskItem[];
 }
 
 export interface NativeQuickCaptureItem {
@@ -86,16 +88,7 @@ export function buildWidgetFocusSnapshot(
     low: 3,
   };
 
-  const mergedMap = new Map<string, TaskItem>();
-  [...overdue, ...todayActive].forEach((t) => mergedMap.set(t.id, t));
-  const sorted = Array.from(mergedMap.values()).sort((a, b) => {
-    const aOver = hasValidDeadline(a) && (parseDueTimestamp(a) ?? Infinity) < nowMs ? 0 : 1;
-    const bOver = hasValidDeadline(b) && (parseDueTimestamp(b) ?? Infinity) < nowMs ? 0 : 1;
-    if (aOver !== bOver) return aOver - bOver;
-    return (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2);
-  });
-
-  const topTasks: WidgetFocusTaskItem[] = sorted.slice(0, 5).map((t) => {
+  const toWidgetItem = (t: TaskItem): WidgetFocusTaskItem => {
     const isDl = hasValidDeadline(t);
     const dueMs = parseDueTimestamp(t);
     return {
@@ -108,7 +101,37 @@ export function buildWidgetFocusSnapshot(
       scheduleTime: isDl ? t.dueTime : t.hasReminder ? t.reminderTime || null : null,
       isOverdue: Boolean(isDl && dueMs !== null && dueMs < nowMs),
     };
+  };
+
+  const mergedMap = new Map<string, TaskItem>();
+  [...overdue, ...todayActive].forEach((t) => mergedMap.set(t.id, t));
+  const sortedFocus = Array.from(mergedMap.values()).sort((a, b) => {
+    const aOver = hasValidDeadline(a) && (parseDueTimestamp(a) ?? Infinity) < nowMs ? 0 : 1;
+    const bOver = hasValidDeadline(b) && (parseDueTimestamp(b) ?? Infinity) < nowMs ? 0 : 1;
+    if (aOver !== bOver) return aOver - bOver;
+    return (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2);
   });
+
+  const sortedAllActive = [...active].sort((a, b) => {
+    const aDue = hasValidDeadline(a)
+      ? parseDueTimestamp(a) ?? Infinity
+      : hasValidReminder(a) && a.reminderDate
+      ? new Date(`${a.reminderDate}T${a.reminderTime || '23:59'}:00`).getTime()
+      : Infinity;
+    const bDue = hasValidDeadline(b)
+      ? parseDueTimestamp(b) ?? Infinity
+      : hasValidReminder(b) && b.reminderDate
+      ? new Date(`${b.reminderDate}T${b.reminderTime || '23:59'}:00`).getTime()
+      : Infinity;
+    const aOver = hasValidDeadline(a) && aDue < nowMs ? 0 : 1;
+    const bOver = hasValidDeadline(b) && bDue < nowMs ? 0 : 1;
+    if (aOver !== bOver) return aOver - bOver;
+    if (aDue !== bDue) return aDue - bDue;
+    return (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2);
+  });
+
+  const topTasks: WidgetFocusTaskItem[] = sortedFocus.slice(0, 8).map(toWidgetItem);
+  const activeTasks: WidgetFocusTaskItem[] = sortedAllActive.slice(0, 12).map(toWidgetItem);
 
   return {
     version: 1,
@@ -117,7 +140,9 @@ export function buildWidgetFocusSnapshot(
     todayActiveCount: todayActive.length,
     overdueCount: overdue.length,
     inboxPendingCount: inboxPending.length,
+    activeCount: active.length,
     topTasks,
+    activeTasks,
   };
 }
 

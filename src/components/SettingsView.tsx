@@ -430,8 +430,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </h3>
                       <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                         {runtimeMode === 'capacitor-native'
-                          ? 'Aplikasi berjalan di mode Android Hybrid (Capacitor). Alarm pengingat terjadwal langsung ke sistem Android dan snapshot widget tersinkron.'
-                          : 'Bridge snapshot fokus harian & antrean quick-capture sudah aktif untuk integrasi aplikasi Android Hybrid.'}
+                          ? 'Aplikasi berjalan di mode Android Hybrid (Capacitor). Tersedia 3 pilihan Widget Layar Utama (Daftar Tugas, Fokus Ringkas, & Catat Cepat) dengan opsi filter, tema terang/gelap, dan tombol + Catat Cepat.'
+                          : 'Bridge snapshot fokus harian & antrean quick-capture sudah aktif untuk 3 pilihan Widget Android (Daftar Tugas, Fokus Ringkas, & Catat Cepat).'}
                       </p>
                     </div>
                     <span className="px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
@@ -680,10 +680,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div>
                     <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                       <Tag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                      Filter Kategori Cepat ({(settings.quickCategoryFilters || []).filter((q) => q.enabled).length} aktif)
+                      Preset Tombol Filter Cepat ({(settings.quickCategoryFilters || []).filter((q) => q.enabled).length} aktif)
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Tombol kustom di Daftar Tugas untuk langsung memunculkan kategori/subkategori pilihan.
+                      Tombol kustom satu-klik untuk memfilter kombinasi kategori, status, prioritas, hashtag, periode, inbox, sorting, atau tampilan.
                     </p>
                   </div>
                   <button
@@ -692,7 +692,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
                   >
                     <Tag className="w-3.5 h-3.5" />
-                    Atur Filter Cepat
+                    Atur Preset Filter
                   </button>
                 </div>
               )}
@@ -850,13 +850,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       {activeQuickFilters.length > 0 && (
                         <div className="space-y-1.5 pt-2 border-t border-slate-200/80 dark:border-slate-700/70">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                            Tombol Filter Kategori Cepat di Toolbar Melayang ({fbQuickFilterIds.filter((id) => activeQuickFilters.some((q) => q.id === id)).length} dipilih)
+                            Tombol Preset Filter Cepat di Toolbar Melayang ({fbQuickFilterIds.filter((id) => activeQuickFilters.some((q) => q.id === id)).length} dipilih)
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                             {activeQuickFilters.map((qf) => {
                               const checked = fbQuickFilterIds.includes(qf.id);
                               const qColor =
-                                settings.categories.find((c) => c.name === qf.category)?.color ||
+                                qf.color ||
+                                settings.categories.find((c) => c.name.toLowerCase() === qf.category?.toLowerCase())?.color ||
                                 '#10b981';
                               return (
                                 <button

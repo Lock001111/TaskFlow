@@ -68,11 +68,29 @@ export const ALL_FLOATING_BAR_ACTIONS: { id: FloatingBarActionId; label: string;
   { id: 'scrollTop', label: 'Gulir ke Atas', shortLabel: 'Ke Atas' },
 ];
 
+export type TaskGroupByMode =
+  | 'category_sub'
+  | 'category'
+  | 'priority'
+  | 'deadline'
+  | 'tag'
+  | 'recurrence'
+  | 'none';
+
 export interface QuickCategoryFilterItem {
   id: string;
   label: string;
-  category: string;
+  category?: string;
   subcategory?: string;
+  status?: string;
+  priority?: string;
+  tag?: string;
+  period?: 'all' | RecurrenceType;
+  needsDetails?: boolean;
+  sortBy?: string;
+  groupBy?: TaskGroupByMode;
+  viewMode?: TaskViewMode;
+  color?: string;
   enabled: boolean;
   order: number;
 }

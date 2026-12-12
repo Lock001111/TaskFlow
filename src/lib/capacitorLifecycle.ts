@@ -30,12 +30,46 @@ export async function setupCapacitorAppListeners(callbacks: {
   onForegroundResume: () => void;
   onOpenView?: (view: AppView) => void;
   onOpenQuickSheet?: () => void;
+  onOpenTaskId?: (taskId: string) => void;
 }): Promise<() => Promise<void>> {
   if (!Capacitor.isNativePlatform()) {
     return async () => {};
   }
 
   const handles: { remove: () => Promise<void> }[] = [];
+  let lastHandledUrl = '';
+  let lastHandledAt = 0;
+
+  const processDeepLinkUrl = (url: string | undefined | null) => {
+    if (!url) return;
+    const now = Date.now();
+    if (url === lastHandledUrl && now - lastHandledAt < 1500) {
+      return;
+    }
+    lastHandledUrl = url;
+    lastHandledAt = now;
+    try {
+      const parsed = new URL(url);
+      const viewParam = parsed.searchParams.get('view') as AppView | null;
+      if (viewParam && ['myday', 'tasks', 'calendar', 'history', 'settings'].includes(viewParam)) {
+        callbacks.onOpenView?.(viewParam);
+      }
+      const taskIdParam = parsed.searchParams.get('taskId');
+      if (taskIdParam && taskIdParam.trim()) {
+        callbacks.onOpenTaskId?.(taskIdParam.trim());
+      }
+      const actionParam = parsed.searchParams.get('action');
+      if (actionParam === 'quick-add') {
+        callbacks.onOpenQuickSheet?.();
+      }
+      const qcText = parsed.searchParams.get('quickcapture') || parsed.searchParams.get('text');
+      if (qcText && qcText.trim()) {
+        enqueueNativeQuickCapture(qcText.trim(), 'deep-link');
+      }
+    } catch {
+      // Ignore malformed deep link URLs
+    }
+  };
 
   try {
     const backHandle = await CapacitorApp.addListener('backButton', () => {
@@ -54,26 +88,17 @@ export async function setupCapacitorAppListeners(callbacks: {
     handles.push(stateHandle);
 
     const urlHandle = await CapacitorApp.addListener('appUrlOpen', ({ url }) => {
-      if (!url) return;
-      try {
-        const parsed = new URL(url);
-        const viewParam = parsed.searchParams.get('view') as AppView | null;
-        if (viewParam && ['myday', 'tasks', 'calendar', 'history', 'settings'].includes(viewParam)) {
-          callbacks.onOpenView?.(viewParam);
-        }
-        const actionParam = parsed.searchParams.get('action');
-        if (actionParam === 'quick-add') {
-          callbacks.onOpenQuickSheet?.();
-        }
-        const qcText = parsed.searchParams.get('quickcapture') || parsed.searchParams.get('text');
-        if (qcText && qcText.trim()) {
-          enqueueNativeQuickCapture(qcText.trim(), 'deep-link');
-        }
-      } catch {
-        // Ignore malformed deep link URLs
-      }
+      processDeepLinkUrl(url);
     });
     handles.push(urlHandle);
+
+    void CapacitorApp.getLaunchUrl()
+      .then((res) => {
+        if (res?.url) {
+          processDeepLinkUrl(res.url);
+        }
+      })
+      .catch(() => {});
   } catch {
     // Ignore listener errors
   }

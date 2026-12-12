@@ -10,13 +10,32 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  disableNetwork,
+  doc,
+  enableNetwork,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import firebaseOAuthConfig from '../../firebase-oauth-config.json';
 
 export const app = getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(firebaseConfig);
 const dbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
-export const db = dbId ? getFirestore(app, dbId) : getFirestore(app);
+
+function createFirestoreDb() {
+  const settings = Capacitor.isNativePlatform()
+    ? { experimentalForceLongPolling: true }
+    : { experimentalAutoDetectLongPolling: true };
+  try {
+    return dbId ? initializeFirestore(app, settings, dbId) : initializeFirestore(app, settings);
+  } catch {
+    return dbId ? getFirestore(app, dbId) : getFirestore(app);
+  }
+}
+
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 
 // Secondary Firebase Auth instance dedicated to Google Calendar OAuth (gen-lang-client-0022699839)
@@ -107,6 +126,32 @@ export async function testFirestoreConnection(): Promise<boolean> {
     }
     return true;
   }
+}
+
+let refreshConnectionPromise: Promise<void> | null = null;
+
+export async function refreshFirestoreConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
+  if (refreshConnectionPromise) {
+    return refreshConnectionPromise;
+  }
+  refreshConnectionPromise = (async () => {
+    try {
+      await disableNetwork(db);
+    } catch {
+      // Ignore disableNetwork errors
+    }
+    try {
+      await enableNetwork(db);
+    } catch {
+      // Ignore enableNetwork errors
+    }
+  })().finally(() => {
+    refreshConnectionPromise = null;
+  });
+  return refreshConnectionPromise;
 }
 
 export function subscribeAuthState(

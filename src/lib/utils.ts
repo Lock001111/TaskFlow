@@ -6,6 +6,7 @@ import {
   type NotificationTemplate,
   type Priority,
   type RecurrenceType,
+  type TaskGroupByMode,
   type TaskItem,
 } from '../types/taskflow';
 
@@ -59,14 +60,7 @@ export function isSafeHttpUrl(raw: unknown): raw is string {
   }
 }
 
-export type TaskGroupByMode =
-  | 'category_sub'
-  | 'category'
-  | 'priority'
-  | 'deadline'
-  | 'tag'
-  | 'recurrence'
-  | 'none';
+export type { TaskGroupByMode };
 
 export interface CategorySubgroup<T extends { category?: string; subcategory?: string }> {
   key: string;

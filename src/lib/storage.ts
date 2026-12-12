@@ -27,6 +27,8 @@ import {
   type QuickCategoryFilterItem,
   type QuickPresetItem,
   type RecurrenceType,
+  type TaskDensity,
+  type TaskGroupByMode,
   type TaskItem,
   type TaskTemplate,
   type TrashedTaskItem,
@@ -394,7 +396,7 @@ export function sanitizeWorkspaceSettings(
       typeof s.autoArchiveDays === 'number' && !Number.isNaN(s.autoArchiveDays)
         ? Math.max(0, Math.min(3650, Math.round(s.autoArchiveDays)))
         : 180,
-    defaultTaskDensity: s.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
+    defaultTaskDensity: s.defaultTaskDensity === 'normal' ? 'normal' : 'compact',
     defaultTaskViewMode: s.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
     floatingBarEnabled: s.floatingBarEnabled !== false,
     floatingBarActions: (() => {
@@ -427,15 +429,28 @@ export function sanitizeWorkspaceSettings(
           .slice(0, MAX_QUICK_CAT_FILTERS)
           .map((item, idx): QuickCategoryFilterItem | null => {
             if (!item || typeof item !== 'object') return null;
-            const cat = String(item.category || '').trim().slice(0, MAX_CATEGORY_LEN);
-            if (!cat) return null;
-            const sub = String(item.subcategory || '').trim().slice(0, MAX_CATEGORY_LEN);
-            const fallbackLabel = sub ? `${cat} / ${sub}` : cat;
+            const raw = item as unknown as Record<string, unknown>;
+            const cat = typeof raw.category === 'string' ? raw.category.trim().slice(0, MAX_CATEGORY_LEN) : '';
+            const sub = typeof raw.subcategory === 'string' ? raw.subcategory.trim().slice(0, MAX_CATEGORY_LEN) : '';
+            const rawLabel = typeof raw.label === 'string' ? raw.label.trim().slice(0, 80) : '';
+            if (!rawLabel && !cat && !sub && !raw.status && !raw.priority && !raw.tag) return null;
+            const fallbackLabel = rawLabel || (sub ? `${cat || 'Semua'} · ${sub}` : cat || 'Filter');
             return {
               id: sanitizeId(item.id, 'qcf'),
-              label: (String(item.label || '').trim().slice(0, 80) || fallbackLabel),
-              category: cat,
+              label: fallbackLabel.slice(0, 80),
+              ...(cat ? { category: cat } : {}),
               ...(sub ? { subcategory: sub } : {}),
+              ...(typeof raw.status === 'string' && raw.status ? { status: raw.status.slice(0, 40) } : {}),
+              ...(typeof raw.priority === 'string' && raw.priority ? { priority: raw.priority.slice(0, 20) } : {}),
+              ...(typeof raw.tag === 'string' && raw.tag ? { tag: raw.tag.slice(0, 40) } : {}),
+              ...(typeof raw.period === 'string' && raw.period ? { period: raw.period as 'all' | RecurrenceType } : {}),
+              ...(typeof raw.needsDetails === 'boolean' ? { needsDetails: raw.needsDetails } : {}),
+              ...(typeof raw.sortBy === 'string' && raw.sortBy ? { sortBy: raw.sortBy.slice(0, 40) } : {}),
+              ...(typeof raw.groupBy === 'string' && raw.groupBy ? { groupBy: raw.groupBy as TaskGroupByMode } : {}),
+              ...(typeof raw.viewMode === 'string' && (raw.viewMode === 'list' || raw.viewMode === 'kanban')
+                ? { viewMode: raw.viewMode }
+                : {}),
+              ...(typeof raw.color === 'string' && raw.color ? { color: raw.color.slice(0, 24) } : {}),
               enabled: item.enabled !== false,
               order: typeof item.order === 'number' ? item.order : idx,
             };
@@ -630,7 +645,7 @@ export function createDefaultSettings(): WorkspaceSettings {
     categoryCalendarMap: {},
     twoWayCalendarSync: true,
     autoArchiveDays: 180,
-    defaultTaskDensity: 'normal',
+    defaultTaskDensity: 'compact',
     defaultTaskViewMode: 'list',
     floatingBarEnabled: true,
     floatingBarActions: [...DEFAULT_FLOATING_BAR_ACTIONS],

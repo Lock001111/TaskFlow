@@ -6,6 +6,7 @@ import {
   ArrowUpDown,
   Bell,
   BookMarked,
+  BookmarkCheck,
   Calendar as CalendarIcon,
   CalendarClock,
   CalendarDays,
@@ -67,6 +68,7 @@ import {
   type KanbanGroupMode,
   type PersistedAppPayload,
   type Priority,
+  type QuickCategoryFilterItem,
   type RecurrenceType,
   type SettingsTab,
   type TaskDensity,
@@ -77,9 +79,11 @@ import {
   type WorkspaceSettings,
 } from './types/taskflow';
 import {
+  auth,
   connectGoogleCalendar,
   googleSignIn,
   googleSignOut,
+  refreshFirestoreConnection,
   subscribeAuthState,
   testFirestoreConnection,
 } from './lib/firebase';
@@ -93,6 +97,7 @@ import {
   deleteTrashedTaskFromCloud,
   migrateLocalDataToCloud,
   moveTaskToTrashInCloud,
+  pullUserCloudSnapshot,
   registerPushDeviceInCloud,
   reopenTaskInCloud,
   resetFirestoreSyncSessionCache,
@@ -197,7 +202,7 @@ import { NotificationCenterModal } from './components/NotificationCenterModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { QuickAddBar, type QuickAddSubmitPayload } from './components/QuickAddBar';
-import { QuickCategoryFilterModal } from './components/QuickCategoryFilterModal';
+import { QuickCategoryFilterModal, type ActiveFilterPresetSnapshot } from './components/QuickCategoryFilterModal';
 import { QuickPresetModal } from './components/QuickPresetModal';
 import { SettingsView } from './components/SettingsView';
 import { TaskCard } from './components/TaskCard';
@@ -286,7 +291,7 @@ export default function App() {
   // View Modes, Density, Bulk Actions & Drag-Drop
   const [taskViewMode, setTaskViewMode] = useState<TaskViewMode>('list');
   const [kanbanMode, setKanbanMode] = useState<KanbanGroupMode>('schedule');
-  const [taskDensity, setTaskDensity] = useState<TaskDensity>('normal');
+  const [taskDensity, setTaskDensity] = useState<TaskDensity>('compact');
   const [myDayDensity, setMyDayDensity] = useState<TaskDensity>('compact');
   const [bulkSelectMode, setBulkSelectMode] = useState(false);
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
@@ -352,7 +357,11 @@ export default function App() {
   const migratedUidRef = useRef<string | null>(null);
   const lastOwnerUidRef = useRef<string | null>(null);
   const handledUrlParamsRef = useRef(false);
-  const pendingUrlActionsRef = useRef<{ completeTaskId?: string | null; snoozeTaskId?: string | null }>({});
+  const pendingUrlActionsRef = useRef<{
+    completeTaskId?: string | null;
+    snoozeTaskId?: string | null;
+    openTaskId?: string | null;
+  }>({});
   const autoArchivedOnceRef = useRef(false);
   const initBackupTriggeredRef = useRef(false);
   const snoozeTimersRef = useRef<number[]>([]);
@@ -498,7 +507,7 @@ export default function App() {
       setSentNotifications(payload.sentNotifications);
       setInAppNotifications(payload.inAppNotifications);
       setSettings(payload.settings);
-      setTaskDensity(payload.settings.defaultTaskDensity === 'compact' ? 'compact' : 'normal');
+      setTaskDensity('compact');
       setTaskViewMode(payload.settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list');
       setInternalBackups(backups);
       setBackupDirHandle(dirHandle);
@@ -563,6 +572,7 @@ export default function App() {
       setFilterCategory('all');
       setFilterSubcategory('all');
       setFilterTag('all');
+      setTaskDensity('compact');
       setSettings(cleanPayload.settings);
       setInternalBackups([]);
       saveLocalState(cleanPayload).catch(console.error);
@@ -605,9 +615,9 @@ export default function App() {
     }
 
     (async () => {
-      try {
-        setCloudStatus('syncing');
-        if (migratedUidRef.current !== user.uid) {
+      setCloudStatus('syncing');
+      if (migratedUidRef.current !== user.uid) {
+        try {
           if (isCrossAccountSwitch && activePayloadForMigration) {
             await migrateLocalDataToCloud(
               user.uid,
@@ -626,8 +636,13 @@ export default function App() {
             );
           }
           migratedUidRef.current = user.uid;
+        } catch (migErr) {
+          console.error('Cloud migration warning:', migErr);
         }
-        if (cancelled) return;
+      }
+      if (cancelled) return;
+
+      try {
         unsubCloud = subscribeToUserCloudData(user.uid, {
           onWorkspaceUpdate: (partial) => {
             setSettings((prev) => ({
@@ -672,8 +687,21 @@ export default function App() {
               setActivityLogs(cloudLogs);
             }
           },
-          onError: () => {
+          onError: (err) => {
+            console.error('Cloud listener error:', err);
             setCloudStatus('error');
+            const now = Date.now();
+            if (
+              (typeof navigator === 'undefined' || navigator.onLine) &&
+              now - lastCloudErrorToastRef.current > 20000
+            ) {
+              lastCloudErrorToastRef.current = now;
+              showToast(
+                'Sinkronisasi Cloud Terganggu',
+                err instanceof Error ? err.message : 'Gagal mengambil data terbaru dari server.',
+                'warning'
+              );
+            }
           },
         });
       } catch (err) {
@@ -2939,6 +2967,18 @@ export default function App() {
         snoozeTimersRef.current.push(tid);
       }
     }
+    const pendingOpenId = pendingUrlActionsRef.current.openTaskId;
+    if (pendingOpenId) {
+      const target = tasks.find((t) => t.id === pendingOpenId);
+      if (target) {
+        pendingUrlActionsRef.current.openTaskId = null;
+        setCurrentView('tasks');
+        setPrefillDate(null);
+        setTaskPrefillDraft(null);
+        setEditingTaskId(target.id);
+        setTaskModalOpen(true);
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, tasks]);
 
@@ -3069,6 +3109,9 @@ export default function App() {
         return false;
       },
       onForegroundResume: () => {
+        if (auth.currentUser) {
+          void refreshFirestoreConnection();
+        }
         void checkNativeNotificationPermission().then(setPushPermission);
         void runUrgentCheckRef.current();
         publishWidgetFocusSnapshot(runtimeHandlersRef.current.tasks);
@@ -3078,6 +3121,18 @@ export default function App() {
       onOpenQuickSheet: () => {
         setQuickSheetInitial({ title: '', description: '' });
         setQuickSheetOpen(true);
+      },
+      onOpenTaskId: (taskId) => {
+        setCurrentView('tasks');
+        const found = runtimeHandlersRef.current.tasks.find((t) => t.id === taskId);
+        if (found) {
+          setPrefillDate(null);
+          setTaskPrefillDraft(null);
+          setEditingTaskId(found.id);
+          setTaskModalOpen(true);
+        } else {
+          pendingUrlActionsRef.current.openTaskId = taskId;
+        }
       },
     }).then((cleanup) => {
       unsubCapacitorLifecycle = cleanup;
@@ -3595,6 +3650,8 @@ export default function App() {
     (filterCategory !== 'all' ? 1 : 0) +
     (filterSubcategory !== 'all' ? 1 : 0) +
     (filterTag !== 'all' ? 1 : 0) +
+    (filterNeedsDetails ? 1 : 0) +
+    (recPeriodFilter !== 'all' || recCustomOnly ? 1 : 0) +
     (groupBy !== 'category_sub' ? 1 : 0) +
     (sortBy !== 'dueAsc' ? 1 : 0);
 
@@ -3613,6 +3670,192 @@ export default function App() {
     setTaskPage(1);
     showToast('Filter & Tampilan Direset', '', 'info');
   };
+
+  const currentActiveFiltersSnapshot: ActiveFilterPresetSnapshot = useMemo(
+    () => ({
+      category: filterCategory,
+      subcategory: filterSubcategory,
+      status: filterStatus,
+      priority: filterPriority,
+      tag: filterTag,
+      period: recPeriodFilter,
+      needsDetails: filterNeedsDetails,
+      sortBy,
+      groupBy,
+      viewMode: taskViewMode,
+    }),
+    [
+      filterCategory,
+      filterSubcategory,
+      filterStatus,
+      filterPriority,
+      filterTag,
+      recPeriodFilter,
+      filterNeedsDetails,
+      sortBy,
+      groupBy,
+      taskViewMode,
+    ]
+  );
+
+  const isQuickFilterActive = useCallback(
+    (item: QuickCategoryFilterItem) => {
+      // Category check
+      if (item.category && item.category !== 'all') {
+        if (filterCategory.toLowerCase() !== item.category.toLowerCase()) return false;
+      } else if (item.category === 'all') {
+        if (filterCategory !== 'all') return false;
+      }
+
+      // Subcategory check
+      if (item.subcategory && item.subcategory !== 'all') {
+        if (filterSubcategory.toLowerCase() !== item.subcategory.toLowerCase()) return false;
+      } else if (item.subcategory === 'all') {
+        if (filterSubcategory !== 'all') return false;
+      }
+
+      // Status check
+      if (item.status && item.status !== 'all') {
+        if (filterStatus !== item.status) return false;
+      } else if (item.status === 'all') {
+        if (filterStatus !== 'all') return false;
+      }
+
+      // Priority check
+      if (item.priority && item.priority !== 'all') {
+        if (filterPriority !== item.priority) return false;
+      } else if (item.priority === 'all') {
+        if (filterPriority !== 'all') return false;
+      }
+
+      // Hashtag / Tag check
+      if (item.tag && item.tag !== 'all') {
+        if (filterTag.toLowerCase() !== item.tag.toLowerCase()) return false;
+      } else if (item.tag === 'all') {
+        if (filterTag !== 'all') return false;
+      }
+
+      // Recurrence Period check
+      if (item.period && item.period !== 'all') {
+        if (recPeriodFilter !== item.period) return false;
+      } else if (item.period === 'all') {
+        if (recPeriodFilter !== 'all' || recCustomOnly) return false;
+      }
+
+      // NeedsDetails (Input Cepat / Inbox) check
+      if (item.needsDetails !== undefined) {
+        if (filterNeedsDetails !== item.needsDetails) return false;
+      }
+
+      // SortBy check
+      if (item.sortBy) {
+        if (sortBy !== item.sortBy) return false;
+      }
+
+      // GroupBy check
+      if (item.groupBy) {
+        if (groupBy !== item.groupBy) return false;
+      }
+
+      // ViewMode check
+      if (item.viewMode) {
+        if (taskViewMode !== item.viewMode) return false;
+      }
+
+      return true;
+    },
+    [
+      filterCategory,
+      filterSubcategory,
+      filterStatus,
+      filterPriority,
+      filterTag,
+      recPeriodFilter,
+      recCustomOnly,
+      filterNeedsDetails,
+      sortBy,
+      groupBy,
+      taskViewMode,
+    ]
+  );
+
+  const handleApplyQuickFilter = useCallback(
+    (item: QuickCategoryFilterItem) => {
+      const active = isQuickFilterActive(item);
+      if (active) {
+        // Toggle OFF: revert all filters to clean default baseline
+        setFilterCategory('all');
+        setFilterSubcategory('all');
+        setFilterStatus('active');
+        setFilterPriority('all');
+        setFilterTag('all');
+        setRecPeriodFilter('all');
+        setRecCustomOnly(false);
+        setFilterNeedsDetails(false);
+        setSortBy('dueAsc');
+        setGroupBy('category_sub');
+      } else {
+        // Toggle ON: apply defined preset parameters
+        if (item.category !== undefined) {
+          setFilterCategory(item.category);
+        } else {
+          setFilterCategory('all');
+        }
+
+        if (item.subcategory !== undefined) {
+          setFilterSubcategory(item.subcategory);
+        } else {
+          setFilterSubcategory('all');
+        }
+
+        if (item.status !== undefined) {
+          setFilterStatus(item.status);
+        } else {
+          setFilterStatus('active');
+        }
+
+        if (item.priority !== undefined) {
+          setFilterPriority(item.priority);
+        } else {
+          setFilterPriority('all');
+        }
+
+        if (item.tag !== undefined) {
+          setFilterTag(item.tag);
+        } else {
+          setFilterTag('all');
+        }
+
+        if (item.period !== undefined) {
+          setRecPeriodFilter(item.period);
+          setRecCustomOnly(false);
+        } else {
+          setRecPeriodFilter('all');
+          setRecCustomOnly(false);
+        }
+
+        if (item.needsDetails !== undefined) {
+          setFilterNeedsDetails(item.needsDetails);
+        } else {
+          setFilterNeedsDetails(false);
+        }
+
+        if (item.sortBy) {
+          setSortBy(item.sortBy);
+        }
+
+        if (item.groupBy) {
+          setGroupBy(item.groupBy);
+        }
+
+        if (item.viewMode) {
+          setTaskViewMode(item.viewMode);
+        }
+      }
+      setTaskPage(1);
+    },
+    [isQuickFilterActive]
+  );
 
   const getExportTasks = (scope: ExportScope) => {
     if (scope === 'active_only') return tasks.filter((t) => t.status === 'active');
@@ -3673,6 +3916,26 @@ export default function App() {
     return true;
   };
 
+  const hasHorizontalScrollAncestor = (target: EventTarget | null): boolean => {
+    if (!(target instanceof HTMLElement)) return false;
+    if (target.closest('input, textarea, select, [role="slider"], [data-no-drawer-swipe="true"]')) {
+      return true;
+    }
+    let cur: HTMLElement | null = target;
+    while (cur && cur !== document.body) {
+      const style = window.getComputedStyle(cur);
+      const overflowX = style.overflowX;
+      if (
+        (overflowX === 'auto' || overflowX === 'scroll') &&
+        cur.scrollWidth > cur.clientWidth + 6
+      ) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+
   const handleRootTouchStart = (e: React.TouchEvent) => {
     if (typeof window === 'undefined' || window.innerWidth >= 1024 || e.touches.length !== 1) {
       edgeSwipeRef.current = null;
@@ -3681,7 +3944,10 @@ export default function App() {
     const touch = e.touches[0];
     if (!sidebarOpen) {
       if (overlayStackRef.current.length > 0) return;
-      if (touch.clientX <= 36) {
+      if (hasHorizontalScrollAncestor(e.target)) return;
+      // Wide inward zone so user can swipe right comfortably without hitting Android's left-edge Back gesture
+      const maxOpenStartX = Math.min(280, Math.round(window.innerWidth * 0.65));
+      if (touch.clientX <= maxOpenStartX) {
         edgeSwipeRef.current = { x: touch.clientX, y: touch.clientY, mode: 'open', handled: false };
       }
     } else if (overlayStackRef.current[overlayStackRef.current.length - 1] === 'sidebar') {
@@ -3695,14 +3961,14 @@ export default function App() {
     const touch = e.touches[0];
     const dx = touch.clientX - st.x;
     const dy = touch.clientY - st.y;
-    if (Math.abs(dy) > 36 && Math.abs(dy) > Math.abs(dx)) {
+    if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx) * 1.1) {
       edgeSwipeRef.current = null;
       return;
     }
-    if (st.mode === 'open' && dx > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    if (st.mode === 'open' && dx > 26 && Math.abs(dx) > Math.abs(dy) * 1.15) {
       st.handled = true;
       setSidebarOpen(true);
-    } else if (st.mode === 'close' && dx < -48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    } else if (st.mode === 'close' && dx < -26 && Math.abs(dx) > Math.abs(dy) * 1.15) {
       st.handled = true;
       setSidebarOpen(false);
     }
@@ -3718,11 +3984,12 @@ export default function App() {
       onTouchStart={handleRootTouchStart}
       onTouchMove={handleRootTouchMove}
       onTouchEnd={handleRootTouchEnd}
+      onTouchCancel={handleRootTouchEnd}
     >
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-30 bg-slate-950/50 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-xs lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
@@ -3731,7 +3998,7 @@ export default function App() {
         {/* Sidebar */}
         <aside
           data-active-sidebar={sidebarOpen ? 'true' : undefined}
-          className={`fixed lg:sticky top-0 left-0 z-40 h-screen w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] flex flex-col gap-4 overflow-y-auto transition-transform duration-200 ${
+          className={`fixed lg:sticky top-0 left-0 z-[45] lg:z-20 h-screen w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] flex flex-col gap-4 overflow-y-auto transition-transform duration-200 ${
             sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
           }`}
         >
@@ -4153,7 +4420,7 @@ export default function App() {
           </header>
 
           {/* Content Container */}
-          <main className="p-3 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:p-5 lg:pb-6 max-w-[1400px] w-full mx-auto space-y-3 sm:space-y-4">
+          <main className="p-3 pb-[calc(8.25rem+env(safe-area-inset-bottom))] sm:p-5 sm:pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-6 max-w-[1400px] w-full mx-auto space-y-3 sm:space-y-4">
             {/* Mobile Full-Width Search Input (scrolls cleanly with content) */}
             <div className="sm:hidden relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -4181,61 +4448,6 @@ export default function App() {
                 </button>
               )}
             </div>
-
-            {/* Compact Mobile View Switcher (Single Segmented Grid-Wrap Card, zero horizontal scroll) */}
-            <nav
-              aria-label="Navigasi Cepat"
-              className="lg:hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1 grid grid-cols-3 sm:grid-cols-6 gap-1 shadow-xs"
-            >
-              {(
-                [
-                  { id: 'myday', label: 'Fokus', icon: <Sun className="w-3.5 h-3.5 shrink-0" />, count: stats.todayFocus },
-                  { id: 'tasks', label: 'Tugas', icon: <ClipboardList className="w-3.5 h-3.5 shrink-0" />, count: stats.active },
-                  { id: 'calendar', label: 'Kalender', icon: <CalendarIcon className="w-3.5 h-3.5 shrink-0" />, count: stats.monthTasks },
-                  { id: 'history', label: 'Riwayat', icon: <History className="w-3.5 h-3.5 shrink-0" /> },
-                  { id: 'settings', label: 'Setelan', icon: <Settings className="w-3.5 h-3.5 shrink-0" /> },
-                ] as { id: AppView; label: string; icon: React.ReactNode; count?: number }[]
-              ).map((nv) => {
-                const active = currentView === nv.id;
-                return (
-                  <button
-                    key={nv.id}
-                    type="button"
-                    onClick={() => {
-                      if (nv.id === 'myday') setMyDayFocusScope('all');
-                      setCurrentView(nv.id);
-                    }}
-                    className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-indigo-600 text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {nv.icon}
-                    <span className="truncate">{nv.label}</span>
-                    {nv.count !== undefined && nv.count > 0 && (
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums shrink-0 leading-none ${
-                          active
-                            ? 'bg-white/20 text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        {nv.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setHashtagProgressOpen(true)}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2 py-1.5 rounded-lg text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
-              >
-                <Hash className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Progress</span>
-              </button>
-            </nav>
 
             {/* Urgent Push Notification Banner */}
             {urgentUnreadCount > 0 && (
@@ -4804,68 +5016,86 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Quick Category / Subcategory Custom Filter Buttons near top controls */}
+                  {/* Preset Tombol Filter Cepat Kustom */}
                   {(() => {
-                    const customQuickCats = (settings.quickCategoryFilters || [])
+                    const customQuickPresets = (settings.quickCategoryFilters || [])
                       .filter((q) => q.enabled)
                       .sort((a, b) => a.order - b.order);
-                    if (customQuickCats.length === 0) return null;
+
+                    const anyActive = customQuickPresets.some((p) => isQuickFilterActive(p));
+
                     return (
                       <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
                         <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 inline-flex items-center gap-1 shrink-0 mr-0.5">
-                          <Tag className="w-3 h-3" />
-                          Kategori:
+                          <SlidersHorizontal className="w-3 h-3 text-indigo-500" />
+                          Preset Cepat:
                         </span>
                         <button
                           type="button"
                           onClick={() => {
-                            setFilterCategory('all');
-                            setFilterSubcategory('all');
-                            setTaskPage(1);
+                            resetFilters();
                           }}
                           className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                            filterCategory === 'all' && filterSubcategory === 'all'
-                              ? 'bg-indigo-600 border-indigo-600 text-white'
+                            !anyActive && activeFilterCount === 0
+                              ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
                               : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
                           }`}
                         >
                           Semua
                         </button>
-                        {customQuickCats.map((item) => {
-                          const catColor = getCategoryColor(settings.categories, item.category);
-                          const isActive =
-                            filterCategory.toLowerCase() === item.category.toLowerCase() &&
-                            (item.subcategory
-                              ? filterSubcategory.toLowerCase() === item.subcategory.toLowerCase()
-                              : filterSubcategory === 'all');
+                        {customQuickPresets.map((item) => {
+                          const dotColor =
+                            item.color ||
+                            (item.category && item.category !== 'all'
+                              ? getCategoryColor(settings.categories, item.category)
+                              : '#6366f1');
+                          const isActive = isQuickFilterActive(item);
                           return (
                             <button
                               key={item.id}
                               type="button"
-                              onClick={() => {
-                                if (isActive) {
-                                  setFilterCategory('all');
-                                  setFilterSubcategory('all');
-                                } else {
-                                  setFilterCategory(item.category);
-                                  setFilterSubcategory(item.subcategory || 'all');
-                                }
-                                setTaskPage(1);
-                              }}
+                              onClick={() => handleApplyQuickFilter(item)}
+                              title={`Preset: ${item.label}`}
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                                 isActive
-                                  ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white'
+                                  ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white shadow-xs ring-1 ring-slate-900/10'
                                   : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
                               }`}
                             >
                               <span
                                 className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: catColor }}
+                                style={{ backgroundColor: dotColor }}
                               />
                               <span>{item.label}</span>
                             </button>
                           );
                         })}
+
+                        {/* Action buttons: Simpan Filter Aktif & Atur Preset */}
+                        <div className="inline-flex items-center gap-1 ml-auto shrink-0">
+                          {activeFilterCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setQuickCatFilterModalOpen(true)}
+                              title="Simpan kombinasi filter aktif saat ini sebagai tombol preset baru"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/50 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer shrink-0 transition-colors"
+                            >
+                              <BookmarkCheck className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+                              <span className="hidden sm:inline">Simpan Filter</span>
+                              <span className="sm:hidden">Simpan</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setQuickCatFilterModalOpen(true)}
+                            title="Atur atau tambahkan tombol preset filter cepat"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-500 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer shrink-0 transition-colors"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span className="hidden sm:inline">Atur Preset</span>
+                            <span className="sm:hidden">Atur</span>
+                          </button>
+                        </div>
                       </div>
                     );
                   })()}
@@ -5995,6 +6225,7 @@ export default function App() {
                   if (!user) return;
                   try {
                     setCloudStatus('syncing');
+                    await refreshFirestoreConnection();
                     await migrateLocalDataToCloud(
                       user.uid,
                       tasks,
@@ -6002,9 +6233,37 @@ export default function App() {
                       settings,
                       deletedIds
                     );
-                    await syncWorkspaceSettingsToCloud(user.uid, settings);
+                    const pulled = await pullUserCloudSnapshot(user.uid);
+                    if (pulled.workspace) {
+                      const partial = pulled.workspace;
+                      setSettings((prev) => ({
+                        ...prev,
+                        ...partial,
+                        categories: partial.categories?.length ? partial.categories : prev.categories,
+                        notificationTemplates: partial.notificationTemplates?.length
+                          ? partial.notificationTemplates
+                          : prev.notificationTemplates,
+                        quickAddPresets: partial.quickAddPresets?.length
+                          ? partial.quickAddPresets
+                          : prev.quickAddPresets,
+                        pinnedHeaders: partial.pinnedHeaders || prev.pinnedHeaders,
+                      }));
+                    } else {
+                      await syncWorkspaceSettingsToCloud(user.uid, settings);
+                    }
+                    setTasks(pulled.tasks);
+                    setTrashedTasks(purgeExpiredTrashedTasks(pulled.trashedTasks));
+                    setCompletedHistory(pulled.completedHistory);
+                    setArchivedHistory(pulled.archivedHistory);
+                    if (pulled.activityLogs.length > 0) {
+                      setActivityLogs(pulled.activityLogs);
+                    }
                     setCloudStatus('synced');
-                    showToast('Sinkronisasi Cloud Selesai', '', 'success');
+                    showToast(
+                      'Sinkronisasi Cloud Selesai',
+                      `${pulled.tasks.length} tugas dimuat dari cloud.`,
+                      'success'
+                    );
                   } catch (err) {
                     setCloudStatus('error');
                     showToast(
@@ -6075,7 +6334,7 @@ export default function App() {
                     delete nextCalMap[oldName];
                   }
                   const nextQuickFilters = (settings.quickCategoryFilters || []).map((qf) =>
-                    qf.category.toLowerCase() === oldName.toLowerCase()
+                    (qf.category || '').toLowerCase() === oldName.toLowerCase()
                       ? { ...qf, category: cleanNew }
                       : qf
                   );
@@ -6146,7 +6405,7 @@ export default function App() {
                       const nextCalMap = { ...(settings.categoryCalendarMap || {}) };
                       delete nextCalMap[target.name];
                       const nextQuickFilters = (settings.quickCategoryFilters || []).filter(
-                        (qf) => qf.category.toLowerCase() !== target.name.toLowerCase()
+                        (qf) => (qf.category || '').toLowerCase() !== target.name.toLowerCase()
                       );
                       const validQuickIds = new Set(
                         nextQuickFilters.filter((q) => q.enabled).map((q) => q.id)
@@ -6239,7 +6498,7 @@ export default function App() {
                     return;
                   }
                   const nextQuickFilters = (settings.quickCategoryFilters || []).map((qf) =>
-                    qf.category.toLowerCase() === cat.name.toLowerCase() &&
+                    (qf.category || '').toLowerCase() === cat.name.toLowerCase() &&
                     (qf.subcategory || '').toLowerCase() === oldSub.toLowerCase()
                       ? { ...qf, subcategory: cleanNew }
                       : qf
@@ -6310,7 +6569,7 @@ export default function App() {
                     ? (settings.quickCategoryFilters || []).filter(
                         (qf) =>
                           !(
-                            qf.category.toLowerCase() === cat.name.toLowerCase() &&
+                            (qf.category || '').toLowerCase() === cat.name.toLowerCase() &&
                             (qf.subcategory || '').toLowerCase() === subName.toLowerCase()
                           )
                       )
@@ -6676,6 +6935,8 @@ export default function App() {
         categories={settings.categories}
         filters={settings.quickCategoryFilters || []}
         zIndex={getOverlayZIndex('quickCatFilterModal')}
+        currentActiveFilters={currentActiveFiltersSnapshot}
+        knownTags={knownTags}
         onClose={() => setQuickCatFilterModalOpen(false)}
         onSave={(nextFilters) => {
           const validEnabledIds = new Set(
@@ -6694,7 +6955,7 @@ export default function App() {
             floatingBarQuickFilterIds: nextFloatingQuickIds,
             floatingBarActions: nextFloatingActions,
           });
-          showToast('Tombol Filter Kategori Disimpan', '', 'success');
+          showToast('Preset Tombol Filter Disimpan', '', 'success');
         }}
       />
 
@@ -7221,7 +7482,7 @@ export default function App() {
           };
 
           return (
-            <div className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] left-3 right-3 sm:bottom-auto sm:top-[calc(4rem+env(safe-area-inset-top))] sm:left-1/2 lg:left-[calc(50%+8rem)] sm:right-auto sm:-translate-x-1/2 z-35 pointer-events-none flex justify-center sm:max-w-[calc(100vw-2rem)] lg:max-w-[calc(100vw-18rem)]">
+            <div className="fixed bottom-[calc(7.85rem+env(safe-area-inset-bottom))] left-3 right-3 sm:bottom-auto sm:top-[calc(4rem+env(safe-area-inset-top))] sm:left-1/2 lg:left-[calc(50%+8rem)] sm:right-auto sm:-translate-x-1/2 z-30 pointer-events-none flex justify-center sm:max-w-[calc(100vw-2rem)] lg:max-w-[calc(100vw-18rem)]">
               <div className="pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 px-2.5 py-2 sm:px-3.5 sm:py-2 rounded-2xl border border-slate-300 dark:border-slate-600 ring-1 ring-slate-900/10 dark:ring-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl max-w-full">
                 {actions.map(renderActionButton)}
                 {quickFilterButtons.length > 0 && (
@@ -7231,13 +7492,12 @@ export default function App() {
                       className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden sm:inline-block"
                     />
                     {quickFilterButtons.map((qf) => {
-                      const catColor = getCategoryColor(settings.categories, qf.category);
-                      const isActive =
-                        currentView === 'tasks' &&
-                        filterCategory.toLowerCase() === qf.category.toLowerCase() &&
-                        (qf.subcategory
-                          ? filterSubcategory.toLowerCase() === qf.subcategory.toLowerCase()
-                          : filterSubcategory === 'all');
+                      const dotColor =
+                        qf.color ||
+                        (qf.category && qf.category !== 'all'
+                          ? getCategoryColor(settings.categories, qf.category)
+                          : '#6366f1');
+                      const isActive = currentView === 'tasks' && isQuickFilterActive(qf);
                       return (
                         <button
                           key={`float_qf_${qf.id}`}
@@ -7245,28 +7505,20 @@ export default function App() {
                           onClick={() => {
                             if (currentView !== 'tasks') {
                               setCurrentView('tasks');
-                              setFilterCategory(qf.category);
-                              setFilterSubcategory(qf.subcategory || 'all');
-                            } else if (isActive) {
-                              setFilterCategory('all');
-                              setFilterSubcategory('all');
-                            } else {
-                              setFilterCategory(qf.category);
-                              setFilterSubcategory(qf.subcategory || 'all');
                             }
-                            setTaskPage(1);
+                            handleApplyQuickFilter(qf);
                           }}
-                          title={`Filter Kategori: ${qf.label}`}
-                          aria-label={`Filter Kategori: ${qf.label}`}
+                          title={`Preset: ${qf.label}`}
+                          aria-label={`Preset: ${qf.label}`}
                           className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
                             isActive
-                              ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white'
+                              ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white shadow-xs ring-1 ring-slate-900/10'
                               : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
                           }`}
                         >
                           <span
                             className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: catColor }}
+                            style={{ backgroundColor: dotColor }}
                           />
                           <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                           <span className={showLabels ? '' : 'sr-only'}>{qf.label}</span>
@@ -7288,14 +7540,91 @@ export default function App() {
           setQuickSheetOpen(true);
         }}
         aria-label="Catat Tugas Cepat"
-        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-3 sm:right-5 z-40 lg:hidden inline-flex items-center gap-1.5 px-4 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold shadow-xl transition-all cursor-pointer min-h-[44px]"
+        className="fixed bottom-[calc(4.45rem+env(safe-area-inset-bottom))] right-3 sm:right-5 z-30 lg:hidden inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold shadow-lg transition-all cursor-pointer min-h-[42px]"
       >
         <Zap className="w-4 h-4 shrink-0" />
         <span>Catat Cepat</span>
       </button>
 
+      {/* Mobile Fixed Bottom Thumb Navigation Bar */}
+      <nav
+        aria-label="Navigasi Utama HP"
+        className="fixed bottom-0 left-0 right-0 z-30 lg:hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_18px_rgba(15,23,42,0.06)] dark:shadow-[0_-4px_18px_rgba(0,0,0,0.35)]"
+      >
+        <div className="grid grid-cols-5 items-center h-[58px] px-1 max-w-2xl mx-auto">
+          {(
+            [
+              {
+                id: 'myday',
+                label: 'Fokus',
+                icon: <Sun className="w-[19px] h-[19px] shrink-0" />,
+                count: stats.todayFocus,
+              },
+              {
+                id: 'tasks',
+                label: 'Tugas',
+                icon: <ClipboardList className="w-[19px] h-[19px] shrink-0" />,
+                count: stats.active,
+              },
+              {
+                id: 'calendar',
+                label: 'Kalender',
+                icon: <CalendarIcon className="w-[19px] h-[19px] shrink-0" />,
+                count: stats.monthTasks,
+              },
+              {
+                id: 'history',
+                label: 'Riwayat',
+                icon: <History className="w-[19px] h-[19px] shrink-0" />,
+              },
+              {
+                id: 'settings',
+                label: 'Setelan',
+                icon: <Settings className="w-[19px] h-[19px] shrink-0" />,
+              },
+            ] as { id: AppView; label: string; icon: React.ReactNode; count?: number }[]
+          ).map((nv) => {
+            const active = currentView === nv.id;
+            return (
+              <button
+                key={nv.id}
+                type="button"
+                onClick={() => {
+                  if (nv.id === 'myday') setMyDayFocusScope('all');
+                  setCurrentView(nv.id);
+                }}
+                aria-current={active ? 'page' : undefined}
+                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] px-1 py-1 rounded-xl transition-colors cursor-pointer ${
+                  active
+                    ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/50'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="relative inline-flex items-center justify-center">
+                  {nv.icon}
+                  {nv.count !== undefined && nv.count > 0 && (
+                    <span
+                      className={`absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-bold tabular-nums leading-none flex items-center justify-center ${
+                        active
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {nv.count > 99 ? '99+' : nv.count}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[10px] leading-tight font-semibold tracking-tight truncate max-w-full">
+                  {nv.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       {/* Toasts */}
-      <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(1rem+env(safe-area-inset-bottom))] left-3 right-3 sm:left-auto sm:right-4 z-[90] flex flex-col gap-2 sm:w-full sm:max-w-sm pointer-events-none">
+      <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-[calc(1rem+env(safe-area-inset-bottom))] left-3 right-3 sm:left-auto sm:right-4 z-[90] flex flex-col gap-2 sm:w-full sm:max-w-sm pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}

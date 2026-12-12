@@ -3,10 +3,11 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -47,6 +48,22 @@ const ensuredWorkspaceUids = new Set<string>();
 
 export function resetFirestoreSyncSessionCache(): void {
   ensuredWorkspaceUids.clear();
+}
+
+async function getDocPreferServer(ref: Parameters<typeof getDoc>[0]) {
+  try {
+    return await getDocFromServer(ref);
+  } catch {
+    return await getDoc(ref);
+  }
+}
+
+async function getDocsPreferServer(q: Parameters<typeof getDocs>[0]) {
+  try {
+    return await getDocsFromServer(q);
+  } catch {
+    return await getDocs(q);
+  }
 }
 
 function sanitizeSubtaskForCloud(s: TaskItem['subtasks'][number]) {
@@ -209,8 +226,17 @@ function sanitizeQuickCategoryFiltersForCloud(list?: QuickCategoryFilterItem[]) 
     .map((item, idx) => ({
       id: sanitizeId(item.id, 'qcf'),
       label: String(item.label || item.category || 'Filter').trim().slice(0, 80) || 'Filter',
-      category: String(item.category || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum',
+      category: String(item.category || '').trim().slice(0, MAX_CATEGORY_LEN),
       subcategory: String(item.subcategory || '').trim().slice(0, MAX_CATEGORY_LEN),
+      ...(item.status ? { status: String(item.status).slice(0, 40) } : {}),
+      ...(item.priority ? { priority: String(item.priority).slice(0, 20) } : {}),
+      ...(item.tag ? { tag: String(item.tag).slice(0, 40) } : {}),
+      ...(item.period ? { period: String(item.period).slice(0, 40) } : {}),
+      ...(typeof item.needsDetails === 'boolean' ? { needsDetails: item.needsDetails } : {}),
+      ...(item.sortBy ? { sortBy: String(item.sortBy).slice(0, 40) } : {}),
+      ...(item.groupBy ? { groupBy: String(item.groupBy).slice(0, 40) } : {}),
+      ...(item.viewMode ? { viewMode: String(item.viewMode).slice(0, 20) } : {}),
+      ...(item.color ? { color: String(item.color).slice(0, 24) } : {}),
       enabled: item.enabled !== false,
       order: typeof item.order === 'number' ? item.order : idx,
     }));
@@ -230,7 +256,7 @@ export async function ensureWorkspaceDoc(
   const path = `users/${userId}`;
   const ref = doc(db, 'users', userId);
   try {
-    const snap = await getDoc(ref);
+    const snap = await getDocPreferServer(ref);
     if (!snap.exists()) {
       await setDoc(ref, {
         ownerId: userId,
@@ -248,7 +274,7 @@ export async function ensureWorkspaceDoc(
         categoryCalendarMap: sanitizeCategoryCalendarMap(settings.categoryCalendarMap),
         twoWayCalendarSync: settings.twoWayCalendarSync !== false,
         autoArchiveDays: Math.max(0, Math.min(3650, Math.round(settings.autoArchiveDays ?? 180))),
-        defaultTaskDensity: settings.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
+        defaultTaskDensity: settings.defaultTaskDensity === 'normal' ? 'normal' : 'compact',
         defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
         floatingBarEnabled: settings.floatingBarEnabled !== false,
         floatingBarActions: sanitizeFloatingBarActionsForCloud(
@@ -304,7 +330,7 @@ export async function syncWorkspaceSettingsToCloud(
       categoryCalendarMap: sanitizeCategoryCalendarMap(settings.categoryCalendarMap),
       twoWayCalendarSync: settings.twoWayCalendarSync !== false,
       autoArchiveDays: Math.max(0, Math.min(3650, Math.round(settings.autoArchiveDays ?? 180))),
-      defaultTaskDensity: settings.defaultTaskDensity === 'compact' ? 'compact' : 'normal',
+      defaultTaskDensity: settings.defaultTaskDensity === 'normal' ? 'normal' : 'compact',
       defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
       floatingBarEnabled: settings.floatingBarEnabled !== false,
       floatingBarActions: sanitizeFloatingBarActionsForCloud(
@@ -669,13 +695,25 @@ export async function migrateLocalDataToCloud(
   if (safeTasks.length > 0) {
     const tasksPath = `users/${userId}/tasks`;
     try {
-      const existingTasksSnap = await getDocs(
+      const existingTasksSnap = await getDocsPreferServer(
         query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
       );
       const existingIds = new Set(existingTasksSnap.docs.map((d) => d.id));
+      const hasCloudTasks = existingIds.size > 0;
       for (const t of safeTasks) {
+        if (
+          hasCloudTasks &&
+          !t.ownerId &&
+          t.title.trim() === 'Contoh: Review Tagihan & Laporan Bulanan'
+        ) {
+          continue;
+        }
         if (!existingIds.has(sanitizeId(t.id, 'tsk'))) {
-          await createTaskInCloud(userId, t);
+          try {
+            await createTaskInCloud(userId, t);
+          } catch (itemErr) {
+            console.error(`Gagal migrasi task ${t.id}:`, itemErr);
+          }
         }
       }
     } catch (err) {
@@ -686,13 +724,17 @@ export async function migrateLocalDataToCloud(
   if (safeHistory.length > 0) {
     const histPath = `users/${userId}/completedHistory`;
     try {
-      const existingHistSnap = await getDocs(
+      const existingHistSnap = await getDocsPreferServer(
         query(collection(db, 'users', userId, 'completedHistory'), where('ownerId', '==', userId))
       );
       const existingHistIds = new Set(existingHistSnap.docs.map((d) => d.id));
       for (const h of safeHistory.slice(0, 50)) {
         if (!existingHistIds.has(sanitizeId(h.id, 'hist'))) {
-          await addCompletedHistoryToCloud(userId, h);
+          try {
+            await addCompletedHistoryToCloud(userId, h);
+          } catch (itemErr) {
+            console.error(`Gagal migrasi riwayat ${h.id}:`, itemErr);
+          }
         }
       }
     } catch (err) {
@@ -828,6 +870,145 @@ function mapDocToHistoryItem(id: string, d: Record<string, unknown>): CompletedH
   };
 }
 
+function mapWorkspaceDocToPartial(d: Record<string, unknown>): Partial<WorkspaceSettings> {
+  return {
+    theme: d.theme === 'dark' ? 'dark' : 'light',
+    soundEnabled: d.soundEnabled !== false,
+    pushEnabled: d.pushEnabled !== false,
+    fcmEnabled: Boolean(d.fcmEnabled),
+    fcmVapidKey: typeof d.fcmVapidKey === 'string' ? d.fcmVapidKey : undefined,
+    categories: Array.isArray(d.categories) ? (d.categories as CategoryGroup[]) : undefined,
+    notificationTemplates: Array.isArray(d.notificationTemplates)
+      ? (d.notificationTemplates as NotificationTemplate[])
+      : undefined,
+    taskTemplates: Array.isArray(d.taskTemplates) ? (d.taskTemplates as TaskTemplate[]) : undefined,
+    quickAddPresets: Array.isArray(d.quickAddPresets)
+      ? (d.quickAddPresets as QuickPresetItem[])
+      : undefined,
+    selectedCalendarIds: Array.isArray(d.selectedCalendarIds)
+      ? (d.selectedCalendarIds as string[])
+      : undefined,
+    targetCalendarId: typeof d.targetCalendarId === 'string' ? d.targetCalendarId : undefined,
+    categoryCalendarMap:
+      d.categoryCalendarMap && typeof d.categoryCalendarMap === 'object'
+        ? (d.categoryCalendarMap as Record<string, string>)
+        : undefined,
+    twoWayCalendarSync: typeof d.twoWayCalendarSync === 'boolean' ? d.twoWayCalendarSync : undefined,
+    autoArchiveDays: typeof d.autoArchiveDays === 'number' ? d.autoArchiveDays : undefined,
+    defaultTaskDensity:
+      d.defaultTaskDensity === 'compact' || d.defaultTaskDensity === 'normal'
+        ? d.defaultTaskDensity
+        : undefined,
+    defaultTaskViewMode:
+      d.defaultTaskViewMode === 'kanban' || d.defaultTaskViewMode === 'list'
+        ? d.defaultTaskViewMode
+        : undefined,
+    floatingBarEnabled: typeof d.floatingBarEnabled === 'boolean' ? d.floatingBarEnabled : undefined,
+    floatingBarActions: Array.isArray(d.floatingBarActions)
+      ? (d.floatingBarActions as FloatingBarActionId[])
+      : undefined,
+    floatingBarQuickFilterIds: Array.isArray(d.floatingBarQuickFilterIds)
+      ? (d.floatingBarQuickFilterIds.filter((x) => typeof x === 'string') as string[])
+      : undefined,
+    floatingBarShowLabels:
+      typeof d.floatingBarShowLabels === 'boolean' ? d.floatingBarShowLabels : undefined,
+    quickCategoryFilters: Array.isArray(d.quickCategoryFilters)
+      ? (d.quickCategoryFilters as QuickCategoryFilterItem[])
+      : undefined,
+    autoSnapshotEnabled: typeof d.autoSnapshotEnabled === 'boolean' ? d.autoSnapshotEnabled : undefined,
+    autoSnapshotIntervalMinutes:
+      typeof d.autoSnapshotIntervalMinutes === 'number' ? d.autoSnapshotIntervalMinutes : undefined,
+    pinnedHeaders: (d.pinnedHeaders as WorkspaceSettings['pinnedHeaders']) || undefined,
+    lastSyncAt: new Date().toISOString(),
+  };
+}
+
+export interface PulledCloudSnapshot {
+  workspace: Partial<WorkspaceSettings> | null;
+  tasks: TaskItem[];
+  trashedTasks: TrashedTaskItem[];
+  completedHistory: CompletedHistoryItem[];
+  archivedHistory: CompletedHistoryItem[];
+  activityLogs: ActivityLogItem[];
+}
+
+export async function pullUserCloudSnapshot(userId: string): Promise<PulledCloudSnapshot> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Perangkat sedang offline. Periksa koneksi internet Anda.');
+  }
+  const nowIso = new Date().toISOString();
+  const [wsSnap, tasksSnap, trashSnap, histSnap, archiveSnap, logsSnap] = await Promise.all([
+    getDocFromServer(doc(db, 'users', userId)),
+    getDocsFromServer(
+      query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
+    ),
+    getDocsFromServer(
+      query(collection(db, 'users', userId, 'trashedTasks'), where('ownerId', '==', userId), limit(250))
+    ),
+    getDocsFromServer(
+      query(
+        collection(db, 'users', userId, 'completedHistory'),
+        where('ownerId', '==', userId),
+        limit(500)
+      )
+    ),
+    getDocsFromServer(
+      query(
+        collection(db, 'users', userId, 'archivedHistory'),
+        where('ownerId', '==', userId),
+        limit(500)
+      )
+    ),
+    getDocsFromServer(
+      query(collection(db, 'users', userId, 'activityLogs'), where('ownerId', '==', userId), limit(300))
+    ),
+  ]);
+
+  const tasks: TaskItem[] = tasksSnap.docs
+    .map((docSnap) => mapDocToTaskItem(docSnap.id, docSnap.data(), nowIso))
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const trashedTasks: TrashedTaskItem[] = trashSnap.docs
+    .map((docSnap) => {
+      const d = docSnap.data();
+      return {
+        ...mapDocToTaskItem(docSnap.id, d, nowIso),
+        deletedAt: typeof d.deletedAt === 'string' ? d.deletedAt : nowIso,
+      };
+    })
+    .sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
+
+  const completedHistory: CompletedHistoryItem[] = histSnap.docs
+    .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data()))
+    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+
+  const archivedHistory: CompletedHistoryItem[] = archiveSnap.docs
+    .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data()))
+    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+
+  const activityLogs: ActivityLogItem[] = logsSnap.docs
+    .map((docSnap) => {
+      const d = docSnap.data();
+      return {
+        id: docSnap.id,
+        ownerId: typeof d.ownerId === 'string' ? d.ownerId : undefined,
+        timestamp: typeof d.timestamp === 'string' ? d.timestamp : nowIso,
+        action: typeof d.action === 'string' ? d.action : 'Aktivitas',
+        description: typeof d.description === 'string' ? d.description : '',
+      };
+    })
+    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+  return {
+    workspace: wsSnap.exists() ? mapWorkspaceDocToPartial(wsSnap.data()) : null,
+    tasks,
+    trashedTasks,
+    completedHistory,
+    archivedHistory,
+    activityLogs,
+  };
+}
+
 export function subscribeToUserCloudData(
   userId: string,
   callbacks: CloudListenersCallbacks
@@ -840,65 +1021,11 @@ export function subscribeToUserCloudData(
       doc(db, 'users', userId),
       (snap) => {
         if (!snap.exists()) return;
-        const d = snap.data();
-        callbacks.onWorkspaceUpdate({
-          theme: d.theme === 'dark' ? 'dark' : 'light',
-          soundEnabled: d.soundEnabled !== false,
-          pushEnabled: d.pushEnabled !== false,
-          fcmEnabled: Boolean(d.fcmEnabled),
-          fcmVapidKey: typeof d.fcmVapidKey === 'string' ? d.fcmVapidKey : undefined,
-          categories: Array.isArray(d.categories) ? d.categories : undefined,
-          notificationTemplates: Array.isArray(d.notificationTemplates)
-            ? d.notificationTemplates
-            : undefined,
-          taskTemplates: Array.isArray(d.taskTemplates) ? d.taskTemplates : undefined,
-          quickAddPresets: Array.isArray(d.quickAddPresets) ? d.quickAddPresets : undefined,
-          selectedCalendarIds: Array.isArray(d.selectedCalendarIds)
-            ? d.selectedCalendarIds
-            : undefined,
-          targetCalendarId: typeof d.targetCalendarId === 'string' ? d.targetCalendarId : undefined,
-          categoryCalendarMap:
-            d.categoryCalendarMap && typeof d.categoryCalendarMap === 'object'
-              ? (d.categoryCalendarMap as Record<string, string>)
-              : undefined,
-          twoWayCalendarSync:
-            typeof d.twoWayCalendarSync === 'boolean' ? d.twoWayCalendarSync : undefined,
-          autoArchiveDays:
-            typeof d.autoArchiveDays === 'number' ? d.autoArchiveDays : undefined,
-          defaultTaskDensity:
-            d.defaultTaskDensity === 'compact' || d.defaultTaskDensity === 'normal'
-              ? d.defaultTaskDensity
-              : undefined,
-          defaultTaskViewMode:
-            d.defaultTaskViewMode === 'kanban' || d.defaultTaskViewMode === 'list'
-              ? d.defaultTaskViewMode
-              : undefined,
-          floatingBarEnabled:
-            typeof d.floatingBarEnabled === 'boolean' ? d.floatingBarEnabled : undefined,
-          floatingBarActions: Array.isArray(d.floatingBarActions)
-            ? (d.floatingBarActions as FloatingBarActionId[])
-            : undefined,
-          floatingBarQuickFilterIds: Array.isArray(d.floatingBarQuickFilterIds)
-            ? (d.floatingBarQuickFilterIds.filter((x) => typeof x === 'string') as string[])
-            : undefined,
-          floatingBarShowLabels:
-            typeof d.floatingBarShowLabels === 'boolean' ? d.floatingBarShowLabels : undefined,
-          quickCategoryFilters: Array.isArray(d.quickCategoryFilters)
-            ? (d.quickCategoryFilters as QuickCategoryFilterItem[])
-            : undefined,
-          autoSnapshotEnabled:
-            typeof d.autoSnapshotEnabled === 'boolean' ? d.autoSnapshotEnabled : undefined,
-          autoSnapshotIntervalMinutes:
-            typeof d.autoSnapshotIntervalMinutes === 'number'
-              ? d.autoSnapshotIntervalMinutes
-              : undefined,
-          pinnedHeaders: d.pinnedHeaders || undefined,
-          lastSyncAt: new Date().toISOString(),
-        });
+        callbacks.onWorkspaceUpdate(mapWorkspaceDocToPartial(snap.data()));
       },
       (err) => {
+        console.error(`Firestore listener error (${wsPath}):`, err);
         callbacks.onError(err);
-        handleFirestoreError(err, OperationType.GET, wsPath);
       }
     )
   );
@@ -916,8 +1043,8 @@ export function subscribeToUserCloudData(
         callbacks.onTasksUpdate(tasks);
       },
       (err) => {
+        console.error(`Firestore listener error (${tasksPath}):`, err);
         callbacks.onError(err);
-        handleFirestoreError(err, OperationType.LIST, tasksPath);
       }
     )
   );
@@ -944,8 +1071,8 @@ export function subscribeToUserCloudData(
           callbacks.onTrashUpdate?.(trashed);
         },
         (err) => {
+          console.error(`Firestore listener error (${trashPath}):`, err);
           callbacks.onError(err);
-          handleFirestoreError(err, OperationType.LIST, trashPath);
         }
       )
     );
@@ -957,18 +1084,17 @@ export function subscribeToUserCloudData(
       query(
         collection(db, 'users', userId, 'completedHistory'),
         where('ownerId', '==', userId),
-        orderBy('createdAt', 'desc'),
         limit(500)
       ),
       (snap) => {
-        const items: CompletedHistoryItem[] = snap.docs.map((docSnap) =>
-          mapDocToHistoryItem(docSnap.id, docSnap.data())
-        );
+        const items: CompletedHistoryItem[] = snap.docs
+          .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data()))
+          .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
         callbacks.onHistoryUpdate(items);
       },
       (err) => {
+        console.error(`Firestore listener error (${histPath}):`, err);
         callbacks.onError(err);
-        handleFirestoreError(err, OperationType.LIST, histPath);
       }
     )
   );
@@ -980,18 +1106,17 @@ export function subscribeToUserCloudData(
         query(
           collection(db, 'users', userId, 'archivedHistory'),
           where('ownerId', '==', userId),
-          orderBy('createdAt', 'desc'),
           limit(500)
         ),
         (snap) => {
-          const items: CompletedHistoryItem[] = snap.docs.map((docSnap) =>
-            mapDocToHistoryItem(docSnap.id, docSnap.data())
-          );
+          const items: CompletedHistoryItem[] = snap.docs
+            .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data()))
+            .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
           callbacks.onArchiveUpdate?.(items);
         },
         (err) => {
+          console.error(`Firestore listener error (${archivePath}):`, err);
           callbacks.onError(err);
-          handleFirestoreError(err, OperationType.LIST, archivePath);
         }
       )
     );
@@ -1003,25 +1128,27 @@ export function subscribeToUserCloudData(
       query(
         collection(db, 'users', userId, 'activityLogs'),
         where('ownerId', '==', userId),
-        orderBy('createdAt', 'desc'),
         limit(300)
       ),
       (snap) => {
-        const logs: ActivityLogItem[] = snap.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            ownerId: d.ownerId,
-            timestamp: d.timestamp,
-            action: d.action,
-            description: d.description,
-          };
-        });
+        const nowIso = new Date().toISOString();
+        const logs: ActivityLogItem[] = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              ownerId: typeof d.ownerId === 'string' ? d.ownerId : undefined,
+              timestamp: typeof d.timestamp === 'string' ? d.timestamp : nowIso,
+              action: typeof d.action === 'string' ? d.action : 'Aktivitas',
+              description: typeof d.description === 'string' ? d.description : '',
+            };
+          })
+          .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
         callbacks.onLogsUpdate(logs);
       },
       (err) => {
+        console.error(`Firestore listener error (${logsPath}):`, err);
         callbacks.onError(err);
-        handleFirestoreError(err, OperationType.LIST, logsPath);
       }
     )
   );

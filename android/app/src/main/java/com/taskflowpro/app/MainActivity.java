@@ -1,21 +1,46 @@
 package com.taskflowpro.app;
 
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
+import android.webkit.JavascriptInterface;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginHandle;
+import com.taskflowpro.app.widget.WidgetPrefs;
 import ee.forgr.capacitor.social.login.GoogleProvider;
 import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
 import ee.forgr.capacitor.social.login.SocialLoginPlugin;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
+    private static class WidgetJsBridge {
+        private final Context appContext;
+
+        WidgetJsBridge(Context context) {
+            this.appContext = context.getApplicationContext();
+        }
+
+        @JavascriptInterface
+        public void updateWidgetSnapshot(String json) {
+            WidgetPrefs.saveSnapshotJson(appContext, json);
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().addJavascriptInterface(new WidgetJsBridge(this), "AndroidBridge");
+        }
         handleShareIntent(getIntent());
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        WidgetPrefs.broadcastUpdateAllWidgets(this);
     }
 
     @Override
