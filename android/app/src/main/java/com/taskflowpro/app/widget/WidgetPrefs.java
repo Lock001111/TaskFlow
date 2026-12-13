@@ -6,11 +6,19 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.net.Uri;
 import com.taskflowpro.app.MainActivity;
 import com.taskflowpro.app.R;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 public final class WidgetPrefs {
     private static final String PREFS_NAME = "TaskFlowWidgetPrefs";
@@ -22,8 +30,38 @@ public final class WidgetPrefs {
     public static final String FILTER_ALL = "all";
     public static final String FILTER_OVERDUE = "overdue";
 
+    public static final String THEME_SYSTEM = "system";
     public static final String THEME_LIGHT = "light";
     public static final String THEME_DARK = "dark";
+
+    public static final String GROUP_NONE = "none";
+    public static final String GROUP_CATEGORY = "category";
+    public static final String GROUP_PRIORITY = "priority";
+    public static final String GROUP_SCHEDULE = "schedule";
+
+    public static final String SORT_DUE_ASC = "dueAsc";
+    public static final String SORT_DUE_DESC = "dueDesc";
+    public static final String SORT_PRIORITY_DESC = "priorityDesc";
+    public static final String SORT_TITLE_ASC = "titleAsc";
+
+    public static final String GROUP_SEL_ALL_BY_CAT = "__group_category__";
+    public static final String GROUP_SEL_PRIORITY = "__group_priority__";
+    public static final String GROUP_SEL_SCHEDULE = "__group_schedule__";
+    public static final String GROUP_SEL_TODAY = "__today__";
+    public static final String GROUP_SEL_OVERDUE = "__overdue__";
+    public static final String GROUP_SEL_CAT_PREFIX = "cat:";
+
+    public static class GroupOption {
+        public final String key;
+        public final String label;
+        public final int count;
+
+        public GroupOption(String key, String label, int count) {
+            this.key = key;
+            this.label = label;
+            this.count = count;
+        }
+    }
 
     private WidgetPrefs() {}
 
@@ -58,16 +96,36 @@ public final class WidgetPrefs {
         int appWidgetId,
         String filterMode,
         String themeMode,
+        String groupBy,
+        String sortBy,
         boolean showQuickAdd,
         boolean compactRows
     ) {
+        String safeTheme = THEME_DARK.equals(themeMode)
+            ? THEME_DARK
+            : THEME_LIGHT.equals(themeMode)
+            ? THEME_LIGHT
+            : THEME_SYSTEM;
         prefs(context)
             .edit()
             .putString("filter_" + appWidgetId, filterMode != null ? filterMode : FILTER_FOCUS)
-            .putString("theme_" + appWidgetId, THEME_DARK.equals(themeMode) ? THEME_DARK : THEME_LIGHT)
+            .putString("theme_" + appWidgetId, safeTheme)
+            .putString("group_" + appWidgetId, groupBy != null ? groupBy : GROUP_NONE)
+            .putString("sort_" + appWidgetId, sortBy != null ? sortBy : SORT_DUE_ASC)
             .putBoolean("quick_add_" + appWidgetId, showQuickAdd)
             .putBoolean("compact_rows_" + appWidgetId, compactRows)
             .apply();
+    }
+
+    public static void setGroupSelection(Context context, int appWidgetId, String selection) {
+        prefs(context)
+            .edit()
+            .putString("group_sel_" + appWidgetId, selection != null ? selection : GROUP_SEL_ALL_BY_CAT)
+            .apply();
+    }
+
+    public static String getGroupSelection(Context context, int appWidgetId) {
+        return prefs(context).getString("group_sel_" + appWidgetId, GROUP_SEL_ALL_BY_CAT);
     }
 
     public static String getFilterMode(Context context, int appWidgetId) {
@@ -75,7 +133,23 @@ public final class WidgetPrefs {
     }
 
     public static String getThemeMode(Context context, int appWidgetId) {
-        return prefs(context).getString("theme_" + appWidgetId, THEME_LIGHT);
+        return prefs(context).getString("theme_" + appWidgetId, THEME_SYSTEM);
+    }
+
+    public static boolean isDarkThemeActive(Context context, int appWidgetId) {
+        String mode = getThemeMode(context, appWidgetId);
+        if (THEME_DARK.equals(mode)) return true;
+        if (THEME_LIGHT.equals(mode)) return false;
+        int nightMask = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return nightMask == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    public static String getGroupBy(Context context, int appWidgetId) {
+        return prefs(context).getString("group_" + appWidgetId, GROUP_NONE);
+    }
+
+    public static String getSortBy(Context context, int appWidgetId) {
+        return prefs(context).getString("sort_" + appWidgetId, SORT_DUE_ASC);
     }
 
     public static boolean isShowQuickAdd(Context context, int appWidgetId) {
@@ -91,28 +165,262 @@ public final class WidgetPrefs {
             .edit()
             .remove("filter_" + appWidgetId)
             .remove("theme_" + appWidgetId)
+            .remove("group_" + appWidgetId)
+            .remove("sort_" + appWidgetId)
+            .remove("group_sel_" + appWidgetId)
             .remove("quick_add_" + appWidgetId)
             .remove("compact_rows_" + appWidgetId)
             .apply();
     }
 
+    private static int priorityWeight(String priority) {
+        if ("critical".equals(priority)) return 4;
+        if ("high".equals(priority)) return 3;
+        if ("low".equals(priority)) return 1;
+        return 2;
+    }
+
+    private static String scheduleSortKey(WidgetTaskRow row) {
+        if (row.scheduleDate == null || row.scheduleDate.isEmpty()) {
+            return "9999-99-99 99:99";
+        }
+        String t = (row.scheduleTime != null && !row.scheduleTime.isEmpty()) ? row.scheduleTime : "23:59";
+        return row.scheduleDate + " " + t;
+    }
+
+    private static void sortTasks(List<WidgetTaskRow> rows, final String sortBy) {
+        if (rows == null || rows.size() <= 1) return;
+        Collections.sort(rows, new Comparator<WidgetTaskRow>() {
+            @Override
+            public int compare(WidgetTaskRow a, WidgetTaskRow b) {
+                if (SORT_TITLE_ASC.equals(sortBy)) {
+                    int cmp = a.title.compareToIgnoreCase(b.title);
+                    if (cmp != 0) return cmp;
+                } else if (SORT_PRIORITY_DESC.equals(sortBy)) {
+                    int pa = priorityWeight(a.priority);
+                    int pb = priorityWeight(b.priority);
+                    if (pa != pb) return Integer.compare(pb, pa);
+                    int overCmp = Boolean.compare(b.isOverdue, a.isOverdue);
+                    if (overCmp != 0) return overCmp;
+                } else if (SORT_DUE_DESC.equals(sortBy)) {
+                    boolean aHas = a.scheduleDate != null && !a.scheduleDate.isEmpty();
+                    boolean bHas = b.scheduleDate != null && !b.scheduleDate.isEmpty();
+                    if (aHas != bHas) return aHas ? -1 : 1;
+                    int cmp = scheduleSortKey(b).compareTo(scheduleSortKey(a));
+                    if (cmp != 0) return cmp;
+                    return Integer.compare(priorityWeight(b.priority), priorityWeight(a.priority));
+                }
+                // Default: SORT_DUE_ASC (Overdue first, then earliest schedule, then highest priority)
+                int overCmp = Boolean.compare(b.isOverdue, a.isOverdue);
+                if (overCmp != 0) return overCmp;
+                int schedCmp = scheduleSortKey(a).compareTo(scheduleSortKey(b));
+                if (schedCmp != 0) return schedCmp;
+                int prioCmp = Integer.compare(priorityWeight(b.priority), priorityWeight(a.priority));
+                if (prioCmp != 0) return prioCmp;
+                return a.title.compareToIgnoreCase(b.title);
+            }
+        });
+    }
+
     public static List<WidgetTaskRow> getTasksForWidget(Context context, int appWidgetId) {
         WidgetSnapshotData data = loadSnapshot(context);
         String filterMode = getFilterMode(context, appWidgetId);
+        List<WidgetTaskRow> result;
         if (FILTER_ALL.equals(filterMode)) {
-            return data.activeTasks;
-        }
-        if (FILTER_OVERDUE.equals(filterMode)) {
+            result = new ArrayList<>(data.activeTasks);
+        } else if (FILTER_OVERDUE.equals(filterMode)) {
             List<WidgetTaskRow> source = !data.activeTasks.isEmpty() ? data.activeTasks : data.topTasks;
-            List<WidgetTaskRow> urgent = new ArrayList<>();
+            result = new ArrayList<>();
             for (WidgetTaskRow row : source) {
                 if (row.isOverdue || "critical".equals(row.priority)) {
-                    urgent.add(row);
+                    result.add(row);
                 }
             }
-            return urgent;
+        } else {
+            result = new ArrayList<>(data.topTasks);
         }
-        return data.topTasks;
+        sortTasks(result, getSortBy(context, appWidgetId));
+        return result;
+    }
+
+    public static List<WidgetTaskRow> getTasksForGroupWidget(Context context, int appWidgetId) {
+        WidgetSnapshotData data = loadSnapshot(context);
+        String selection = getGroupSelection(context, appWidgetId);
+        List<WidgetTaskRow> source = !data.activeTasks.isEmpty() ? data.activeTasks : data.topTasks;
+        List<WidgetTaskRow> result = new ArrayList<>();
+
+        if (GROUP_SEL_TODAY.equals(selection)) {
+            result.addAll(data.topTasks);
+        } else if (GROUP_SEL_OVERDUE.equals(selection)) {
+            for (WidgetTaskRow row : source) {
+                if (row.isOverdue || "critical".equals(row.priority)) {
+                    result.add(row);
+                }
+            }
+        } else if (selection != null && selection.startsWith(GROUP_SEL_CAT_PREFIX)) {
+            String targetCat = selection.substring(GROUP_SEL_CAT_PREFIX.length());
+            for (WidgetTaskRow row : source) {
+                if (targetCat.equalsIgnoreCase(row.category)) {
+                    result.add(row);
+                }
+            }
+        } else {
+            result.addAll(source);
+        }
+
+        sortTasks(result, getSortBy(context, appWidgetId));
+        return result;
+    }
+
+    private static String resolveTodayStr(WidgetSnapshotData data) {
+        if (data.todayStr != null && !data.todayStr.isEmpty()) {
+            return data.todayStr;
+        }
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    public static List<WidgetDisplayItem> getDisplayItemsForWidget(
+        Context context,
+        int appWidgetId,
+        boolean isGroupWidget
+    ) {
+        WidgetSnapshotData data = loadSnapshot(context);
+        List<WidgetTaskRow> sortedTasks = isGroupWidget
+            ? getTasksForGroupWidget(context, appWidgetId)
+            : getTasksForWidget(context, appWidgetId);
+
+        String effectiveGroup = getGroupBy(context, appWidgetId);
+        if (isGroupWidget) {
+            String sel = getGroupSelection(context, appWidgetId);
+            if (GROUP_SEL_ALL_BY_CAT.equals(sel)) {
+                effectiveGroup = GROUP_CATEGORY;
+            } else if (GROUP_SEL_PRIORITY.equals(sel)) {
+                effectiveGroup = GROUP_PRIORITY;
+            } else if (GROUP_SEL_SCHEDULE.equals(sel)) {
+                effectiveGroup = GROUP_SCHEDULE;
+            }
+        }
+
+        if (GROUP_NONE.equals(effectiveGroup) || sortedTasks.isEmpty()) {
+            List<WidgetDisplayItem> flat = new ArrayList<>(sortedTasks.size());
+            for (WidgetTaskRow row : sortedTasks) {
+                flat.add(WidgetDisplayItem.task(row));
+            }
+            return flat;
+        }
+
+        Map<String, List<WidgetTaskRow>> buckets = new LinkedHashMap<>();
+        if (GROUP_CATEGORY.equals(effectiveGroup)) {
+            for (String cat : data.categories) {
+                buckets.put(cat, new ArrayList<WidgetTaskRow>());
+            }
+            List<String> extraCats = new ArrayList<>();
+            for (WidgetTaskRow row : sortedTasks) {
+                String catKey = row.category.isEmpty() ? "Umum" : row.category;
+                String matchedKey = null;
+                for (String existing : buckets.keySet()) {
+                    if (existing.equalsIgnoreCase(catKey)) {
+                        matchedKey = existing;
+                        break;
+                    }
+                }
+                if (matchedKey == null) {
+                    matchedKey = catKey;
+                    buckets.put(matchedKey, new ArrayList<WidgetTaskRow>());
+                    extraCats.add(matchedKey);
+                }
+                buckets.get(matchedKey).add(row);
+            }
+        } else if (GROUP_PRIORITY.equals(effectiveGroup)) {
+            buckets.put("Prioritas Kritis", new ArrayList<WidgetTaskRow>());
+            buckets.put("Prioritas Tinggi", new ArrayList<WidgetTaskRow>());
+            buckets.put("Prioritas Sedang", new ArrayList<WidgetTaskRow>());
+            buckets.put("Prioritas Rendah", new ArrayList<WidgetTaskRow>());
+            for (WidgetTaskRow row : sortedTasks) {
+                String key;
+                if ("critical".equals(row.priority)) key = "Prioritas Kritis";
+                else if ("high".equals(row.priority)) key = "Prioritas Tinggi";
+                else if ("low".equals(row.priority)) key = "Prioritas Rendah";
+                else key = "Prioritas Sedang";
+                buckets.get(key).add(row);
+            }
+        } else if (GROUP_SCHEDULE.equals(effectiveGroup)) {
+            String todayStr = resolveTodayStr(data);
+            buckets.put("Terlambat", new ArrayList<WidgetTaskRow>());
+            buckets.put("Hari Ini", new ArrayList<WidgetTaskRow>());
+            buckets.put("Mendatang", new ArrayList<WidgetTaskRow>());
+            buckets.put("Tanpa Jadwal", new ArrayList<WidgetTaskRow>());
+            for (WidgetTaskRow row : sortedTasks) {
+                String key;
+                if (row.isOverdue) key = "Terlambat";
+                else if (todayStr.equals(row.scheduleDate)) key = "Hari Ini";
+                else if (row.scheduleDate != null && !row.scheduleDate.isEmpty()) key = "Mendatang";
+                else key = "Tanpa Jadwal";
+                buckets.get(key).add(row);
+            }
+        }
+
+        List<WidgetDisplayItem> out = new ArrayList<>();
+        for (Map.Entry<String, List<WidgetTaskRow>> entry : buckets.entrySet()) {
+            List<WidgetTaskRow> groupList = entry.getValue();
+            if (groupList == null || groupList.isEmpty()) continue;
+            out.add(WidgetDisplayItem.header(entry.getKey(), groupList.size()));
+            for (WidgetTaskRow row : groupList) {
+                out.add(WidgetDisplayItem.task(row));
+            }
+        }
+        return out;
+    }
+
+    public static List<GroupOption> getGroupPickerOptions(Context context) {
+        WidgetSnapshotData data = loadSnapshot(context);
+        List<WidgetTaskRow> source = !data.activeTasks.isEmpty() ? data.activeTasks : data.topTasks;
+        List<GroupOption> options = new ArrayList<>();
+
+        int overdueOrCrit = 0;
+        Map<String, Integer> catCounts = new LinkedHashMap<>();
+        for (String cat : data.categories) {
+            catCounts.put(cat, 0);
+        }
+        for (WidgetTaskRow row : source) {
+            if (row.isOverdue || "critical".equals(row.priority)) overdueOrCrit++;
+            String catKey = row.category.isEmpty() ? "Umum" : row.category;
+            String matched = null;
+            for (String k : catCounts.keySet()) {
+                if (k.equalsIgnoreCase(catKey)) {
+                    matched = k;
+                    break;
+                }
+            }
+            if (matched == null) {
+                catCounts.put(catKey, 1);
+            } else {
+                catCounts.put(matched, catCounts.get(matched) + 1);
+            }
+        }
+
+        options.add(new GroupOption(GROUP_SEL_ALL_BY_CAT, "Semua Kategori (Per Grup)", source.size()));
+        options.add(new GroupOption(GROUP_SEL_PRIORITY, "Kelompokkan: Prioritas", source.size()));
+        options.add(new GroupOption(GROUP_SEL_SCHEDULE, "Kelompokkan: Jadwal", source.size()));
+        options.add(new GroupOption(GROUP_SEL_TODAY, "Fokus Hari Ini & Terlambat", data.topTasks.size()));
+        options.add(new GroupOption(GROUP_SEL_OVERDUE, "Terlambat & Kritis", overdueOrCrit));
+
+        for (Map.Entry<String, Integer> entry : catCounts.entrySet()) {
+            options.add(new GroupOption(GROUP_SEL_CAT_PREFIX + entry.getKey(), "Kategori: " + entry.getKey(), entry.getValue()));
+        }
+        return options;
+    }
+
+    public static String getGroupSelectionLabel(Context context, int appWidgetId) {
+        String sel = getGroupSelection(context, appWidgetId);
+        if (GROUP_SEL_PRIORITY.equals(sel)) return "Per Prioritas";
+        if (GROUP_SEL_SCHEDULE.equals(sel)) return "Per Jadwal";
+        if (GROUP_SEL_TODAY.equals(sel)) return "Fokus Hari Ini";
+        if (GROUP_SEL_OVERDUE.equals(sel)) return "Terlambat & Kritis";
+        if (sel != null && sel.startsWith(GROUP_SEL_CAT_PREFIX)) {
+            return sel.substring(GROUP_SEL_CAT_PREFIX.length());
+        }
+        return "Semua Kategori";
     }
 
     public static String getFilterLabel(String filterMode) {
@@ -158,6 +466,19 @@ public final class WidgetPrefs {
         );
     }
 
+    public static PendingIntent createGroupPickerPendingIntent(Context context, int appWidgetId) {
+        Intent intent = new Intent(context, WidgetGroupPickerActivity.class);
+        intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        intent.setData(Uri.parse("taskflowwidget://grouppicker/" + appWidgetId));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(
+            context,
+            85000 + appWidgetId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
     public static void broadcastUpdateAllWidgets(Context context) {
         if (context == null) return;
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
@@ -169,6 +490,14 @@ public final class WidgetPrefs {
                 TaskListWidgetProvider.updateAppWidget(context, manager, id);
             }
             manager.notifyAppWidgetViewDataChanged(listIds, R.id.widget_list_view);
+        }
+
+        int[] groupIds = manager.getAppWidgetIds(new ComponentName(context, TaskGroupWidgetProvider.class));
+        if (groupIds != null && groupIds.length > 0) {
+            for (int id : groupIds) {
+                TaskGroupWidgetProvider.updateAppWidget(context, manager, id);
+            }
+            manager.notifyAppWidgetViewDataChanged(groupIds, R.id.widget_group_list_view);
         }
 
         int[] compactIds = manager.getAppWidgetIds(new ComponentName(context, TaskCompactWidgetProvider.class));

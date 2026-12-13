@@ -373,6 +373,14 @@ export function sanitizeWorkspaceSettings(
     theme: s.theme === 'dark' ? 'dark' : 'light',
     soundEnabled: s.soundEnabled !== false,
     pushEnabled: s.pushEnabled !== false,
+    deadlineSnoozeMinutes:
+      typeof s.deadlineSnoozeMinutes === 'number' && !Number.isNaN(s.deadlineSnoozeMinutes)
+        ? Math.max(1, Math.min(10080, Math.round(s.deadlineSnoozeMinutes)))
+        : 15,
+    reminderSnoozeMinutes:
+      typeof s.reminderSnoozeMinutes === 'number' && !Number.isNaN(s.reminderSnoozeMinutes)
+        ? Math.max(1, Math.min(10080, Math.round(s.reminderSnoozeMinutes)))
+        : 60,
     fcmEnabled: Boolean(s.fcmEnabled),
     fcmVapidKey: typeof s.fcmVapidKey === 'string' ? s.fcmVapidKey.slice(0, 256) : '',
     fcmToken: typeof s.fcmToken === 'string' ? s.fcmToken.slice(0, 512) : '',
@@ -451,6 +459,7 @@ export function sanitizeWorkspaceSettings(
                 ? { viewMode: raw.viewMode }
                 : {}),
               ...(typeof raw.color === 'string' && raw.color ? { color: raw.color.slice(0, 24) } : {}),
+              ...(typeof raw.icon === 'string' && raw.icon ? { icon: raw.icon.slice(0, 40) } : {}),
               enabled: item.enabled !== false,
               order: typeof item.order === 'number' ? item.order : idx,
             };
@@ -598,6 +607,7 @@ export function sanitizeImportedPayload(
       createdAt: typeof n.createdAt === 'string' ? n.createdAt.slice(0, 40) : nowIso,
       read: Boolean(n.read),
       snoozedUntil: typeof n.snoozedUntil === 'string' ? n.snoozedUntil.slice(0, 40) : null,
+      ...(n.kind === 'deadline' || n.kind === 'reminder' ? { kind: n.kind } : {}),
     });
   }
 
@@ -631,6 +641,8 @@ export function createDefaultSettings(): WorkspaceSettings {
     theme: prefersDark ? 'dark' : 'light',
     soundEnabled: true,
     pushEnabled: true,
+    deadlineSnoozeMinutes: 15,
+    reminderSnoozeMinutes: 60,
     fcmEnabled: false,
     fcmVapidKey: '',
     fcmToken: '',

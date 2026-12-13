@@ -495,6 +495,15 @@ export function getTaskTriggerList(
       daysCount: cn.unit === 'days' ? cn.value : 0,
     });
   });
+  if (triggers.length === 0 && !hasValidDeadline(task) && hasValidReminder(task)) {
+    triggers.push({
+      key: 'on_time',
+      leadMs: 0,
+      label: 'Waktunya Sekarang!',
+      isDayUnit: false,
+      daysCount: 0,
+    });
+  }
   return triggers;
 }
 
@@ -535,7 +544,23 @@ export function formatTaskNotifySummary(t: TaskItem): string {
   ].join(', ');
 }
 
-export function playChime(soundEnabled: boolean): void {
+export function formatSnoozeLabel(minutesRaw: number | undefined): string {
+  const mins = Math.max(1, Math.min(10080, Math.round(Number(minutesRaw) || 15)));
+  if (mins === 1440) return 'Besok (24j)';
+  if (mins > 1440 && mins % 1440 === 0) return `${mins / 1440} Hari`;
+  if (mins >= 60 && mins % 60 === 0) return `${mins / 60} Jam`;
+  if (mins > 60) {
+    const h = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return `${h}j ${rem}m`;
+  }
+  return `${mins}m`;
+}
+
+export function playChime(
+  soundEnabled: boolean,
+  kind: 'deadline' | 'reminder' = 'deadline'
+): void {
   if (!soundEnabled || typeof window === 'undefined') return;
   try {
     const AC =
@@ -543,17 +568,38 @@ export function playChime(soundEnabled: boolean): void {
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AC) return;
     const ctx = new AC();
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
-    g.gain.setValueAtTime(0.07, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.42);
-    osc.connect(g);
-    g.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.43);
+    const now = ctx.currentTime;
+
+    const scheduleNote = (
+      startOffset: number,
+      duration: number,
+      freq: number,
+      type: OscillatorType,
+      peakGain: number
+    ) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      g.gain.setValueAtTime(0.0001, now + startOffset);
+      g.gain.linearRampToValueAtTime(peakGain, now + startOffset + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + startOffset + duration);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration + 0.02);
+    };
+
+    if (kind === 'reminder') {
+      // Soft melodic reminder bell: C5 -> G5 (calm & distinct)
+      scheduleNote(0, 0.34, 523.25, 'sine', 0.065);
+      scheduleNote(0.18, 0.45, 783.99, 'sine', 0.06);
+    } else {
+      // Crisp urgent deadline chime: A5 -> C#6 -> E6
+      scheduleNote(0, 0.2, 880, 'triangle', 0.075);
+      scheduleNote(0.12, 0.22, 1108.73, 'triangle', 0.075);
+      scheduleNote(0.24, 0.32, 1318.51, 'triangle', 0.08);
+    }
   } catch {
     // Ignore audio context autoplay errors
   }

@@ -5,9 +5,11 @@
     <string name="package_name">com.taskflowpro.app</string>
     <string name="custom_url_scheme">com.taskflowpro.app</string>
     <string name="widget_list_name">TaskFlow · Daftar Tugas</string>
-    <string name="widget_list_desc">Daftar tugas interaktif dengan opsi filter &amp; tombol catat cepat</string>
+    <string name="widget_list_desc">Daftar semua tugas dengan pengelompokan, sortir, Fokus Hari Ini &amp; catat cepat</string>
     <string name="widget_compact_name">TaskFlow · Fokus Ringkas</string>
     <string name="widget_compact_desc">Ringkasan 3 tugas prioritas dan tombol catat cepat</string>
     <string name="widget_quick_add_name">TaskFlow · Catat Cepat</string>
     <string name="widget_quick_add_desc">Tombol catat cepat tugas dan ringkasan harian</string>
+    <string name="widget_group_name">TaskFlow · Grup &amp; Kategori</string>
+    <string name="widget_group_desc">Pilih kategori atau mode pengelompokan langsung dari dropdown widget</string>
 </resources>

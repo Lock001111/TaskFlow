@@ -20,6 +20,12 @@
         "pushEnabled": {
           "type": "boolean"
         },
+        "deadlineSnoozeMinutes": {
+          "type": "integer"
+        },
+        "reminderSnoozeMinutes": {
+          "type": "integer"
+        },
         "categories": {
           "type": "array"
         },

@@ -1,14 +1,18 @@
 import React from 'react';
-import { Bell, BellRing, Check, Clock, Trash2, X } from 'lucide-react';
+import { Bell, BellRing, CalendarClock, Check, Clock, Trash2, X } from 'lucide-react';
 import type { InAppNotification } from '../types/taskflow';
+import { formatSnoozeLabel } from '../lib/utils';
 
 interface NotificationCenterModalProps {
   open: boolean;
   notifications: InAppNotification[];
   permissionStatus: NotificationPermission | 'unsupported';
+  deadlineSnoozeMinutes?: number;
+  reminderSnoozeMinutes?: number;
   onClose: () => void;
   onRequestPermission: () => void;
   onTestUrgentPush: () => void;
+  onTestReminderPush?: () => void;
   onClearAll: () => void;
   onCompleteTaskFromNotif: (taskId: string) => void;
   onSnoozeNotification: (notifId: string, minutes: number) => void;
@@ -19,9 +23,12 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   open,
   notifications,
   permissionStatus,
+  deadlineSnoozeMinutes = 15,
+  reminderSnoozeMinutes = 60,
   onClose,
   onRequestPermission,
   onTestUrgentPush,
+  onTestReminderPush,
   onClearAll,
   onCompleteTaskFromNotif,
   onSnoozeNotification,
@@ -43,7 +50,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
           <div className="flex items-center gap-2 min-w-0">
             <Bell className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-              Pusat Notifikasi &amp; Push Mendesak
+              Pusat Notifikasi &amp; Pengingat
             </h2>
           </div>
           <button
@@ -74,9 +81,19 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 onClick={onTestUrgentPush}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs font-semibold hover:bg-amber-100 cursor-pointer"
               >
-                <BellRing className="w-3.5 h-3.5" />
-                Uji Push Mendesak
+                <CalendarClock className="w-3.5 h-3.5" />
+                Uji Push Deadline
               </button>
+              {onTestReminderPush && (
+                <button
+                  type="button"
+                  onClick={onTestReminderPush}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-300 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 text-xs font-semibold hover:bg-teal-100 cursor-pointer"
+                >
+                  <BellRing className="w-3.5 h-3.5" />
+                  Uji Push Reminder
+                </button>
+              )}
             </div>
             {notifications.length > 0 && (
               <button
@@ -109,53 +126,74 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
             </div>
           ) : (
             <div className="space-y-2">
-              {notifications.map((n) => (
-                <div
-                  key={n.id}
-                  className={`p-3 rounded-lg border space-y-1.5 ${
-                    n.urgent
-                      ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/80'
-                      : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                      {n.title}
-                    </div>
-                    {n.urgent && (
-                      <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 shrink-0">
-                        MENDESAK
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11.5px] text-slate-600 dark:text-slate-300">{n.body}</div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <span className="text-[10.5px] text-slate-400 dark:text-slate-500 tabular-nums">
-                      {new Date(n.createdAt).toLocaleString('id-ID')}
-                    </span>
-                    {n.taskId && n.taskId !== 'test' && (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onSnoozeNotification(n.id, 15)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[32px]"
-                        >
-                          <Clock className="w-3 h-3" />
-                          Tunda 15m
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onCompleteTaskFromNotif(n.taskId)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer min-h-[32px]"
-                        >
-                          <Check className="w-3 h-3" />
-                          Selesaikan
-                        </button>
+              {notifications.map((n) => {
+                const notifKind: 'deadline' | 'reminder' =
+                  n.kind || (n.title.startsWith('Pengingat') ? 'reminder' : 'deadline');
+                const snoozeMins =
+                  notifKind === 'reminder' ? reminderSnoozeMinutes : deadlineSnoozeMinutes;
+                const snoozeLabel = formatSnoozeLabel(snoozeMins);
+
+                return (
+                  <div
+                    key={n.id}
+                    className={`p-3 rounded-lg border space-y-1.5 ${
+                      n.urgent
+                        ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/80'
+                        : notifKind === 'reminder'
+                        ? 'bg-teal-50/60 dark:bg-teal-950/25 border-teal-200 dark:border-teal-800/70'
+                        : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        {n.title}
                       </div>
-                    )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                            notifKind === 'reminder'
+                              ? 'bg-teal-100 dark:bg-teal-900/60 text-teal-700 dark:text-teal-300'
+                              : 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300'
+                          }`}
+                        >
+                          {notifKind === 'reminder' ? 'REMINDER' : 'DEADLINE'}
+                        </span>
+                        {n.urgent && (
+                          <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                            MENDESAK
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-[11.5px] text-slate-600 dark:text-slate-300">{n.body}</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="text-[10.5px] text-slate-400 dark:text-slate-500 tabular-nums">
+                        {new Date(n.createdAt).toLocaleString('id-ID')}
+                      </span>
+                      {n.taskId && n.taskId !== 'test' && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onSnoozeNotification(n.id, snoozeMins)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[32px]"
+                          >
+                            <Clock className="w-3 h-3" />
+                            Tunda {snoozeLabel}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onCompleteTaskFromNotif(n.taskId)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer min-h-[32px]"
+                          >
+                            <Check className="w-3 h-3" />
+                            Selesaikan
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

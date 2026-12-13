@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
-import type { Priority, TaskItem } from '../types/taskflow';
+import type { CategoryGroup, Priority, TaskItem } from '../types/taskflow';
 import { hasValidDeadline, hasValidReminder, parseDueTimestamp, toDateStr, uid } from './utils';
 
 export type AppRuntimeMode = 'capacitor-native' | 'pwa-standalone' | 'pwa-browser';
@@ -14,6 +14,9 @@ export interface WidgetFocusTaskItem {
   scheduleDate: string | null;
   scheduleTime: string | null;
   isOverdue: boolean;
+  hasDeadline: boolean;
+  hasReminder: boolean;
+  createdAt: string;
 }
 
 export interface WidgetFocusSnapshot {
@@ -24,6 +27,7 @@ export interface WidgetFocusSnapshot {
   overdueCount: number;
   inboxPendingCount: number;
   activeCount: number;
+  categories?: string[];
   topTasks: WidgetFocusTaskItem[];
   activeTasks: WidgetFocusTaskItem[];
 }
@@ -63,7 +67,8 @@ export function detectAppRuntimeMode(): AppRuntimeMode {
 
 export function buildWidgetFocusSnapshot(
   tasks: TaskItem[],
-  todayStr: string = toDateStr(new Date())
+  todayStr: string = toDateStr(new Date()),
+  categories?: CategoryGroup[]
 ): WidgetFocusSnapshot {
   const nowMs = Date.now();
   const active = tasks.filter((t) => t.status === 'active');
@@ -90,6 +95,7 @@ export function buildWidgetFocusSnapshot(
 
   const toWidgetItem = (t: TaskItem): WidgetFocusTaskItem => {
     const isDl = hasValidDeadline(t);
+    const isRem = !isDl && hasValidReminder(t);
     const dueMs = parseDueTimestamp(t);
     return {
       id: t.id,
@@ -97,9 +103,12 @@ export function buildWidgetFocusSnapshot(
       category: t.category,
       subcategory: t.subcategory || '',
       priority: t.priority,
-      scheduleDate: isDl ? t.dueDate : t.hasReminder ? t.reminderDate || null : null,
-      scheduleTime: isDl ? t.dueTime : t.hasReminder ? t.reminderTime || null : null,
+      scheduleDate: isDl ? t.dueDate : isRem ? t.reminderDate || null : null,
+      scheduleTime: isDl ? t.dueTime : isRem ? t.reminderTime || null : null,
       isOverdue: Boolean(isDl && dueMs !== null && dueMs < nowMs),
+      hasDeadline: isDl,
+      hasReminder: isRem,
+      createdAt: t.createdAt || '',
     };
   };
 
@@ -130,8 +139,9 @@ export function buildWidgetFocusSnapshot(
     return (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2);
   });
 
-  const topTasks: WidgetFocusTaskItem[] = sortedFocus.slice(0, 8).map(toWidgetItem);
-  const activeTasks: WidgetFocusTaskItem[] = sortedAllActive.slice(0, 12).map(toWidgetItem);
+  // Remove arbitrary 8/12 item caps so Android home-screen widgets display all user tasks (safety cap 500)
+  const topTasks: WidgetFocusTaskItem[] = sortedFocus.slice(0, 500).map(toWidgetItem);
+  const activeTasks: WidgetFocusTaskItem[] = sortedAllActive.slice(0, 500).map(toWidgetItem);
 
   return {
     version: 1,
@@ -141,6 +151,9 @@ export function buildWidgetFocusSnapshot(
     overdueCount: overdue.length,
     inboxPendingCount: inboxPending.length,
     activeCount: active.length,
+    ...(Array.isArray(categories) && categories.length > 0
+      ? { categories: categories.map((c) => c.name) }
+      : {}),
     topTasks,
     activeTasks,
   };
@@ -148,9 +161,10 @@ export function buildWidgetFocusSnapshot(
 
 export function publishWidgetFocusSnapshot(
   tasks: TaskItem[],
-  todayStr: string = toDateStr(new Date())
+  todayStr: string = toDateStr(new Date()),
+  categories?: CategoryGroup[]
 ): WidgetFocusSnapshot {
-  const snapshot = buildWidgetFocusSnapshot(tasks, todayStr);
+  const snapshot = buildWidgetFocusSnapshot(tasks, todayStr, categories);
   if (typeof window === 'undefined') return snapshot;
   const serialized = JSON.stringify(snapshot);
   try {

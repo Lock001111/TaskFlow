@@ -28,7 +28,7 @@ public class QuickAddWidgetProvider extends AppWidgetProvider {
     public static void updateAppWidget(Context context, AppWidgetManager manager, int appWidgetId) {
         WidgetSnapshotData snapshot = WidgetPrefs.loadSnapshot(context);
         String filterMode = WidgetPrefs.getFilterMode(context, appWidgetId);
-        boolean isDark = WidgetPrefs.THEME_DARK.equals(WidgetPrefs.getThemeMode(context, appWidgetId));
+        boolean isDark = WidgetPrefs.isDarkThemeActive(context, appWidgetId);
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_quick_add);
         views.setInt(
@@ -44,11 +44,15 @@ public class QuickAddWidgetProvider extends AppWidgetProvider {
             "setBackgroundResource",
             isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
         );
-        views.setTextColor(R.id.widget_qa_btn_config, Color.parseColor(isDark ? "#CBD5E1" : "#475569"));
+        views.setInt(
+            R.id.widget_qa_btn_config,
+            "setColorFilter",
+            Color.parseColor(isDark ? "#CBD5E1" : "#475569")
+        );
 
-        String subtitle = snapshot.todayActiveCount + " hari ini · " + snapshot.activeCount + " aktif";
+        String subtitle = snapshot.todayActiveCount + " Hari Ini · " + snapshot.activeCount + " Aktif";
         if (snapshot.overdueCount > 0) {
-            subtitle = snapshot.overdueCount + " terlambat · " + snapshot.todayActiveCount + " hari ini";
+            subtitle = snapshot.overdueCount + " Terlambat · " + snapshot.todayActiveCount + " Hari Ini";
         }
         views.setTextViewText(R.id.widget_qa_subtitle, subtitle);
 
@@ -70,7 +74,7 @@ public class QuickAddWidgetProvider extends AppWidgetProvider {
             WidgetPrefs.createLaunchPendingIntent(
                 context,
                 75000 + appWidgetId,
-                "taskflowpro://open?action=quick-add"
+                "taskflowpro://open?action=quick-add&fromWidget=1"
             )
         );
 

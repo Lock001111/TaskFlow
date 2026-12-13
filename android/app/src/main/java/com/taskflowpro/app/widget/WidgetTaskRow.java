@@ -9,6 +9,9 @@ public class WidgetTaskRow {
     public final String scheduleDate;
     public final String scheduleTime;
     public final boolean isOverdue;
+    public final boolean hasDeadline;
+    public final boolean hasReminder;
+    public final String createdAt;
 
     public WidgetTaskRow(
         String id,
@@ -18,7 +21,10 @@ public class WidgetTaskRow {
         String priority,
         String scheduleDate,
         String scheduleTime,
-        boolean isOverdue
+        boolean isOverdue,
+        boolean hasDeadline,
+        boolean hasReminder,
+        String createdAt
     ) {
         this.id = id != null ? id : "";
         this.title = title != null && !title.isEmpty() ? title : "Tanpa Judul";
@@ -28,16 +34,24 @@ public class WidgetTaskRow {
         this.scheduleDate = scheduleDate != null ? scheduleDate : "";
         this.scheduleTime = scheduleTime != null ? scheduleTime : "";
         this.isOverdue = isOverdue;
+        this.hasDeadline = hasDeadline;
+        this.hasReminder = hasReminder;
+        this.createdAt = createdAt != null ? createdAt : "";
     }
 
     public String formatMeta() {
         StringBuilder sb = new StringBuilder();
         if (isOverdue) {
             sb.append("Terlambat");
+        } else if (hasReminder && !hasDeadline && !scheduleDate.isEmpty()) {
+            sb.append("Reminder");
         }
         if (!category.isEmpty()) {
             if (sb.length() > 0) sb.append(" · ");
             sb.append(category);
+            if (!subcategory.isEmpty()) {
+                sb.append(" / ").append(subcategory);
+            }
         }
         if (!scheduleDate.isEmpty() || !scheduleTime.isEmpty()) {
             if (sb.length() > 0) sb.append(" · ");
@@ -56,7 +70,7 @@ public class WidgetTaskRow {
 
     public String formatCompactMeta() {
         if (isOverdue) {
-            return !scheduleTime.isEmpty() ? "Telat " + scheduleTime : "Terlambat";
+            return !scheduleTime.isEmpty() ? "Terlambat " + scheduleTime : "Terlambat";
         }
         if (!scheduleTime.isEmpty()) {
             return scheduleTime;

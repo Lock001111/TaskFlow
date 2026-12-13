@@ -237,6 +237,7 @@ function sanitizeQuickCategoryFiltersForCloud(list?: QuickCategoryFilterItem[]) 
       ...(item.groupBy ? { groupBy: String(item.groupBy).slice(0, 40) } : {}),
       ...(item.viewMode ? { viewMode: String(item.viewMode).slice(0, 20) } : {}),
       ...(item.color ? { color: String(item.color).slice(0, 24) } : {}),
+      ...(item.icon ? { icon: String(item.icon).slice(0, 40) } : {}),
       enabled: item.enabled !== false,
       order: typeof item.order === 'number' ? item.order : idx,
     }));
@@ -263,6 +264,14 @@ export async function ensureWorkspaceDoc(
         theme: settings.theme === 'dark' ? 'dark' : 'light',
         soundEnabled: settings.soundEnabled !== false,
         pushEnabled: settings.pushEnabled !== false,
+        deadlineSnoozeMinutes: Math.max(
+          1,
+          Math.min(10080, Math.round(Number(settings.deadlineSnoozeMinutes) || 15))
+        ),
+        reminderSnoozeMinutes: Math.max(
+          1,
+          Math.min(10080, Math.round(Number(settings.reminderSnoozeMinutes) || 60))
+        ),
         fcmEnabled: Boolean(settings.fcmEnabled),
         fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
         categories: sanitizeCategoriesForCloud(settings.categories),
@@ -319,6 +328,14 @@ export async function syncWorkspaceSettingsToCloud(
       theme: settings.theme === 'dark' ? 'dark' : 'light',
       soundEnabled: settings.soundEnabled !== false,
       pushEnabled: settings.pushEnabled !== false,
+      deadlineSnoozeMinutes: Math.max(
+        1,
+        Math.min(10080, Math.round(Number(settings.deadlineSnoozeMinutes) || 15))
+      ),
+      reminderSnoozeMinutes: Math.max(
+        1,
+        Math.min(10080, Math.round(Number(settings.reminderSnoozeMinutes) || 60))
+      ),
       fcmEnabled: Boolean(settings.fcmEnabled),
       fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
       categories: sanitizeCategoriesForCloud(settings.categories),
@@ -875,6 +892,10 @@ function mapWorkspaceDocToPartial(d: Record<string, unknown>): Partial<Workspace
     theme: d.theme === 'dark' ? 'dark' : 'light',
     soundEnabled: d.soundEnabled !== false,
     pushEnabled: d.pushEnabled !== false,
+    deadlineSnoozeMinutes:
+      typeof d.deadlineSnoozeMinutes === 'number' ? d.deadlineSnoozeMinutes : undefined,
+    reminderSnoozeMinutes:
+      typeof d.reminderSnoozeMinutes === 'number' ? d.reminderSnoozeMinutes : undefined,
     fcmEnabled: Boolean(d.fcmEnabled),
     fcmVapidKey: typeof d.fcmVapidKey === 'string' ? d.fcmVapidKey : undefined,
     categories: Array.isArray(d.categories) ? (d.categories as CategoryGroup[]) : undefined,

@@ -12,15 +12,21 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class TaskWidgetService extends RemoteViewsService {
+    public static final String EXTRA_IS_GROUP_WIDGET = "is_group_widget";
+
     @Override
     public RemoteViewsFactory onGetViewFactory(Intent intent) {
         return new TaskRemoteViewsFactory(getApplicationContext(), intent);
     }
 
     private static class TaskRemoteViewsFactory implements RemoteViewsFactory {
+        private static final int TYPE_HEADER = 0;
+        private static final int TYPE_TASK = 1;
+
         private final Context context;
         private final int appWidgetId;
-        private List<WidgetTaskRow> items = new ArrayList<>();
+        private final boolean isGroupWidget;
+        private List<WidgetDisplayItem> items = new ArrayList<>();
 
         TaskRemoteViewsFactory(Context context, Intent intent) {
             this.context = context;
@@ -28,16 +34,17 @@ public class TaskWidgetService extends RemoteViewsService {
                 AppWidgetManager.EXTRA_APPWIDGET_ID,
                 AppWidgetManager.INVALID_APPWIDGET_ID
             );
+            this.isGroupWidget = intent.getBooleanExtra(EXTRA_IS_GROUP_WIDGET, false);
         }
 
         @Override
         public void onCreate() {
-            items = WidgetPrefs.getTasksForWidget(context, appWidgetId);
+            items = WidgetPrefs.getDisplayItemsForWidget(context, appWidgetId, isGroupWidget);
         }
 
         @Override
         public void onDataSetChanged() {
-            items = WidgetPrefs.getTasksForWidget(context, appWidgetId);
+            items = WidgetPrefs.getDisplayItemsForWidget(context, appWidgetId, isGroupWidget);
         }
 
         @Override
@@ -55,8 +62,25 @@ public class TaskWidgetService extends RemoteViewsService {
             if (position < 0 || position >= items.size()) {
                 return null;
             }
-            WidgetTaskRow row = items.get(position);
-            boolean isDark = WidgetPrefs.THEME_DARK.equals(WidgetPrefs.getThemeMode(context, appWidgetId));
+            WidgetDisplayItem item = items.get(position);
+            boolean isDark = WidgetPrefs.isDarkThemeActive(context, appWidgetId);
+
+            if (item.isHeader) {
+                RemoteViews headerRv = new RemoteViews(context.getPackageName(), R.layout.widget_group_header);
+                headerRv.setTextViewText(R.id.widget_group_header_title, item.headerTitle);
+                headerRv.setTextColor(
+                    R.id.widget_group_header_title,
+                    Color.parseColor(isDark ? "#818CF8" : "#4F46E5")
+                );
+                headerRv.setTextViewText(R.id.widget_group_header_count, String.valueOf(item.headerCount));
+                headerRv.setTextColor(
+                    R.id.widget_group_header_count,
+                    Color.parseColor(isDark ? "#94A3B8" : "#64748B")
+                );
+                return headerRv;
+            }
+
+            WidgetTaskRow row = item.task;
             boolean isCompact = WidgetPrefs.isCompactRows(context, appWidgetId);
 
             RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_task_item);
@@ -75,11 +99,17 @@ public class TaskWidgetService extends RemoteViewsService {
             rv.setTextViewText(R.id.widget_item_meta, row.formatMeta());
             rv.setTextColor(
                 R.id.widget_item_meta,
-                Color.parseColor(row.isOverdue ? (isDark ? "#FB7185" : "#E11D48") : (isDark ? "#94A3B8" : "#64748B"))
+                Color.parseColor(
+                    row.isOverdue
+                        ? (isDark ? "#FB7185" : "#E11D48")
+                        : (isDark ? "#94A3B8" : "#64748B")
+                )
             );
 
             Intent fillIntent = new Intent();
-            fillIntent.setData(Uri.parse("taskflowpro://open?view=tasks&taskId=" + Uri.encode(row.id)));
+            fillIntent.setData(
+                Uri.parse("taskflowpro://open?view=tasks&taskId=" + Uri.encode(row.id) + "&fromWidget=1")
+            );
             rv.setOnClickFillInIntent(R.id.widget_item_root, fillIntent);
             return rv;
         }
@@ -91,7 +121,14 @@ public class TaskWidgetService extends RemoteViewsService {
 
         @Override
         public int getViewTypeCount() {
-            return 1;
+            return 2;
+        }
+
+        public int getItemViewType(int position) {
+            if (position >= 0 && position < items.size() && items.get(position).isHeader) {
+                return TYPE_HEADER;
+            }
+            return TYPE_TASK;
         }
 
         @Override

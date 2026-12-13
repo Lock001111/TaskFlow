@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/config_scroll_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#F8FAFC"
+    android:clipToPadding="false"
     android:fillViewport="true">
 
     <LinearLayout
@@ -24,58 +26,132 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="16dp"
-            android:text="Pilih daftar tugas dan tampilan untuk widget ini di layar utama HP Anda."
+            android:text="Atur sumber tugas, pengelompokan, urutan sortir, dan tema warna untuk widget ini."
             android:textColor="#475569"
             android:textSize="13sp" />
 
-        <TextView
+        <LinearLayout
+            android:id="@+id/layout_filter_section"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Sumber Daftar Tugas"
-            android:textColor="#0F172A"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
 
-        <RadioGroup
-            android:id="@+id/rg_filter_mode"
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Sumber Daftar Tugas"
+                android:textColor="#0F172A"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/rg_filter_mode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/widget_bg_light"
+                android:padding="10dp">
+
+                <RadioButton
+                    android:id="@+id/rb_filter_focus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
+                    android:text="Fokus Hari Ini &amp; Terlambat"
+                    android:textColor="#0F172A"
+                    android:textSize="14sp" />
+
+                <RadioButton
+                    android:id="@+id/rb_filter_all"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
+                    android:text="Semua Tugas Aktif"
+                    android:textColor="#0F172A"
+                    android:textSize="14sp" />
+
+                <RadioButton
+                    android:id="@+id/rb_filter_overdue"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
+                    android:text="Hanya Terlambat &amp; Kritis"
+                    android:textColor="#0F172A"
+                    android:textSize="14sp" />
+            </RadioGroup>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/layout_group_sort_section"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="16dp"
-            android:background="@drawable/widget_bg_light"
-            android:padding="10dp">
+            android:orientation="vertical">
 
-            <RadioButton
-                android:id="@+id/rb_filter_focus"
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:checked="true"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:text="Fokus Hari Ini &amp; Terlambat"
+                android:text="Pengelompokan &amp; Urutan Tugas"
                 android:textColor="#0F172A"
-                android:textSize="14sp" />
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-            <RadioButton
-                android:id="@+id/rb_filter_all"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:text="Semua Tugas Aktif"
-                android:textColor="#0F172A"
-                android:textSize="14sp" />
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/widget_bg_light"
+                android:orientation="vertical"
+                android:padding="12dp">
 
-            <RadioButton
-                android:id="@+id/rb_filter_overdue"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:text="Hanya Terlambat &amp; Kritis"
-                android:textColor="#0F172A"
-                android:textSize="14sp" />
-        </RadioGroup>
+                <LinearLayout
+                    android:id="@+id/layout_group_spinner_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="4dp"
+                        android:text="Pengelompokan (Group By)"
+                        android:textColor="#475569"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <Spinner
+                        android:id="@+id/sp_group_by"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:background="@drawable/widget_btn_subtle_light"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:text="Urutan Sortir (Sort By)"
+                    android:textColor="#475569"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+
+                <Spinner
+                    android:id="@+id/sp_sort_by"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="@drawable/widget_btn_subtle_light"
+                    android:paddingLeft="10dp"
+                    android:paddingRight="10dp" />
+            </LinearLayout>
+        </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
@@ -95,10 +171,20 @@
             android:padding="10dp">
 
             <RadioButton
-                android:id="@+id/rb_theme_light"
+                android:id="@+id/rb_theme_system"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="true"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:text="Ikuti Tema Sistem (Otomatis)"
+                android:textColor="#0F172A"
+                android:textSize="14sp" />
+
+            <RadioButton
+                android:id="@+id/rb_theme_light"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:paddingTop="6dp"
                 android:paddingBottom="6dp"
                 android:text="Terang (Light)"
@@ -116,44 +202,51 @@
                 android:textSize="14sp" />
         </RadioGroup>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Opsi Tambahan"
-            android:textColor="#0F172A"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
         <LinearLayout
+            android:id="@+id/layout_extra_options"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="20dp"
-            android:background="@drawable/widget_bg_light"
-            android:orientation="vertical"
-            android:padding="10dp">
+            android:orientation="vertical">
 
-            <CheckBox
-                android:id="@+id/cb_show_quick_add"
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:checked="true"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:text="Tampilkan tombol + Catat Cepat"
+                android:text="Opsi Tambahan"
                 android:textColor="#0F172A"
-                android:textSize="14sp" />
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-            <CheckBox
-                android:id="@+id/cb_compact_rows"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:checked="true"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:text="Tampilan baris padat (1 baris judul)"
-                android:textColor="#0F172A"
-                android:textSize="14sp" />
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="20dp"
+                android:background="@drawable/widget_bg_light"
+                android:orientation="vertical"
+                android:padding="10dp">
+
+                <CheckBox
+                    android:id="@+id/cb_show_quick_add"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
+                    android:text="Tampilkan tombol + Catat Cepat"
+                    android:textColor="#0F172A"
+                    android:textSize="14sp" />
+
+                <CheckBox
+                    android:id="@+id/cb_compact_rows"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
+                    android:text="Tampilan baris padat (1 baris judul)"
+                    android:textColor="#0F172A"
+                    android:textSize="14sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <Button

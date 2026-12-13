@@ -29,6 +29,7 @@ import {
   type TaskViewMode,
 } from '../types/taskflow';
 import { getCategoryColor, sanitizeId, sortSubcategoriesAlpha, uid } from '../lib/utils';
+import { QUICK_FILTER_ICON_OPTIONS, QuickFilterIcon } from '../lib/quickFilterIcons';
 
 export interface ActiveFilterPresetSnapshot {
   category: string;
@@ -84,6 +85,7 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
   // Form states
   const [label, setLabel] = useState('');
   const [color, setColor] = useState('#6366f1');
+  const [icon, setIcon] = useState<string>('');
   const [category, setCategory] = useState<string>('all');
   const [subcategory, setSubcategory] = useState<string>('all');
   const [status, setStatus] = useState<string>('all');
@@ -110,6 +112,7 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
     setEditingId(null);
     setLabel('');
     setColor('#6366f1');
+    setIcon('');
     setCategory('all');
     setSubcategory('all');
     setStatus('all');
@@ -195,6 +198,7 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
     setEditingId(item.id);
     setLabel(item.label || '');
     setColor(item.color || (item.category ? getCategoryColor(categories, item.category) : '#6366f1'));
+    setIcon(item.icon || '');
     setCategory(item.category || 'all');
     setSubcategory(item.subcategory || 'all');
     setStatus(item.status || 'all');
@@ -243,6 +247,7 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
       ...(sortBy && sortBy !== 'dueAsc' ? { sortBy } : {}),
       ...(groupBy && groupBy !== 'category_sub' ? { groupBy } : {}),
       ...(viewMode && viewMode !== 'list' ? { viewMode } : {}),
+      ...(icon ? { icon } : {}),
       color: color || '#6366f1',
       enabled: true,
       order: editingId
@@ -293,6 +298,7 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
       sortBy: preset.sortBy,
       groupBy: preset.groupBy,
       viewMode: preset.viewMode,
+      ...(preset.icon ? { icon: preset.icon } : {}),
       color: preset.color || (preset.category ? getCategoryColor(categories, preset.category) : '#6366f1'),
       enabled: true,
       order: sortedInitial.length,
@@ -416,6 +422,57 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
                     />
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Row 1b: Icon Picker */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[10.5px] font-bold text-slate-600 dark:text-slate-400">
+                  Ikon Tombol Filter (Opsional)
+                </label>
+                {icon && (
+                  <button
+                    type="button"
+                    onClick={() => setIcon('')}
+                    className="text-[10.5px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    Pakai Titik Warna Saja
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-7 sm:grid-cols-10 gap-1.5 p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                <button
+                  type="button"
+                  title="Titik Warna Saja"
+                  onClick={() => setIcon('')}
+                  className={`h-8 rounded-md border flex items-center justify-center cursor-pointer transition-colors ${
+                    !icon
+                      ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 ring-1 ring-indigo-500/30'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                  }`}
+                >
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
+                </button>
+                {QUICK_FILTER_ICON_OPTIONS.map((opt) => {
+                  const IconComp = opt.Icon;
+                  const active = icon === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.label}
+                      onClick={() => setIcon(opt.id)}
+                      className={`h-8 rounded-md border flex items-center justify-center cursor-pointer transition-colors ${
+                        active
+                          ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-500/30'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                      }`}
+                    >
+                      <IconComp className="w-4 h-4" />
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -599,7 +656,11 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
                 Pratinjau Tombol di Layar:
               </span>
               <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold shadow-xs">
-                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                {icon ? (
+                  <QuickFilterIcon name={icon} className="w-3.5 h-3.5 shrink-0" style={{ color }} />
+                ) : (
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                )}
                 <span>{label.trim() || 'Label Tombol'}</span>
               </div>
             </div>
@@ -648,28 +709,33 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
                   status: 'today',
                   priority: 'critical',
                   color: '#e11d48',
+                  icon: 'flame',
                 },
                 {
                   label: 'Terlambat Prioritas',
                   status: 'overdue',
                   priority: 'high',
                   color: '#f59e0b',
+                  icon: 'alert',
                 },
                 {
                   label: 'Inbox Input Cepat',
                   needsDetails: true,
                   color: '#f59e0b',
+                  icon: 'sparkles',
                 },
                 {
                   label: 'Tugas Selesai',
                   status: 'completed',
                   color: '#10b981',
+                  icon: 'check',
                 },
                 {
                   label: 'Kanban Prioritas',
                   groupBy: 'priority' as TaskGroupByMode,
                   viewMode: 'kanban' as TaskViewMode,
                   color: '#6366f1',
+                  icon: 'layers',
                 },
               ].map((rec) => {
                 const alreadyExists = sortedInitial.some((f) => f.label.toLowerCase() === rec.label.toLowerCase());
@@ -685,7 +751,11 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
                         : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400 hover:text-indigo-600'
                     }`}
                   >
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: rec.color }} />
+                    {rec.icon ? (
+                      <QuickFilterIcon name={rec.icon} className="w-3.5 h-3.5 shrink-0" style={{ color: rec.color }} />
+                    ) : (
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: rec.color }} />
+                    )}
                     <span>{rec.label}</span>
                     {alreadyExists ? (
                       <Check className="w-3 h-3 text-emerald-500" />
@@ -810,10 +880,18 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className="w-3 h-3 rounded-full shrink-0 shadow-xs"
-                            style={{ backgroundColor: itemColor }}
-                          />
+                          {item.icon ? (
+                            <QuickFilterIcon
+                              name={item.icon}
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: itemColor }}
+                            />
+                          ) : (
+                            <span
+                              className="w-3 h-3 rounded-full shrink-0 shadow-xs"
+                              style={{ backgroundColor: itemColor }}
+                            />
+                          )}
                           <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                             {item.label}
                           </span>

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/group_picker_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/widget_bg_light"
+    android:orientation="vertical"
+    android:padding="18dp">
+
+    <TextView
+        android:id="@+id/group_picker_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Pilih Kategori / Grup Widget"
+        android:textColor="#0F172A"
+        android:textSize="16.5sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/group_picker_subtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:layout_marginBottom="12dp"
+        android:text="Tampilan widget akan langsung diperbarui sesuai pilihan Anda."
+        android:textColor="#64748B"
+        android:textSize="12.5sp" />
+
+    <ListView
+        android:id="@+id/group_picker_list"
+        android:layout_width="match_parent"
+        android:layout_height="320dp"
+        android:divider="#E2E8F0"
+        android:dividerHeight="1dp" />
+
+    <Button
+        android:id="@+id/group_picker_cancel"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/widget_btn_subtle_light"
+        android:text="Tutup"
+        android:textAllCaps="false"
+        android:textColor="#475569"
+        android:textSize="13.5sp"
+        android:textStyle="bold" />
+</LinearLayout>

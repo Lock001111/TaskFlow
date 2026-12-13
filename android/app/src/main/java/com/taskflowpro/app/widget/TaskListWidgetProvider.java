@@ -36,7 +36,7 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
     public static void updateAppWidget(Context context, AppWidgetManager manager, int appWidgetId) {
         WidgetSnapshotData snapshot = WidgetPrefs.loadSnapshot(context);
         String filterMode = WidgetPrefs.getFilterMode(context, appWidgetId);
-        boolean isDark = WidgetPrefs.THEME_DARK.equals(WidgetPrefs.getThemeMode(context, appWidgetId));
+        boolean isDark = WidgetPrefs.isDarkThemeActive(context, appWidgetId);
         boolean showQuickAdd = WidgetPrefs.isShowQuickAdd(context, appWidgetId);
         List<WidgetTaskRow> rows = WidgetPrefs.getTasksForWidget(context, appWidgetId);
 
@@ -56,11 +56,36 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
             "setBackgroundResource",
             isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
         );
-        views.setTextColor(R.id.widget_btn_config, Color.parseColor(isDark ? "#CBD5E1" : "#475569"));
+        views.setInt(
+            R.id.widget_btn_config,
+            "setColorFilter",
+            Color.parseColor(isDark ? "#CBD5E1" : "#475569")
+        );
 
-        String subtitle = WidgetPrefs.getFilterLabel(filterMode) + " · " + rows.size() + " tugas";
+        boolean showFocusButton = WidgetPrefs.FILTER_ALL.equals(filterMode);
+        views.setViewVisibility(R.id.widget_btn_focus_today, showFocusButton ? View.VISIBLE : View.GONE);
+        views.setInt(
+            R.id.widget_btn_focus_today,
+            "setBackgroundResource",
+            isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
+        );
+        views.setInt(
+            R.id.widget_btn_focus_today,
+            "setColorFilter",
+            Color.parseColor(isDark ? "#818CF8" : "#4F46E5")
+        );
+        views.setOnClickPendingIntent(
+            R.id.widget_btn_focus_today,
+            WidgetPrefs.createLaunchPendingIntent(
+                context,
+                15000 + appWidgetId,
+                "taskflowpro://open?view=myday"
+            )
+        );
+
+        String subtitle = WidgetPrefs.getFilterLabel(filterMode) + " · " + rows.size() + " Tugas";
         if (snapshot.overdueCount > 0) {
-            subtitle += " · " + snapshot.overdueCount + " telat";
+            subtitle += " · " + snapshot.overdueCount + " Terlambat";
         }
         views.setTextViewText(R.id.widget_subtitle, subtitle);
 
@@ -85,12 +110,13 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
             WidgetPrefs.createLaunchPendingIntent(
                 context,
                 20000 + appWidgetId,
-                "taskflowpro://open?action=quick-add"
+                "taskflowpro://open?action=quick-add&fromWidget=1"
             )
         );
 
         Intent serviceIntent = new Intent(context, TaskWidgetService.class);
         serviceIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        serviceIntent.putExtra(TaskWidgetService.EXTRA_IS_GROUP_WIDGET, false);
         serviceIntent.setData(Uri.parse(serviceIntent.toUri(Intent.URI_INTENT_SCHEME)));
         views.setRemoteAdapter(R.id.widget_list_view, serviceIntent);
         views.setEmptyView(R.id.widget_list_view, R.id.widget_empty_view);

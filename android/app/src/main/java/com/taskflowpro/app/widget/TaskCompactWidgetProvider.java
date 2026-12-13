@@ -52,7 +52,7 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
     public static void updateAppWidget(Context context, AppWidgetManager manager, int appWidgetId) {
         WidgetSnapshotData snapshot = WidgetPrefs.loadSnapshot(context);
         String filterMode = WidgetPrefs.getFilterMode(context, appWidgetId);
-        boolean isDark = WidgetPrefs.THEME_DARK.equals(WidgetPrefs.getThemeMode(context, appWidgetId));
+        boolean isDark = WidgetPrefs.isDarkThemeActive(context, appWidgetId);
         boolean showQuickAdd = WidgetPrefs.isShowQuickAdd(context, appWidgetId);
         List<WidgetTaskRow> rows = WidgetPrefs.getTasksForWidget(context, appWidgetId);
 
@@ -66,9 +66,9 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.widget_compact_title, WidgetPrefs.getFilterLabel(filterMode));
         views.setTextColor(R.id.widget_compact_title, Color.parseColor(isDark ? "#F8FAFC" : "#0F172A"));
 
-        String badge = snapshot.todayActiveCount + " hari ini · " + snapshot.activeCount + " aktif";
+        String badge = snapshot.todayActiveCount + " Hari Ini · " + snapshot.activeCount + " Aktif";
         if (snapshot.overdueCount > 0) {
-            badge = snapshot.overdueCount + " terlambat · " + badge;
+            badge = snapshot.overdueCount + " Terlambat · " + badge;
         }
         views.setTextViewText(R.id.widget_compact_badge, badge);
         views.setTextColor(R.id.widget_compact_badge, Color.parseColor(isDark ? "#94A3B8" : "#64748B"));
@@ -78,8 +78,9 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
             "setBackgroundResource",
             isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
         );
-        views.setTextColor(
+        views.setInt(
             R.id.widget_compact_btn_config,
+            "setColorFilter",
             Color.parseColor(isDark ? "#CBD5E1" : "#475569")
         );
 
@@ -103,7 +104,7 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
             WidgetPrefs.createLaunchPendingIntent(
                 context,
                 50000 + appWidgetId,
-                "taskflowpro://open?action=quick-add"
+                "taskflowpro://open?action=quick-add&fromWidget=1"
             )
         );
 
@@ -140,7 +141,7 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
                     WidgetPrefs.createLaunchPendingIntent(
                         context,
                         60000 + (appWidgetId * 10) + i,
-                        "taskflowpro://open?view=tasks&taskId=" + Uri.encode(row.id)
+                        "taskflowpro://open?view=tasks&taskId=" + Uri.encode(row.id) + "&fromWidget=1"
                     )
                 );
             } else {

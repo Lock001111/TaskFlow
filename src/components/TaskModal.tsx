@@ -915,10 +915,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                         if (!dueDate && reminderDate) setDueDate(reminderDate);
                         if (!dueTime && reminderTime) setDueTime(reminderTime);
                         setHasReminder(false);
-                        if (!editingTask && notifyOffsets.length === 0) {
-                          setNotifyOffsets(
-                            templates.filter((t) => t.enabled && t.defaultChecked).map((t) => t.key)
-                          );
+                        if (notifyOffsets.length === 0 && customNotifs.length === 0) {
+                          const defaults = templates
+                            .filter((t) => t.enabled && t.defaultChecked)
+                            .map((t) => t.key);
+                          setNotifyOffsets(defaults.length > 0 ? defaults : ['on_time']);
                         }
                       }
                     }}
@@ -946,8 +947,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                         if (!reminderDate && dueDate) setReminderDate(dueDate);
                         if (!reminderTime && dueTime) setReminderTime(dueTime);
                         setHasDeadline(false);
-                        setNotifyOffsets([]);
-                        setCustomNotifs([]);
+                        if (notifyOffsets.length === 0 && customNotifs.length === 0) {
+                          const defaults = templates
+                            .filter((t) => t.enabled && t.defaultChecked)
+                            .map((t) => t.key);
+                          setNotifyOffsets(defaults.length > 0 ? defaults : ['on_time']);
+                        }
                       }
                     }}
                     className="rounded border-teal-300 text-teal-600 focus:ring-teal-500"

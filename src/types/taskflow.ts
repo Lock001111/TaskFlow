@@ -4,7 +4,7 @@ export type CustomIntervalUnit = 'days' | 'weeks' | 'months' | 'years';
 export type TaskStatus = 'active' | 'completed';
 export type ThemeMode = 'light' | 'dark';
 export type AppView = 'myday' | 'tasks' | 'calendar' | 'history' | 'settings';
-export type SettingsTab = 'sync' | 'calendar' | 'categories' | 'notifications' | 'export' | 'backup';
+export type SettingsTab = 'general' | 'sync' | 'calendar' | 'categories' | 'notifications' | 'export' | 'backup';
 export type TaskDensity = 'normal' | 'compact';
 export type TaskViewMode = 'list' | 'kanban';
 export type KanbanGroupMode = 'schedule' | 'priority';
@@ -27,7 +27,7 @@ export interface QuickPresetItem {
   system?: boolean;
 }
 
-export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.2';
+export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.3';
 
 export type FloatingBarActionId =
   | 'bulk'
@@ -91,6 +91,7 @@ export interface QuickCategoryFilterItem {
   groupBy?: TaskGroupByMode;
   viewMode?: TaskViewMode;
   color?: string;
+  icon?: string;
   enabled: boolean;
   order: number;
 }
@@ -233,6 +234,7 @@ export interface InAppNotification {
   createdAt: string;
   read: boolean;
   snoozedUntil?: string | null;
+  kind?: 'deadline' | 'reminder';
 }
 
 export interface PinnedHeaders {
@@ -247,6 +249,8 @@ export interface WorkspaceSettings {
   theme: ThemeMode;
   soundEnabled: boolean;
   pushEnabled: boolean;
+  deadlineSnoozeMinutes?: number;
+  reminderSnoozeMinutes?: number;
   fcmEnabled: boolean;
   fcmVapidKey?: string;
   fcmToken?: string;

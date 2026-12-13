@@ -126,6 +126,7 @@ import {
   evaluateDueAndUrgentNotifications,
   initNativeNotificationChannelsAndActions,
   isCapacitorNativeRuntime,
+  refreshNativeNotificationActionTypes,
   registerBackgroundPushAndFcm,
   requestPushNotificationPermission,
   subscribeForegroundFcm,
@@ -160,6 +161,7 @@ import {
   collectKnownTags,
   computeNextDueDate,
   downloadBlob,
+  formatSnoozeLabel,
   getCategoryColor,
   getPriorityMeta,
   getRecurrenceLabel,
@@ -177,6 +179,7 @@ import {
   uid,
   type TaskGroupByMode,
 } from './lib/utils';
+import { QuickFilterIcon } from './lib/quickFilterIcons';
 import {
   downloadExcelImportTemplate,
   exportTasksToExcel,
@@ -265,7 +268,7 @@ export default function App() {
 
   // Navigation & Filters
   const [currentView, setCurrentView] = useState<AppView>('tasks');
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('sync');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [recPeriodFilter, setRecPeriodFilter] = useState<'all' | RecurrenceType>('all');
@@ -379,6 +382,7 @@ export default function App() {
   const ignoreNextPopstateRef = useRef(false);
   const currentViewRef = useRef<AppView>(currentView);
   currentViewRef.current = currentView;
+  const launchedFromWidgetRef = useRef<'quickSheet' | 'taskModal' | null>(null);
   const edgeSwipeRef = useRef<{
     x: number;
     y: number;
@@ -533,8 +537,8 @@ export default function App() {
 
   useEffect(() => {
     if (!hydrated) return;
-    publishWidgetFocusSnapshot(tasks);
-  }, [hydrated, tasks]);
+    publishWidgetFocusSnapshot(tasks, toDateStr(new Date()), settings.categories);
+  }, [hydrated, tasks, settings.categories]);
 
   // 3. Apply Dark Mode class on <html> & native Android StatusBar
   useEffect(() => {
@@ -758,7 +762,7 @@ export default function App() {
     }
   }, [calendarAccessToken, calYear, calMonth, settings.selectedCalendarIds, refreshGoogleCalendarData]);
 
-  // 6. Urgent Push Notification Evaluator Interval (15s)
+  // 6. Urgent & Reminder Push Notification Evaluator Interval (15s)
   useEffect(() => {
     if (!hydrated) return;
     const runCheck = async () => {
@@ -768,6 +772,8 @@ export default function App() {
         sentNotifications: sentNotificationsRef.current,
         soundEnabled: settings.soundEnabled !== false,
         pushEnabled: settings.pushEnabled !== false,
+        deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
+        reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
       });
 
       if (res.newInApp.length > 0) {
@@ -790,23 +796,38 @@ export default function App() {
     settings.notificationTemplates,
     settings.soundEnabled,
     settings.pushEnabled,
+    settings.deadlineSnoozeMinutes,
+    settings.reminderSnoozeMinutes,
     addLog,
     showToast,
   ]);
 
-  // 6b. Sync Upcoming Task Reminders to Android OS AlarmManager via Capacitor LocalNotifications
+  // 6b. Sync Upcoming Task Reminders & Snooze Action Labels to Android OS AlarmManager
   useEffect(() => {
     if (!hydrated || !isCapacitorNativeRuntime()) return;
+    const dlMins = settings.deadlineSnoozeMinutes ?? 15;
+    const remMins = settings.reminderSnoozeMinutes ?? 60;
     const timer = window.setTimeout(() => {
+      void refreshNativeNotificationActionTypes(dlMins, remMins);
       void syncNativeScheduledNotifications({
         tasks,
         templates: settings.notificationTemplates,
         pushEnabled: settings.pushEnabled !== false,
         sentNotifications: sentNotificationsRef.current,
+        deadlineSnoozeMinutes: dlMins,
+        reminderSnoozeMinutes: remMins,
       });
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [hydrated, tasks, settings.notificationTemplates, settings.pushEnabled, pushPermission]);
+  }, [
+    hydrated,
+    tasks,
+    settings.notificationTemplates,
+    settings.pushEnabled,
+    settings.deadlineSnoozeMinutes,
+    settings.reminderSnoozeMinutes,
+    pushPermission,
+  ]);
 
   // 7. Auto Backup & Auto Snapshot Internal Scheduler
   const runFullBackup = useCallback(
@@ -2083,10 +2104,19 @@ export default function App() {
       perm = await requestPushNotificationPermission();
       setPushPermission(perm);
     }
-    const title = 'Uji Notifikasi · TaskFlow Pro';
-    const body = 'Notifikasi pengingat tugas bekerja dengan baik.';
-    playChime(settings.soundEnabled !== false);
-    const sent = await dispatchSystemPushNotification(title, body, `test_${Date.now()}`, true);
+    const title = 'Uji Deadline · TaskFlow Pro';
+    const body = 'Nada & notifikasi tugas Deadline bekerja dengan baik.';
+    playChime(settings.soundEnabled !== false, 'deadline');
+    const sent = await dispatchSystemPushNotification(
+      title,
+      body,
+      `test_dl_${Date.now()}`,
+      true,
+      undefined,
+      undefined,
+      'deadline',
+      settings.deadlineSnoozeMinutes ?? 15
+    );
     setInAppNotifications((prev) => [
       {
         id: uid('ntf'),
@@ -2094,14 +2124,54 @@ export default function App() {
         body,
         taskId: 'test',
         urgent: true,
+        kind: 'deadline',
         createdAt: new Date().toISOString(),
         read: false,
       },
       ...prev,
     ]);
     showToast(
-      sent ? 'Notifikasi Terkirim' : 'Notifikasi In-App Terkirim',
-      sent ? 'Cek notifikasi sistem pada perangkat Anda.' : 'Izinkan notifikasi browser untuk push OS.',
+      sent ? 'Push Deadline Terkirim' : 'Notifikasi Deadline In-App Terkirim',
+      sent ? 'Cek notifikasi & nada Deadline pada perangkat Anda.' : 'Izinkan notifikasi untuk push OS.',
+      'success'
+    );
+  };
+
+  const handleTestReminderPush = async () => {
+    let perm = pushPermission;
+    if (perm === 'default') {
+      perm = await requestPushNotificationPermission();
+      setPushPermission(perm);
+    }
+    const title = 'Pengingat: Uji Reminder · TaskFlow Pro';
+    const body = 'Nada lembut & notifikasi tugas Reminder bekerja dengan baik.';
+    playChime(settings.soundEnabled !== false, 'reminder');
+    const sent = await dispatchSystemPushNotification(
+      title,
+      body,
+      `test_rem_${Date.now()}`,
+      false,
+      undefined,
+      undefined,
+      'reminder',
+      settings.reminderSnoozeMinutes ?? 60
+    );
+    setInAppNotifications((prev) => [
+      {
+        id: uid('ntf'),
+        title,
+        body,
+        taskId: 'test',
+        urgent: false,
+        kind: 'reminder',
+        createdAt: new Date().toISOString(),
+        read: false,
+      },
+      ...prev,
+    ]);
+    showToast(
+      sent ? 'Push Reminder Terkirim' : 'Notifikasi Reminder In-App Terkirim',
+      sent ? 'Cek notifikasi & nada Reminder pada perangkat Anda.' : 'Izinkan notifikasi untuk push OS.',
       'success'
     );
   };
@@ -2109,21 +2179,49 @@ export default function App() {
   const handleSnoozeNotification = (notifId: string, minutes: number) => {
     const notif = inAppNotifications.find((n) => n.id === notifId);
     if (!notif) return;
+    const safeMins = Math.max(1, Math.min(10080, Math.round(Number(minutes) || 15)));
+    const snoozeLabel = formatSnoozeLabel(safeMins);
+    const notifKind: 'deadline' | 'reminder' =
+      notif.kind || (notif.title.startsWith('Pengingat') ? 'reminder' : 'deadline');
     setInAppNotifications((prev) => prev.filter((n) => n.id !== notifId));
-    showToast(`Ditunda ${minutes} menit`, notif.title, 'info');
+    showToast(`Ditunda ${snoozeLabel}`, notif.title, 'info');
     const snoozeTitle = notif.title.startsWith('Tunda')
       ? notif.title
-      : `Tunda ${minutes}m: ${notif.title}`;
+      : `Tunda ${snoozeLabel}: ${notif.title}`;
+
+    if (isCapacitorNativeRuntime()) {
+      void dispatchSystemPushNotification(
+        snoozeTitle,
+        notif.body,
+        uid('snooze'),
+        notif.urgent,
+        notif.taskId,
+        new Date(Date.now() + safeMins * 60000),
+        notifKind,
+        safeMins
+      );
+      return;
+    }
+
     const tid = window.setTimeout(() => {
       snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
-      playChime(runtimeHandlersRef.current.soundEnabled);
-      dispatchSystemPushNotification(snoozeTitle, notif.body, uid('snooze'), true, notif.taskId);
+      playChime(runtimeHandlersRef.current.soundEnabled, notifKind);
+      void dispatchSystemPushNotification(
+        snoozeTitle,
+        notif.body,
+        uid('snooze'),
+        notif.urgent,
+        notif.taskId,
+        undefined,
+        notifKind,
+        safeMins
+      );
       setInAppNotifications((prev) => [
-        { ...notif, id: uid('ntf'), createdAt: new Date().toISOString(), read: false },
+        { ...notif, id: uid('ntf'), kind: notifKind, createdAt: new Date().toISOString(), read: false },
         ...prev,
       ]);
       showToast(snoozeTitle, notif.body || 'Waktunya menindaklanjuti tugas ini.', 'warning');
-    }, Math.max(1, minutes) * 60000);
+    }, safeMins * 60000);
     snoozeTimersRef.current.push(tid);
   };
 
@@ -2174,11 +2272,13 @@ export default function App() {
   const handleQuickCreate = (payload: QuickAddSubmitPayload) => {
     const nowIso = new Date().toISOString();
     const hasAnySchedule = payload.hasDeadline || payload.hasReminder;
-    const defaultNotify = hasAnySchedule
+    const rawDefaultNotify = hasAnySchedule
       ? settings.notificationTemplates
           .filter((t) => t.enabled && t.defaultChecked)
           .map((t) => t.key)
       : [];
+    const defaultNotify =
+      hasAnySchedule && rawDefaultNotify.length === 0 ? ['on_time'] : rawDefaultNotify;
 
     const newTask: TaskItem = {
       id: uid('tsk'),
@@ -2851,14 +2951,20 @@ export default function App() {
   const runtimeHandlersRef = useRef({
     handleToggleTaskComplete,
     tasks,
+    categories: settings.categories,
     soundEnabled: settings.soundEnabled !== false,
+    deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
+    reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
     showToast,
     setInAppNotifications,
   });
   runtimeHandlersRef.current = {
     handleToggleTaskComplete,
     tasks,
+    categories: settings.categories,
     soundEnabled: settings.soundEnabled !== false,
+    deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
+    reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
     showToast,
     setInAppNotifications,
   };
@@ -2873,6 +2979,8 @@ export default function App() {
     const actionParam = params.get('action');
     const completeTaskId = params.get('completeTaskId');
     const snoozeTaskId = params.get('snoozeTaskId');
+    const snoozeMinsParam = Number(params.get('snoozeMinutes'));
+    const snoozeKindParam = params.get('snoozeKind') === 'reminder' ? 'reminder' : undefined;
     let touched = false;
 
     if (
@@ -2911,18 +3019,32 @@ export default function App() {
     if (snoozeTaskId) {
       const target = tasks.find((t) => t.id === snoozeTaskId);
       if (target) {
-        showToast('Pengingat Ditunda 15 Menit', target.title, 'info');
+        const isRem = snoozeKindParam
+          ? snoozeKindParam === 'reminder'
+          : !hasValidDeadline(target) && hasValidReminder(target);
+        const kind: 'deadline' | 'reminder' = isRem ? 'reminder' : 'deadline';
+        const mins =
+          !Number.isNaN(snoozeMinsParam) && snoozeMinsParam > 0
+            ? Math.max(1, Math.min(10080, Math.round(snoozeMinsParam)))
+            : isRem
+            ? settings.reminderSnoozeMinutes ?? 60
+            : settings.deadlineSnoozeMinutes ?? 15;
+        const lbl = formatSnoozeLabel(mins);
+        showToast(`Pengingat Ditunda ${lbl}`, target.title, 'info');
         const tid = window.setTimeout(() => {
           snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
-          playChime(runtimeHandlersRef.current.soundEnabled);
-          dispatchSystemPushNotification(
-            `Tunda 15m: ${target.title}`,
-            `Jadwal: ${target.dueDate || 'Fleksibel'} ${target.dueTime || ''}`,
+          playChime(runtimeHandlersRef.current.soundEnabled, kind);
+          void dispatchSystemPushNotification(
+            `Tunda ${lbl}: ${target.title}`,
+            `Jadwal: ${(isRem ? target.reminderDate : target.dueDate) || 'Fleksibel'} ${(isRem ? target.reminderTime : target.dueTime) || ''}`,
             uid('snooze'),
-            true,
-            target.id
+            !isRem,
+            target.id,
+            undefined,
+            kind,
+            mins
           );
-        }, 15 * 60000);
+        }, mins * 60000);
         snoozeTimersRef.current.push(tid);
       } else {
         pendingUrlActionsRef.current.snoozeTaskId = snoozeTaskId;
@@ -2952,18 +3074,27 @@ export default function App() {
       const target = tasks.find((t) => t.id === pendingSnoozeId);
       if (target) {
         pendingUrlActionsRef.current.snoozeTaskId = null;
-        showToast('Pengingat Ditunda 15 Menit', target.title, 'info');
+        const isRem = !hasValidDeadline(target) && hasValidReminder(target);
+        const kind: 'deadline' | 'reminder' = isRem ? 'reminder' : 'deadline';
+        const mins = isRem
+          ? runtimeHandlersRef.current.reminderSnoozeMinutes
+          : runtimeHandlersRef.current.deadlineSnoozeMinutes;
+        const lbl = formatSnoozeLabel(mins);
+        showToast(`Pengingat Ditunda ${lbl}`, target.title, 'info');
         const tid = window.setTimeout(() => {
           snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
-          playChime(runtimeHandlersRef.current.soundEnabled);
-          dispatchSystemPushNotification(
-            `Tunda 15m: ${target.title}`,
-            `Jadwal: ${target.dueDate || 'Fleksibel'} ${target.dueTime || ''}`,
+          playChime(runtimeHandlersRef.current.soundEnabled, kind);
+          void dispatchSystemPushNotification(
+            `Tunda ${lbl}: ${target.title}`,
+            `Jadwal: ${(isRem ? target.reminderDate : target.dueDate) || 'Fleksibel'} ${(isRem ? target.reminderTime : target.dueTime) || ''}`,
             uid('snooze'),
-            true,
-            target.id
+            !isRem,
+            target.id,
+            undefined,
+            kind,
+            mins
           );
-        }, 15 * 60000);
+        }, mins * 60000);
         snoozeTimersRef.current.push(tid);
       }
     }
@@ -2985,10 +3116,22 @@ export default function App() {
   // 10. Service Worker Action Messages & Foreground FCM Subscription
   useEffect(() => {
     const onSwMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; action?: string; taskId?: string } | null;
+      const data = event.data as {
+        type?: string;
+        action?: string;
+        taskId?: string;
+        kind?: 'deadline' | 'reminder';
+        snoozeMinutes?: number;
+      } | null;
       if (!data || data.type !== 'TASKFLOW_NOTIF_ACTION' || !data.taskId) return;
-      const { handleToggleTaskComplete: toggleFn, tasks: currentTasks, soundEnabled, showToast: toastFn } =
-        runtimeHandlersRef.current;
+      const {
+        handleToggleTaskComplete: toggleFn,
+        tasks: currentTasks,
+        soundEnabled,
+        deadlineSnoozeMinutes: dlMins,
+        reminderSnoozeMinutes: remMins,
+        showToast: toastFn,
+      } = runtimeHandlersRef.current;
 
       if (data.action === 'complete') {
         const target = currentTasks.find((t) => t.id === data.taskId && t.status === 'active');
@@ -2996,18 +3139,32 @@ export default function App() {
       } else if (data.action === 'snooze') {
         const target = currentTasks.find((t) => t.id === data.taskId);
         if (target) {
-          toastFn('Pengingat Ditunda 15 Menit', target.title, 'info');
+          const isRem =
+            data.kind === 'reminder' ||
+            (!data.kind && !hasValidDeadline(target) && hasValidReminder(target));
+          const kind: 'deadline' | 'reminder' = isRem ? 'reminder' : 'deadline';
+          const mins =
+            typeof data.snoozeMinutes === 'number' && !Number.isNaN(data.snoozeMinutes)
+              ? Math.max(1, Math.min(10080, Math.round(data.snoozeMinutes)))
+              : isRem
+              ? remMins
+              : dlMins;
+          const lbl = formatSnoozeLabel(mins);
+          toastFn(`Pengingat Ditunda ${lbl}`, target.title, 'info');
           const tid = window.setTimeout(() => {
             snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
-            playChime(soundEnabled);
-            dispatchSystemPushNotification(
-              `Tunda 15m: ${target.title}`,
-              `Jadwal: ${target.dueDate || 'Fleksibel'} ${target.dueTime || ''}`,
+            playChime(soundEnabled, kind);
+            void dispatchSystemPushNotification(
+              `Tunda ${lbl}: ${target.title}`,
+              `Jadwal: ${(isRem ? target.reminderDate : target.dueDate) || 'Fleksibel'} ${(isRem ? target.reminderTime : target.dueTime) || ''}`,
               uid('snooze'),
-              true,
-              target.id
+              !isRem,
+              target.id,
+              undefined,
+              kind,
+              mins
             );
-          }, 15 * 60000);
+          }, mins * 60000);
           snoozeTimersRef.current.push(tid);
         }
       }
@@ -3021,7 +3178,7 @@ export default function App() {
     subscribeForegroundFcm((title, body, taskId) => {
       const { soundEnabled, showToast: toastFn, setInAppNotifications: setNotifs } =
         runtimeHandlersRef.current;
-      playChime(soundEnabled);
+      playChime(soundEnabled, title.startsWith('Pengingat') ? 'reminder' : 'deadline');
       setNotifs((prev) => [
         {
           id: uid('ntf'),
@@ -3029,6 +3186,7 @@ export default function App() {
           body,
           taskId: taskId || 'fcm',
           urgent: true,
+          kind: title.startsWith('Pengingat') ? 'reminder' : 'deadline',
           createdAt: new Date().toISOString(),
           read: false,
         },
@@ -3041,10 +3199,12 @@ export default function App() {
 
     let unsubNativeNotifs: (() => Promise<void>) | null = null;
     void subscribeNativeNotificationEvents({
-      onAction: (actionId, taskId, notifTitle, notifBody) => {
+      onAction: (actionId, taskId, notifTitle, notifBody, kindArg, snoozeMinsArg) => {
         const {
           handleToggleTaskComplete: toggleFn,
           tasks: currentTasks,
+          deadlineSnoozeMinutes: dlMins,
+          reminderSnoozeMinutes: remMins,
           showToast: toastFn,
         } = runtimeHandlersRef.current;
         const target = currentTasks.find((t) => t.id === taskId);
@@ -3053,18 +3213,32 @@ export default function App() {
             toggleFn(taskId);
           }
         } else if (actionId === 'snooze') {
+          const isRem =
+            kindArg === 'reminder' ||
+            (!kindArg && target ? !hasValidDeadline(target) && hasValidReminder(target) : false);
+          const kind: 'deadline' | 'reminder' = isRem ? 'reminder' : 'deadline';
+          const mins =
+            typeof snoozeMinsArg === 'number' && !Number.isNaN(snoozeMinsArg)
+              ? Math.max(1, Math.min(10080, Math.round(snoozeMinsArg)))
+              : isRem
+              ? remMins
+              : dlMins;
+          const lbl = formatSnoozeLabel(mins);
           const titleText = target?.title || notifTitle || 'Pengingat Tugas';
-          const snoozeTitle = `Tunda 15m: ${titleText}`;
+          const snoozeTitle = `Tunda ${lbl}: ${titleText}`;
           const snoozeBody =
-            notifBody || `Jadwal: ${target?.dueDate || 'Fleksibel'} ${target?.dueTime || ''}`;
-          toastFn('Pengingat Ditunda 15 Menit', titleText, 'info');
+            notifBody ||
+            `Jadwal: ${(isRem ? target?.reminderDate : target?.dueDate) || 'Fleksibel'} ${(isRem ? target?.reminderTime : target?.dueTime) || ''}`;
+          toastFn(`Pengingat Ditunda ${lbl}`, titleText, 'info');
           void dispatchSystemPushNotification(
             snoozeTitle,
             snoozeBody,
             uid('snooze'),
-            true,
+            !isRem,
             taskId,
-            new Date(Date.now() + 15 * 60000)
+            new Date(Date.now() + mins * 60000),
+            kind,
+            mins
           );
         } else if (target) {
           setCurrentView('tasks');
@@ -3074,7 +3248,7 @@ export default function App() {
           setTaskModalOpen(true);
         }
       },
-      onReceived: (tag, title, body, taskId, urgent) => {
+      onReceived: (tag, title, body, taskId, urgent, kindArg) => {
         if (!sentNotificationsRef.current[tag]) {
           const nowIso = new Date().toISOString();
           sentNotificationsRef.current = { ...sentNotificationsRef.current, [tag]: nowIso };
@@ -3086,6 +3260,7 @@ export default function App() {
               body,
               taskId: taskId || 'native',
               urgent: Boolean(urgent),
+              kind: kindArg || (title.startsWith('Pengingat') ? 'reminder' : 'deadline'),
               createdAt: nowIso,
               read: false,
             },
@@ -3101,7 +3276,17 @@ export default function App() {
     void setupCapacitorAppListeners({
       onHardwareBack: () => {
         if (popTopInlineCancel()) return true;
+        const topOverlay = overlayStackRef.current[overlayStackRef.current.length - 1];
+        if (launchedFromWidgetRef.current && topOverlay === launchedFromWidgetRef.current) {
+          closeTopmostOverlay();
+          launchedFromWidgetRef.current = null;
+          return false;
+        }
         if (closeTopmostOverlay()) return true;
+        if (launchedFromWidgetRef.current) {
+          launchedFromWidgetRef.current = null;
+          return false;
+        }
         if (currentViewRef.current !== 'tasks') {
           setCurrentView('tasks');
           return true;
@@ -3114,15 +3299,24 @@ export default function App() {
         }
         void checkNativeNotificationPermission().then(setPushPermission);
         void runUrgentCheckRef.current();
-        publishWidgetFocusSnapshot(runtimeHandlersRef.current.tasks);
+        publishWidgetFocusSnapshot(
+          runtimeHandlersRef.current.tasks,
+          toDateStr(new Date()),
+          runtimeHandlersRef.current.categories
+        );
         window.dispatchEvent(new CustomEvent('taskflow:native-quick-capture'));
       },
-      onOpenView: (view) => setCurrentView(view),
-      onOpenQuickSheet: () => {
+      onOpenView: (view) => {
+        launchedFromWidgetRef.current = null;
+        setCurrentView(view);
+      },
+      onOpenQuickSheet: (fromWidget) => {
+        launchedFromWidgetRef.current = fromWidget ? 'quickSheet' : null;
         setQuickSheetInitial({ title: '', description: '' });
         setQuickSheetOpen(true);
       },
-      onOpenTaskId: (taskId) => {
+      onOpenTaskId: (taskId, fromWidget) => {
+        launchedFromWidgetRef.current = fromWidget ? 'taskModal' : null;
         setCurrentView('tasks');
         const found = runtimeHandlersRef.current.tasks.find((t) => t.id === taskId);
         if (found) {
@@ -3622,19 +3816,20 @@ export default function App() {
 
     // groupBy === 'category'
     const catOrder = new Map<string, number>();
-    settings.categories.forEach((c, idx) => catOrder.set(c.name.toLowerCase(), idx));
+    settings.categories.forEach((c, idx) => catOrder.set(c.name.trim().toLowerCase(), idx));
     pagedTasks.forEach((t) => {
-      const cat = t.category || 'Umum';
-      const catColor = settings.categories.find((c) => c.name === cat)?.color;
-      const g = map.get(cat) || {
-        key: cat,
+      const cat = (t.category || '').trim() || 'Umum';
+      const catKey = cat.toLowerCase();
+      const catColor = settings.categories.find((c) => c.name.trim().toLowerCase() === catKey)?.color;
+      const g = map.get(catKey) || {
+        key: catKey,
         label: cat,
         color: catColor,
-        order: catOrder.get(cat.toLowerCase()) ?? 999,
+        order: catOrder.get(catKey) ?? 999,
         items: [],
       };
       g.items.push(t);
-      map.set(cat, g);
+      map.set(catKey, g);
     });
     return Array.from(map.values()).sort((a, b) => {
       const oa = a.order ?? 999;
@@ -5062,10 +5257,18 @@ export default function App() {
                                   : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
                               }`}
                             >
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: dotColor }}
-                              />
+                              {item.icon ? (
+                                <QuickFilterIcon
+                                  name={item.icon}
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: isActive ? '#ffffff' : dotColor }}
+                                />
+                              ) : (
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: dotColor }}
+                                />
+                              )}
                               <span>{item.label}</span>
                             </button>
                           );
@@ -6465,6 +6668,10 @@ export default function App() {
                     },
                   });
                 }}
+                onReorderCategories={(reorderedCats) => {
+                  handleUpdateSettings({ categories: reorderedCats });
+                  showToast('Urutan Kategori Diperbarui', 'Urutan baru aktif di Daftar Tugas & Fokus.', 'success');
+                }}
                 onAddSubcategory={(catId, subName) => {
                   const cleanSub = subName.trim().slice(0, MAX_CATEGORY_LEN);
                   if (!cleanSub) return;
@@ -6712,6 +6919,7 @@ export default function App() {
                 onUpdateSettings={handleUpdateSettings}
                 onRequestPushPermission={handleRequestPushPermission}
                 onTestUrgentPush={handleTestUrgentPush}
+                onTestReminderPush={handleTestReminderPush}
                 bgPushStatus={bgPushStatus}
                 onActivateBackgroundPush={handleActivateBackgroundPush}
                 onOpenTemplateModal={() => setTemplateModalOpen(true)}
@@ -6894,6 +7102,7 @@ export default function App() {
         zIndex={getOverlayZIndex('taskModal')}
         registerInlineCancel={registerInlineCancel}
         onClose={() => {
+          launchedFromWidgetRef.current = null;
           setTaskModalOpen(false);
           setTaskPrefillDraft(null);
         }}
@@ -6903,7 +7112,10 @@ export default function App() {
       <QuickAddBar
         variant="sheet"
         open={quickSheetOpen}
-        onClose={() => setQuickSheetOpen(false)}
+        onClose={() => {
+          launchedFromWidgetRef.current = null;
+          setQuickSheetOpen(false);
+        }}
         initialText={quickSheetInitial.title}
         initialDescription={quickSheetInitial.description}
         defaultDatePreset="none"
@@ -6986,10 +7198,13 @@ export default function App() {
         open={notifModalOpen}
         notifications={inAppNotifications}
         permissionStatus={pushPermission}
+        deadlineSnoozeMinutes={settings.deadlineSnoozeMinutes ?? 15}
+        reminderSnoozeMinutes={settings.reminderSnoozeMinutes ?? 60}
         zIndex={getOverlayZIndex('notifModal')}
         onClose={() => setNotifModalOpen(false)}
         onRequestPermission={handleRequestPushPermission}
         onTestUrgentPush={handleTestUrgentPush}
+        onTestReminderPush={handleTestReminderPush}
         onClearAll={() => setInAppNotifications([])}
         onCompleteTaskFromNotif={(taskId) => {
           handleToggleTaskComplete(taskId);
@@ -7520,7 +7735,14 @@ export default function App() {
                             className="w-2.5 h-2.5 rounded-full shrink-0"
                             style={{ backgroundColor: dotColor }}
                           />
-                          <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                          {qf.icon ? (
+                            <QuickFilterIcon
+                              name={qf.icon}
+                              className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
+                            />
+                          ) : (
+                            <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                          )}
                           <span className={showLabels ? '' : 'sr-only'}>{qf.label}</span>
                         </button>
                       );

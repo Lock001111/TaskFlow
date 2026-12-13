@@ -1,4 +1,30 @@
+import groovy.json.JsonSlurper
+
 apply plugin: 'com.android.application'
+
+def readPackageVersion() {
+    def pkgFile = rootProject.file("../package.json")
+    if (pkgFile.exists()) {
+        def pkg = new JsonSlurper().parseText(pkgFile.getText("UTF-8"))
+        if (pkg?.version) {
+            return pkg.version.toString().trim()
+        }
+    }
+    return "1.2.3"
+}
+
+def computeVersionCode(String ver) {
+    def parts = ver.tokenize('.').collect { it.replaceAll('[^0-9]', '') }
+    int major = parts.size() > 0 && parts[0] ? Integer.parseInt(parts[0]) : 1
+    int minor = parts.size() > 1 && parts[1] ? Integer.parseInt(parts[1]) : 0
+    int patch = parts.size() > 2 && parts[2] ? Integer.parseInt(parts[2]) : 0
+    return (major * 10000000) + (minor * 100000) + (patch * 1000)
+}
+
+def defaultAppVersion = (project.findProperty('VERSION_NAME') ?: readPackageVersion()).toString()
+def defaultAppVersionCode = project.hasProperty('VERSION_CODE')
+    ? Integer.parseInt(project.findProperty('VERSION_CODE').toString())
+    : computeVersionCode(defaultAppVersion)
 
 android {
     namespace = "com.taskflowpro.app"
@@ -7,8 +33,8 @@ android {
         applicationId "com.taskflowpro.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode((project.findProperty('VERSION_CODE') ?: '122') as Integer)
-        versionName(project.findProperty('VERSION_NAME') ?: "1.2.2")
+        versionCode defaultAppVersionCode
+        versionName defaultAppVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

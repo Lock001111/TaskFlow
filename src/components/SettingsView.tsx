@@ -2,7 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowDownAZ,
   ArrowUp,
+  ArrowUpAZ,
   Bell,
   BookMarked,
   Calendar,
@@ -10,13 +13,18 @@ import {
   CalendarDays,
   Check,
   CheckSquare,
+  ChevronsDown,
+  ChevronsUp,
+  Clock,
   Cloud,
   Columns3,
   Database,
   Download,
   FileSpreadsheet,
   FolderOpen,
+  GripVertical,
   Hash,
+  ListOrdered,
   LogOut,
   Pencil,
   Pin,
@@ -80,6 +88,7 @@ import {
 import type { ExportScope } from '../lib/exportImport';
 import {
   formatDisplayDate,
+  formatSnoozeLabel,
   getPriorityMeta,
   hasValidDeadline,
   hasValidReminder,
@@ -116,6 +125,7 @@ interface SettingsViewProps {
   onRenameCategory: (catId: string, newName: string) => void;
   onUpdateCategoryColor: (catId: string, color: string) => void;
   onDeleteCategory: (catId: string) => void;
+  onReorderCategories?: (categories: CategoryGroup[]) => void;
   onAddSubcategory: (catId: string, subName: string) => void;
   onRenameSubcategory: (catId: string, oldSub: string, newSub: string) => void;
   onDeleteSubcategory: (catId: string, subName: string) => void;
@@ -131,6 +141,7 @@ interface SettingsViewProps {
   onUpdateSettings: (partial: Partial<WorkspaceSettings>) => void;
   onRequestPushPermission: () => void;
   onTestUrgentPush: () => void;
+  onTestReminderPush?: () => void;
   bgPushStatus?: {
     periodicSyncRegistered: boolean;
     fcmSupported: boolean;
@@ -190,6 +201,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRenameCategory,
   onUpdateCategoryColor,
   onDeleteCategory,
+  onReorderCategories,
   onAddSubcategory,
   onRenameSubcategory,
   onDeleteSubcategory,
@@ -201,6 +213,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateSettings,
   onRequestPushPermission,
   onTestUrgentPush,
+  onTestReminderPush,
   bgPushStatus,
   onActivateBackgroundPush,
   onOpenTemplateModal,
@@ -242,12 +255,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [editingColorValue, setEditingColorValue] = useState('#4f46e5');
   const [renamingSub, setRenamingSub] = useState<{ catId: string; oldSub: string } | null>(null);
   const [renamingSubText, setRenamingSubText] = useState('');
+  const [catReorderMode, setCatReorderMode] = useState(false);
+  const [draggingCatId, setDraggingCatId] = useState<string | null>(null);
+  const [dragOverCatId, setDragOverCatId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (activeTab !== 'categories') {
+    if (activeTab !== 'general' && activeTab !== 'categories') {
       setRenamingCatId(null);
       setEditingColorCatId(null);
       setRenamingSub(null);
+      setCatReorderMode(false);
     }
   }, [activeTab]);
 
@@ -294,13 +311,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [user?.uid, user?.displayName, user?.email]);
 
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'general', label: 'General', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
     { id: 'sync', label: 'Cloud Sync & PWA', icon: <Cloud className="w-3.5 h-3.5" /> },
     { id: 'calendar', label: 'Google Calendar', icon: <Calendar className="w-3.5 h-3.5" /> },
-    { id: 'categories', label: 'Kategori & Sub', icon: <Tag className="w-3.5 h-3.5" /> },
     { id: 'notifications', label: 'Push Notifikasi', icon: <Bell className="w-3.5 h-3.5" /> },
     { id: 'export', label: 'Ekspor & Impor', icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
     { id: 'backup', label: 'Backup & Restore', icon: <Database className="w-3.5 h-3.5" /> },
   ];
+
+  const handleSortCategoriesAlpha = (direction: 'asc' | 'desc') => {
+    if (!onReorderCategories || settings.categories.length < 2) return;
+    const sorted = [...settings.categories].sort((a, b) => {
+      const cmp = a.name.trim().localeCompare(b.name.trim(), 'id', { sensitivity: 'base' });
+      return direction === 'asc' ? cmp : -cmp;
+    });
+    onReorderCategories(sorted);
+  };
+
+  const handleMoveCategory = (catId: string, direction: 'top' | 'up' | 'down' | 'bottom') => {
+    if (!onReorderCategories) return;
+    const idx = settings.categories.findIndex((c) => c.id === catId);
+    if (idx < 0) return;
+    const next = [...settings.categories];
+    const [moved] = next.splice(idx, 1);
+    if (direction === 'top') {
+      if (idx === 0) return;
+      next.unshift(moved);
+    } else if (direction === 'bottom') {
+      if (idx === settings.categories.length - 1) return;
+      next.push(moved);
+    } else if (direction === 'up') {
+      if (idx <= 0) return;
+      next.splice(idx - 1, 0, moved);
+    } else if (direction === 'down') {
+      if (idx >= settings.categories.length - 1) return;
+      next.splice(idx + 1, 0, moved);
+    }
+    onReorderCategories(next);
+  };
+
+  const handleDropCategory = (targetCatId: string) => {
+    if (!onReorderCategories || !draggingCatId || draggingCatId === targetCatId) {
+      setDraggingCatId(null);
+      setDragOverCatId(null);
+      return;
+    }
+    const fromIdx = settings.categories.findIndex((c) => c.id === draggingCatId);
+    const toIdx = settings.categories.findIndex((c) => c.id === targetCatId);
+    if (fromIdx < 0 || toIdx < 0) {
+      setDraggingCatId(null);
+      setDragOverCatId(null);
+      return;
+    }
+    const next = [...settings.categories];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    onReorderCategories(next);
+    setDraggingCatId(null);
+    setDragOverCatId(null);
+  };
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
@@ -477,7 +546,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
               </div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Pembaruan tampilan, filter kategori cepat, navigasi kembali &amp; mode padat
+                Widget grup &amp; pratinjau, notifikasi reminder, snooze kustom &amp; ikon preset filter
               </span>
             </div>
           </div>
@@ -631,10 +700,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {/* TAB 3: CATEGORIES, TEMPLATES & QUICK PRESETS */}
-        {activeTab === 'categories' && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {/* TAB 1: GENERAL (TOOLS, FLOATING TOOLBAR & CATEGORIES) */}
+        {(activeTab === 'general' || activeTab === 'categories') && (
+          <div className="space-y-5">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/80 dark:border-slate-800">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <SlidersHorizontal className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                    Alat Cepat, Template &amp; Toolbar Melayang
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Atur template tugas, pemicu catat cepat, preset filter, dan tombol toolbar mengambang.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
@@ -696,6 +777,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 </div>
               )}
+              </div>
             </div>
 
             {/* Customizable Floating Scroll Toolbar Settings */}
@@ -907,63 +989,137 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               );
             })()}
 
-            {/* Add Category Form */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                maxLength={MAX_CATEGORY_LEN}
-                value={newCatName}
-                onChange={(e) => setNewCatName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && settings.categories.length < MAX_CATEGORIES) {
+            {/* Category Management Grouping Section */}
+            <div className="space-y-3 pt-3 border-t-2 border-slate-200/80 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <Tag className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                    Manajemen Kategori, Subkategori &amp; Hashtag
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Urutan kategori di sini berlaku sebagai urutan pengelompokan default di Daftar Tugas &amp; Fokus.
+                  </p>
+                </div>
+
+                {onReorderCategories && settings.categories.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSortCategoriesAlpha('asc')}
+                      title="Urutkan kategori otomatis sesuai abjad A ke Z"
+                      className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer transition-colors"
+                    >
+                      <ArrowDownAZ className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <span>Urut A→Z</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSortCategoriesAlpha('desc')}
+                      title="Urutkan kategori otomatis sesuai abjad Z ke A"
+                      className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer transition-colors"
+                    >
+                      <ArrowUpAZ className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <span>Urut Z→A</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCatReorderMode((v) => !v)}
+                      title="Aktifkan mode atur urutan kategori secara manual"
+                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                        catReorderMode
+                          ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
+                          : 'border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:border-indigo-400'
+                      }`}
+                    >
+                      <ListOrdered className="w-3.5 h-3.5" />
+                      <span>{catReorderMode ? 'Selesai Atur Urutan' : 'Atur Urutan Manual'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {catReorderMode && (
+                <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/80 dark:bg-indigo-950/40 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-indigo-800 dark:text-indigo-200">
+                  <span className="font-semibold">
+                    Mode Urutan Manual aktif: gunakan tombol panah naik/turun (atau seret baris di desktop) untuk mengatur posisi prioritas kategori.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCatReorderMode(false)}
+                    className="px-2.5 py-1 rounded-md bg-indigo-600 text-white font-semibold cursor-pointer shrink-0"
+                  >
+                    Selesai
+                  </button>
+                </div>
+              )}
+
+              {/* Add Category Form */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  maxLength={MAX_CATEGORY_LEN}
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && settings.categories.length < MAX_CATEGORIES) {
+                      const trimmed = newCatName.trim().slice(0, MAX_CATEGORY_LEN);
+                      if (trimmed) {
+                        onAddCategory(trimmed, newCatColor);
+                        setNewCatName('');
+                      }
+                    }
+                  }}
+                  placeholder="Nama kategori baru..."
+                  className="flex-1 min-w-[180px] h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                />
+                <input
+                  type="color"
+                  value={newCatColor}
+                  onChange={(e) => setNewCatColor(e.target.value)}
+                  title="Pilih warna kategori baru"
+                  className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer p-0.5 shrink-0"
+                />
+                <button
+                  type="button"
+                  disabled={settings.categories.length >= MAX_CATEGORIES}
+                  onClick={() => {
                     const trimmed = newCatName.trim().slice(0, MAX_CATEGORY_LEN);
                     if (trimmed) {
                       onAddCategory(trimmed, newCatColor);
                       setNewCatName('');
                     }
-                  }
-                }}
-                placeholder="Nama kategori baru..."
-                className="flex-1 min-w-[180px] h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-              />
-              <input
-                type="color"
-                value={newCatColor}
-                onChange={(e) => setNewCatColor(e.target.value)}
-                title="Pilih warna kategori baru"
-                className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer p-0.5 shrink-0"
-              />
-              <button
-                type="button"
-                disabled={settings.categories.length >= MAX_CATEGORIES}
-                onClick={() => {
-                  const trimmed = newCatName.trim().slice(0, MAX_CATEGORY_LEN);
-                  if (trimmed) {
-                    onAddCategory(trimmed, newCatColor);
-                    setNewCatName('');
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Tambah Kategori ({settings.categories.length}/{MAX_CATEGORIES})
-              </button>
-            </div>
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Kategori ({settings.categories.length}/{MAX_CATEGORIES})
+                </button>
+              </div>
 
-            {/* Mobile & Tablet Card List (< lg) */}
-            <div className="lg:hidden space-y-3">
-              {settings.categories.map((c: CategoryGroup) => {
-                const count = tasks.filter(
-                  (t) => t.status === 'active' && t.category === c.name
-                ).length;
-                const sortedSubs = sortSubcategoriesAlpha(c.subcategories || []);
-                return (
-                  <div
-                    key={`m_${c.id}`}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
+              {/* Mobile & Tablet Card List (< lg) */}
+              <div className="lg:hidden space-y-3">
+                {settings.categories.map((c: CategoryGroup, catIdx: number) => {
+                  const count = tasks.filter(
+                    (t) => t.status === 'active' && t.category === c.name
+                  ).length;
+                  const sortedSubs = sortSubcategoriesAlpha(c.subcategories || []);
+                  return (
+                    <div
+                      key={`m_${c.id}`}
+                      className={`rounded-xl border p-3.5 space-y-3 transition-colors ${
+                        catReorderMode
+                          ? 'border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/30 dark:bg-indigo-950/20'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
+                          {catReorderMode && (
+                            <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-md bg-indigo-600 text-white text-[10.5px] font-bold tabular-nums shrink-0">
+                              #{catIdx + 1}
+                            </span>
+                          )}
                         <button
                           type="button"
                           onClick={() => {
@@ -1032,27 +1188,70 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          title="Edit nama kategori"
-                          onClick={() => {
-                            setRenamingCatId(c.id);
-                            setRenamingText(c.name);
-                            setEditingColorCatId(null);
-                            setRenamingSub(null);
-                          }}
-                          className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Hapus kategori"
-                          onClick={() => onDeleteCategory(c.id)}
-                          className="w-8 h-8 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {catReorderMode && onReorderCategories ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={catIdx === 0}
+                              onClick={() => handleMoveCategory(c.id, 'top')}
+                              title="Pindahkan ke paling atas"
+                              className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+                            >
+                              <ChevronsUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={catIdx === 0}
+                              onClick={() => handleMoveCategory(c.id, 'up')}
+                              title="Naikkan urutan"
+                              className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={catIdx === settings.categories.length - 1}
+                              onClick={() => handleMoveCategory(c.id, 'down')}
+                              title="Turunkan urutan"
+                              className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={catIdx === settings.categories.length - 1}
+                              onClick={() => handleMoveCategory(c.id, 'bottom')}
+                              title="Pindahkan ke paling bawah"
+                              className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+                            >
+                              <ChevronsDown className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              title="Edit nama kategori"
+                              onClick={() => {
+                                setRenamingCatId(c.id);
+                                setRenamingText(c.name);
+                                setEditingColorCatId(null);
+                                setRenamingSub(null);
+                              }}
+                              className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Hapus kategori"
+                              onClick={() => onDeleteCategory(c.id)}
+                              className="w-8 h-8 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -1285,6 +1484,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                    {catReorderMode && <th className="py-2.5 px-3 text-left w-36">Urutan</th>}
                     <th className="py-2.5 px-3 text-left w-16">Warna</th>
                     <th className="py-2.5 px-3 text-left min-w-[160px]">Nama Kategori</th>
                     <th className="py-2.5 px-3 text-left min-w-[240px]">Subkategori</th>
@@ -1294,13 +1494,72 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {settings.categories.map((c: CategoryGroup) => {
+                  {settings.categories.map((c: CategoryGroup, catIdx: number) => {
                     const count = tasks.filter(
                       (t) => t.status === 'active' && t.category === c.name
                     ).length;
                     const sortedSubs = sortSubcategoriesAlpha(c.subcategories || []);
+                    const isDragTarget = dragOverCatId === c.id && draggingCatId !== c.id;
                     return (
-                      <tr key={c.id} className="align-top hover:bg-slate-50/50 dark:hover:bg-slate-800/20">
+                      <tr
+                        key={c.id}
+                        draggable={catReorderMode}
+                        onDragStart={() => setDraggingCatId(c.id)}
+                        onDragOver={(e) => {
+                          if (!catReorderMode) return;
+                          e.preventDefault();
+                          if (dragOverCatId !== c.id) setDragOverCatId(c.id);
+                        }}
+                        onDrop={(e) => {
+                          if (!catReorderMode) return;
+                          e.preventDefault();
+                          handleDropCategory(c.id);
+                        }}
+                        onDragEnd={() => {
+                          setDraggingCatId(null);
+                          setDragOverCatId(null);
+                        }}
+                        className={`align-top transition-colors ${
+                          isDragTarget
+                            ? 'bg-indigo-50 dark:bg-indigo-950/50 outline-2 outline-indigo-500'
+                            : draggingCatId === c.id
+                              ? 'opacity-50'
+                              : 'hover:bg-slate-50/50 dark:hover:bg-slate-800/20'
+                        }`}
+                      >
+                        {catReorderMode && (
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <span
+                                title="Seret baris untuk memindahkan"
+                                className="text-slate-400 cursor-grab active:cursor-grabbing p-1"
+                              >
+                                <GripVertical className="w-3.5 h-3.5" />
+                              </span>
+                              <span className="inline-flex items-center justify-center min-w-[22px] h-6 px-1 rounded bg-indigo-600 text-white text-[10px] font-bold tabular-nums mr-0.5">
+                                {catIdx + 1}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={catIdx === 0}
+                                onClick={() => handleMoveCategory(c.id, 'up')}
+                                title="Naikkan"
+                                className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={catIdx === settings.categories.length - 1}
+                                onClick={() => handleMoveCategory(c.id, 'down')}
+                                title="Turunkan"
+                                className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                         <td className="py-3 px-3">
                           <div className="space-y-2">
                             <button
@@ -1617,6 +1876,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </tbody>
               </table>
             </div>
+            </div>
             {detailCategoryName && (() => {
               const catObj = settings.categories.find((x) => x.name === detailCategoryName);
               const catTasks = tasks.filter(
@@ -1763,8 +2023,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClick={onTestUrgentPush}
                   className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs font-semibold cursor-pointer"
                 >
-                  Uji Push Mendesak
+                  Uji Push Deadline
                 </button>
+                {onTestReminderPush && (
+                  <button
+                    type="button"
+                    onClick={onTestReminderPush}
+                    className="px-3 py-1.5 rounded-lg border border-teal-300 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 text-xs font-semibold cursor-pointer"
+                  >
+                    Uji Push Reminder
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1786,9 +2055,127 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onChange={(e) => onUpdateSettings({ soundEnabled: e.target.checked })}
                   className="rounded border-slate-300 text-indigo-600"
                 />
-                <span>Bunyikan nada lembut (chime) saat notifikasi muncul</span>
+                <span>Bunyikan nada notifikasi berbeda untuk Deadline & Reminder</span>
               </label>
             </div>
+
+            {/* Custom Snooze Duration Settings (Deadline vs Reminder) */}
+            {(() => {
+              const dlSnooze = settings.deadlineSnoozeMinutes ?? 15;
+              const remSnooze = settings.reminderSnoozeMinutes ?? 60;
+              const snoozePresets = [
+                { mins: 5, label: '5m' },
+                { mins: 10, label: '10m' },
+                { mins: 15, label: '15m' },
+                { mins: 30, label: '30m' },
+                { mins: 60, label: '1 Jam' },
+                { mins: 180, label: '3 Jam' },
+                { mins: 1440, label: 'Besok (24j)' },
+              ];
+              return (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3.5">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                      Durasi Tombol Tunda (Snooze Kustom)
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                      Atur lama waktu tunda secara terpisah untuk notifikasi <strong>Deadline</strong> dan <strong>Reminder</strong>. Berlaku di Pusat Notifikasi, Browser, maupun Android.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                    {/* Deadline Snooze */}
+                    <div className="p-3 rounded-lg border border-indigo-200/80 dark:border-indigo-900/60 bg-white dark:bg-slate-900 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                          Tunda Notifikasi Deadline
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          {formatSnoozeLabel(dlSnooze)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {snoozePresets.map((p) => (
+                          <button
+                            key={`dl_snz_${p.mins}`}
+                            type="button"
+                            onClick={() => onUpdateSettings({ deadlineSnoozeMinutes: p.mins })}
+                            className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                              dlSnooze === p.mins
+                                ? 'bg-indigo-600 border-indigo-600 text-white'
+                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-400'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                          Kustom (menit):
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10080}
+                          value={dlSnooze}
+                          onChange={(e) => {
+                            const v = Math.max(1, Math.min(10080, Math.round(Number(e.target.value) || 15)));
+                            onUpdateSettings({ deadlineSnoozeMinutes: v });
+                          }}
+                          className="w-24 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Reminder Snooze */}
+                    <div className="p-3 rounded-lg border border-teal-200/80 dark:border-teal-900/60 bg-white dark:bg-slate-900 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-teal-700 dark:text-teal-300">
+                          Tunda Notifikasi Reminder
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          {formatSnoozeLabel(remSnooze)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {snoozePresets.map((p) => (
+                          <button
+                            key={`rem_snz_${p.mins}`}
+                            type="button"
+                            onClick={() => onUpdateSettings({ reminderSnoozeMinutes: p.mins })}
+                            className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                              remSnooze === p.mins
+                                ? 'bg-teal-600 border-teal-600 text-white'
+                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-teal-400'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                          Kustom (menit):
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10080}
+                          value={remSnooze}
+                          onChange={(e) => {
+                            const v = Math.max(1, Math.min(10080, Math.round(Number(e.target.value) || 60)));
+                            onUpdateSettings({ reminderSnoozeMinutes: v });
+                          }}
+                          className="w-24 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Background Push & Native Alarm Registration */}
             {(() => {
@@ -1805,8 +2192,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </h3>
                       <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                         {isNativeAndroid
-                          ? 'Seluruh jadwal pengingat dan deadline otomatis dijadwalkan ke Alarm Android agar tetap berbunyi tepat waktu meski aplikasi ditutup, lengkap dengan tombol Tandai Selesai & Tunda 15m.'
-                          : 'Daftarkan Service Worker Periodic Sync & perangkat Firebase Cloud Messaging (FCM) agar pengingat tetap aktif dengan tombol aksi Tandai Selesai & Tunda 15m.'}
+                          ? `Seluruh jadwal pengingat dan deadline otomatis dijadwalkan ke Alarm Android dengan suara berbeda untuk Deadline vs Reminder, lengkap dengan tombol Tandai Selesai & Tunda (${formatSnoozeLabel(settings.deadlineSnoozeMinutes ?? 15)} / ${formatSnoozeLabel(settings.reminderSnoozeMinutes ?? 60)}).`
+                          : `Daftarkan Service Worker Periodic Sync & perangkat Firebase Cloud Messaging (FCM) agar pengingat tetap aktif dengan tombol aksi Tandai Selesai & Tunda (${formatSnoozeLabel(settings.deadlineSnoozeMinutes ?? 15)} / ${formatSnoozeLabel(settings.reminderSnoozeMinutes ?? 60)}).`}
                       </p>
                     </div>
                     <button

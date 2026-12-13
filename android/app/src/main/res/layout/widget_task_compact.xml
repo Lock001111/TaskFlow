@@ -23,15 +23,15 @@
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="24dp"
-                android:layout_height="24dp"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
                 android:contentDescription="@string/app_name"
                 android:src="@mipmap/ic_launcher_round" />
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="7dp"
+                android:layout_marginStart="8dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
@@ -43,7 +43,7 @@
                     android:maxLines="1"
                     android:text="Fokus Tugas"
                     android:textColor="#0F172A"
-                    android:textSize="12.5sp"
+                    android:textSize="14sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -52,30 +52,27 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="0 hari ini"
+                    android:text="0 Hari Ini"
                     android:textColor="#64748B"
-                    android:textSize="10.5sp" />
+                    android:textSize="11.5sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <TextView
+        <ImageView
             android:id="@+id/widget_compact_btn_config"
-            android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:layout_marginStart="5dp"
             android:background="@drawable/widget_btn_subtle_light"
-            android:gravity="center"
-            android:paddingLeft="9dp"
-            android:paddingRight="9dp"
-            android:text="Opsi"
-            android:textColor="#475569"
-            android:textSize="10.5sp"
-            android:textStyle="bold" />
+            android:contentDescription="Pengaturan Widget"
+            android:padding="7dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_widget_gear" />
 
         <TextView
             android:id="@+id/widget_compact_btn_quick_add"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="32dp"
             android:layout_marginStart="5dp"
             android:background="@drawable/widget_btn_primary"
             android:gravity="center"
@@ -83,7 +80,7 @@
             android:paddingRight="10dp"
             android:text="+ Catat"
             android:textColor="#FFFFFF"
-            android:textSize="10.5sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -95,16 +92,16 @@
         android:background="@drawable/widget_btn_subtle_light"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingLeft="9dp"
-        android:paddingRight="9dp"
-        android:paddingTop="5dp"
-        android:paddingBottom="5dp">
+        android:paddingLeft="10dp"
+        android:paddingRight="10dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp">
 
         <ImageView
             android:id="@+id/widget_compact_dot_1"
-            android:layout_width="8dp"
-            android:layout_height="8dp"
-            android:layout_marginEnd="7dp"
+            android:layout_width="9dp"
+            android:layout_height="9dp"
+            android:layout_marginEnd="8dp"
             android:contentDescription="Prioritas"
             android:src="@drawable/widget_dot_medium" />
 
@@ -116,7 +113,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="#0F172A"
-            android:textSize="12sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -126,7 +123,7 @@
             android:layout_marginStart="6dp"
             android:maxLines="1"
             android:textColor="#64748B"
-            android:textSize="10.5sp" />
+            android:textSize="11.5sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -137,16 +134,16 @@
         android:background="@drawable/widget_btn_subtle_light"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingLeft="9dp"
-        android:paddingRight="9dp"
-        android:paddingTop="5dp"
-        android:paddingBottom="5dp">
+        android:paddingLeft="10dp"
+        android:paddingRight="10dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp">
 
         <ImageView
             android:id="@+id/widget_compact_dot_2"
-            android:layout_width="8dp"
-            android:layout_height="8dp"
-            android:layout_marginEnd="7dp"
+            android:layout_width="9dp"
+            android:layout_height="9dp"
+            android:layout_marginEnd="8dp"
             android:contentDescription="Prioritas"
             android:src="@drawable/widget_dot_medium" />
 
@@ -158,7 +155,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="#0F172A"
-            android:textSize="12sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -168,7 +165,7 @@
             android:layout_marginStart="6dp"
             android:maxLines="1"
             android:textColor="#64748B"
-            android:textSize="10.5sp" />
+            android:textSize="11.5sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -178,16 +175,16 @@
         android:background="@drawable/widget_btn_subtle_light"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingLeft="9dp"
-        android:paddingRight="9dp"
-        android:paddingTop="5dp"
-        android:paddingBottom="5dp">
+        android:paddingLeft="10dp"
+        android:paddingRight="10dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp">
 
         <ImageView
             android:id="@+id/widget_compact_dot_3"
-            android:layout_width="8dp"
-            android:layout_height="8dp"
-            android:layout_marginEnd="7dp"
+            android:layout_width="9dp"
+            android:layout_height="9dp"
+            android:layout_marginEnd="8dp"
             android:contentDescription="Prioritas"
             android:src="@drawable/widget_dot_medium" />
 
@@ -199,7 +196,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="#0F172A"
-            android:textSize="12sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -209,7 +206,7 @@
             android:layout_marginStart="6dp"
             android:maxLines="1"
             android:textColor="#64748B"
-            android:textSize="10.5sp" />
+            android:textSize="11.5sp" />
     </LinearLayout>
 
     <TextView
@@ -220,6 +217,6 @@
         android:gravity="center"
         android:text="Semua tugas selesai! Ketuk + Catat untuk buat baru."
         android:textColor="#64748B"
-        android:textSize="11.5sp"
+        android:textSize="12.5sp"
         android:visibility="gone" />
 </LinearLayout>

@@ -33,7 +33,8 @@ service cloud.firestore {
     function isValidUserWorkspace(data, userId) {
       return data.keys().hasAll(['ownerId', 'theme', 'soundEnabled', 'categories', 'notificationTemplates', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
-          'ownerId', 'theme', 'soundEnabled', 'pushEnabled', 'fcmEnabled', 'fcmVapidKey',
+          'ownerId', 'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
+          'fcmEnabled', 'fcmVapidKey',
           'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
           'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
@@ -48,6 +49,8 @@ service cloud.firestore {
         data.theme is string && data.theme in ['light', 'dark'] &&
         data.soundEnabled is bool &&
         (!('pushEnabled' in data) || data.pushEnabled is bool) &&
+        (!('deadlineSnoozeMinutes' in data) || (data.deadlineSnoozeMinutes is int && data.deadlineSnoozeMinutes >= 1 && data.deadlineSnoozeMinutes <= 10080)) &&
+        (!('reminderSnoozeMinutes' in data) || (data.reminderSnoozeMinutes is int && data.reminderSnoozeMinutes >= 1 && data.reminderSnoozeMinutes <= 10080)) &&
         (!('fcmEnabled' in data) || data.fcmEnabled is bool) &&
         (!('fcmVapidKey' in data) || (data.fcmVapidKey is string && data.fcmVapidKey.size() <= 256)) &&
         data.categories is list && data.categories.size() <= 50 &&
@@ -237,7 +240,8 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'theme', 'soundEnabled', 'pushEnabled', 'fcmEnabled', 'fcmVapidKey',
+          'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
+          'fcmEnabled', 'fcmVapidKey',
           'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
           'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',

@@ -40,7 +40,7 @@
                 android:maxLines="1"
                 android:text="TaskFlow Pro"
                 android:textColor="#0F172A"
-                android:textSize="12.5sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -49,25 +49,22 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="0 hari ini · 0 aktif"
+                android:text="0 Hari Ini · 0 Aktif"
                 android:textColor="#64748B"
-                android:textSize="11sp" />
+                android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
 
-    <TextView
+    <ImageView
         android:id="@+id/widget_qa_btn_config"
-        android:layout_width="wrap_content"
+        android:layout_width="34dp"
         android:layout_height="34dp"
         android:layout_marginStart="6dp"
         android:background="@drawable/widget_btn_subtle_light"
-        android:gravity="center"
-        android:paddingLeft="9dp"
-        android:paddingRight="9dp"
-        android:text="Opsi"
-        android:textColor="#475569"
-        android:textSize="11sp"
-        android:textStyle="bold" />
+        android:contentDescription="Pengaturan Widget"
+        android:padding="8dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_widget_gear" />
 
     <TextView
         android:id="@+id/widget_qa_btn_add"
@@ -80,6 +77,6 @@
         android:paddingRight="12dp"
         android:text="+ Catat Cepat"
         android:textColor="#FFFFFF"
-        android:textSize="11.5sp"
+        android:textSize="12.5sp"
         android:textStyle="bold" />
 </LinearLayout>

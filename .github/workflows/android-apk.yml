@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -40,6 +42,32 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Auto-bump APK version when native/APK changes require a new release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CAPACITOR_SERVER_URL: ${{ vars.CAPACITOR_SERVER_URL }}
+        run: |
+          node scripts/auto-version-apk.mjs
+          APP_VER=$(node -p "require('./package.json').version")
+          if gh release view "v${APP_VER}" >/dev/null 2>&1; then
+            TAG_SHA=$(git rev-list -n 1 "v${APP_VER}" 2>/dev/null || true)
+            NEEDS_NEW_APK=false
+            if [ -z "${CAPACITOR_SERVER_URL:-}" ]; then
+              NEEDS_NEW_APK=true
+            elif [ -n "$TAG_SHA" ] && git diff --name-only "$TAG_SHA" HEAD -- android/ capacitor.config.ts package.json | grep -qvE '^android/\.apk-native-hash$'; then
+              NEEDS_NEW_APK=true
+            elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              NEEDS_NEW_APK=true
+            fi
+            if [ "$NEEDS_NEW_APK" = "true" ]; then
+              while gh release view "v$(node -p "require('./package.json').version")" >/dev/null 2>&1; do
+                node scripts/auto-version-apk.mjs --force
+              done
+            fi
+          fi
+          FINAL_VER=$(node -p "require('./package.json').version")
+          echo "VITE_APP_VERSION=$FINAL_VER" >> "$GITHUB_ENV"
+
       - name: Build web bundle & sync Capacitor Android
         env:
           CAPACITOR_SERVER_URL: ${{ vars.CAPACITOR_SERVER_URL }}
@@ -57,7 +85,8 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           APP_VER=$(node -p "require('../package.json').version")
-          NEXT_VERSION_CODE=$((122 + ${{ github.run_number }}))
+          BASE_CODE=$(node -e "const p=require('../package.json').version.split('.').map(n=>parseInt(n,10)||0); console.log((p[0]||1)*10000000+(p[1]||0)*100000+(p[2]||0)*1000)")
+          NEXT_VERSION_CODE=$((BASE_CODE + (${{ github.run_number }} % 1000)))
           mkdir -p build-apk-out
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
@@ -93,4 +122,16 @@ jobs:
             gh release create "$TAG" "$APK_PATH" \
               --title "TaskFlow Pro ${TAG}" \
               --notes "Build Android APK otomatis untuk TaskFlow Pro ${TAG} (build #${{ github.run_number }})."
+          fi
+
+      - name: Commit auto-bumped APK version if changed
+        if: ${{ !github.event.repository.fork }}
+        run: |
+          if ! git diff --quiet -- package.json android/.apk-native-hash src/types/taskflow.ts vite.config.ts; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            APP_VER=$(node -p "require('./package.json').version")
+            git add package.json android/.apk-native-hash src/types/taskflow.ts vite.config.ts
+            git commit -m "chore(android): auto-bump APK version to v${APP_VER} [skip ci]" || true
+            git push || true
           fi

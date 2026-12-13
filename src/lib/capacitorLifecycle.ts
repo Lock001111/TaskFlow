@@ -29,8 +29,8 @@ export async function setupCapacitorAppListeners(callbacks: {
   onHardwareBack: () => boolean;
   onForegroundResume: () => void;
   onOpenView?: (view: AppView) => void;
-  onOpenQuickSheet?: () => void;
-  onOpenTaskId?: (taskId: string) => void;
+  onOpenQuickSheet?: (fromWidget: boolean) => void;
+  onOpenTaskId?: (taskId: string, fromWidget: boolean) => void;
 }): Promise<() => Promise<void>> {
   if (!Capacitor.isNativePlatform()) {
     return async () => {};
@@ -50,17 +50,18 @@ export async function setupCapacitorAppListeners(callbacks: {
     lastHandledAt = now;
     try {
       const parsed = new URL(url);
+      const fromWidget = parsed.searchParams.get('fromWidget') === '1';
       const viewParam = parsed.searchParams.get('view') as AppView | null;
       if (viewParam && ['myday', 'tasks', 'calendar', 'history', 'settings'].includes(viewParam)) {
         callbacks.onOpenView?.(viewParam);
       }
       const taskIdParam = parsed.searchParams.get('taskId');
       if (taskIdParam && taskIdParam.trim()) {
-        callbacks.onOpenTaskId?.(taskIdParam.trim());
+        callbacks.onOpenTaskId?.(taskIdParam.trim(), fromWidget);
       }
       const actionParam = parsed.searchParams.get('action');
       if (actionParam === 'quick-add') {
-        callbacks.onOpenQuickSheet?.();
+        callbacks.onOpenQuickSheet?.(fromWidget);
       }
       const qcText = parsed.searchParams.get('quickcapture') || parsed.searchParams.get('text');
       if (qcText && qcText.trim()) {
