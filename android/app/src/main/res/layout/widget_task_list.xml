@@ -64,11 +64,10 @@
             android:layout_height="34dp"
             android:layout_marginStart="6dp"
             android:background="@drawable/widget_btn_subtle_light"
-            android:contentDescription="Buka Fokus Hari Ini"
+            android:contentDescription="Toggle Fokus Hari Ini"
             android:padding="8dp"
             android:scaleType="centerInside"
-            android:src="@drawable/ic_widget_focus"
-            android:visibility="gone" />
+            android:src="@drawable/ic_widget_focus" />
 
         <ImageView
             android:id="@+id/widget_btn_config"

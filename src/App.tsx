@@ -153,6 +153,7 @@ import { parseQuickTaskInput } from './lib/quickParse';
 import {
   clearNativeBridgeData,
   consumePendingNativeQuickAdds,
+  consumePendingNativeWidgetTasks,
   publishWidgetFocusSnapshot,
   registerNativeBridgeGlobals,
 } from './lib/nativeBridge';
@@ -2281,7 +2282,7 @@ export default function App() {
       hasAnySchedule && rawDefaultNotify.length === 0 ? ['on_time'] : rawDefaultNotify;
 
     const newTask: TaskItem = {
-      id: uid('tsk'),
+      id: payload.id || uid('tsk'),
       ...(user ? { ownerId: user.uid } : {}),
       title: payload.title,
       description: payload.description || '',
@@ -2311,7 +2312,7 @@ export default function App() {
       updatedAt: nowIso,
       completedAt: null,
     };
-    setTasks((prev) => [newTask, ...prev]);
+    setTasks((prev) => (prev.some((t) => t.id === newTask.id) ? prev : [newTask, ...prev]));
     if (user) {
       trackCloudWrite(createTaskInCloud(user.uid, newTask), 'Simpan tugas cepat');
     }
@@ -3360,7 +3361,6 @@ export default function App() {
 
     const drainNativeQueue = () => {
       const queued = consumePendingNativeQuickAdds();
-      if (queued.length === 0) return;
       queued.forEach((item) => {
         const parsed = parseQuickTaskInput(item.rawText, settings.categories);
         const hasSchedule = parsed.hasDeadline || parsed.hasReminder;
@@ -3381,12 +3381,52 @@ export default function App() {
           needsDetails: !hasSchedule || !parsed.category,
         });
       });
+
+      const widgetTasks = consumePendingNativeWidgetTasks();
+      widgetTasks.forEach((wt) => {
+        const parsed = parseQuickTaskInput(wt.rawText || wt.title, settings.categories);
+        const finalHasDeadline = wt.hasDeadline || (!wt.hasReminder && parsed.hasDeadline);
+        const finalHasReminder = !finalHasDeadline && (wt.hasReminder || parsed.hasReminder);
+        const finalDueDate = finalHasDeadline ? wt.dueDate || parsed.dueDate : null;
+        const finalDueTime = finalHasDeadline ? wt.dueTime || parsed.dueTime || '09:00' : null;
+        const finalRemDate = finalHasReminder ? wt.reminderDate || parsed.reminderDate : null;
+        const finalRemTime = finalHasReminder ? wt.reminderTime || parsed.reminderTime || '09:00' : null;
+        const finalPriority = wt.priority !== 'medium' ? wt.priority : parsed.priority || 'medium';
+        const finalCategory = parsed.category || wt.category || settings.categories[0]?.name || 'Umum';
+        const hasSchedule = finalHasDeadline || finalHasReminder;
+
+        handleQuickCreate({
+          id: wt.id,
+          title: parsed.title || wt.title,
+          description: '',
+          category: finalCategory,
+          subcategory: parsed.subcategory || '',
+          priority: finalPriority,
+          hasDeadline: finalHasDeadline,
+          dueDate: finalDueDate,
+          dueTime: finalDueTime,
+          hasReminder: finalHasReminder,
+          reminderDate: finalRemDate,
+          reminderTime: finalRemTime,
+          recurrence: parsed.recurrence || 'none',
+          tags: parsed.tags,
+          needsDetails: !hasSchedule,
+        });
+      });
+    };
+
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        drainNativeQueue();
+      }
     };
 
     drainNativeQueue();
     window.addEventListener('taskflow:native-quick-capture', drainNativeQueue);
+    document.addEventListener('visibilitychange', onVisChange);
     return () => {
       window.removeEventListener('taskflow:native-quick-capture', drainNativeQueue);
+      document.removeEventListener('visibilitychange', onVisChange);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated]);

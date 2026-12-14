@@ -101,11 +101,7 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
         views.setViewVisibility(R.id.widget_compact_btn_quick_add, showQuickAdd ? View.VISIBLE : View.GONE);
         views.setOnClickPendingIntent(
             R.id.widget_compact_btn_quick_add,
-            WidgetPrefs.createLaunchPendingIntent(
-                context,
-                50000 + appWidgetId,
-                "taskflowpro://open?action=quick-add&fromWidget=1"
-            )
+            WidgetPrefs.createQuickAddPendingIntent(context, 50000 + appWidgetId, appWidgetId)
         );
 
         if (rows.isEmpty()) {
@@ -124,7 +120,12 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
                     "setBackgroundResource",
                     isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
                 );
-                views.setImageViewResource(DOT_IDS[i], WidgetPrefs.getPriorityDotRes(row));
+                views.setImageViewResource(DOT_IDS[i], R.drawable.widget_dot_color);
+                views.setInt(
+                    DOT_IDS[i],
+                    "setColorFilter",
+                    WidgetPrefs.resolveCategoryColorInt(snapshot, row)
+                );
                 views.setTextViewText(TITLE_IDS[i], row.title);
                 views.setTextColor(TITLE_IDS[i], Color.parseColor(isDark ? "#F1F5F9" : "#0F172A"));
                 views.setTextViewText(META_IDS[i], row.formatCompactMeta());

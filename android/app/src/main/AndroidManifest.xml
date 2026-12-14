@@ -48,6 +48,8 @@
             android:name=".widget.WidgetConfigActivity"
             android:label="@string/app_name"
             android:theme="@style/AppTheme.NoActionBar"
+            android:taskAffinity="com.taskflowpro.app.widget"
+            android:excludeFromRecents="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
@@ -58,7 +60,19 @@
             android:name=".widget.WidgetGroupPickerActivity"
             android:label="@string/widget_group_name"
             android:theme="@style/AppTheme.DialogPicker"
+            android:taskAffinity="com.taskflowpro.app.widget"
             android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="false" />
+
+        <activity
+            android:name=".widget.WidgetQuickAddActivity"
+            android:label="Catat Cepat"
+            android:theme="@style/AppTheme.TranslucentDialog"
+            android:taskAffinity="com.taskflowpro.app.widget"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:windowSoftInputMode="adjustResize|stateVisible"
             android:exported="false" />
 
         <receiver

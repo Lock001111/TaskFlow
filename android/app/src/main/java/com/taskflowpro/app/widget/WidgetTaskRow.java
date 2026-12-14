@@ -4,6 +4,7 @@ public class WidgetTaskRow {
     public final String id;
     public final String title;
     public final String category;
+    public final String categoryColor;
     public final String subcategory;
     public final String priority;
     public final String scheduleDate;
@@ -17,6 +18,7 @@ public class WidgetTaskRow {
         String id,
         String title,
         String category,
+        String categoryColor,
         String subcategory,
         String priority,
         String scheduleDate,
@@ -29,6 +31,7 @@ public class WidgetTaskRow {
         this.id = id != null ? id : "";
         this.title = title != null && !title.isEmpty() ? title : "Tanpa Judul";
         this.category = category != null && !category.isEmpty() ? category : "Umum";
+        this.categoryColor = categoryColor != null ? categoryColor : "";
         this.subcategory = subcategory != null ? subcategory : "";
         this.priority = priority != null ? priority : "medium";
         this.scheduleDate = scheduleDate != null ? scheduleDate : "";

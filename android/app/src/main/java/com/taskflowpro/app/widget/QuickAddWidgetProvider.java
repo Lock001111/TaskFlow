@@ -71,11 +71,7 @@ public class QuickAddWidgetProvider extends AppWidgetProvider {
         );
         views.setOnClickPendingIntent(
             R.id.widget_qa_btn_add,
-            WidgetPrefs.createLaunchPendingIntent(
-                context,
-                75000 + appWidgetId,
-                "taskflowpro://open?action=quick-add&fromWidget=1"
-            )
+            WidgetPrefs.createQuickAddPendingIntent(context, 75000 + appWidgetId, appWidgetId)
         );
 
         manager.updateAppWidget(appWidgetId, views);

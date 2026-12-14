@@ -26,6 +26,7 @@ public class TaskWidgetService extends RemoteViewsService {
         private final Context context;
         private final int appWidgetId;
         private final boolean isGroupWidget;
+        private WidgetSnapshotData snapshot = WidgetSnapshotData.empty();
         private List<WidgetDisplayItem> items = new ArrayList<>();
 
         TaskRemoteViewsFactory(Context context, Intent intent) {
@@ -37,14 +38,19 @@ public class TaskWidgetService extends RemoteViewsService {
             this.isGroupWidget = intent.getBooleanExtra(EXTRA_IS_GROUP_WIDGET, false);
         }
 
-        @Override
-        public void onCreate() {
+        private void reload() {
+            snapshot = WidgetPrefs.loadSnapshot(context);
             items = WidgetPrefs.getDisplayItemsForWidget(context, appWidgetId, isGroupWidget);
         }
 
         @Override
+        public void onCreate() {
+            reload();
+        }
+
+        @Override
         public void onDataSetChanged() {
-            items = WidgetPrefs.getDisplayItemsForWidget(context, appWidgetId, isGroupWidget);
+            reload();
         }
 
         @Override
@@ -89,7 +95,12 @@ public class TaskWidgetService extends RemoteViewsService {
                 "setBackgroundResource",
                 isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
             );
-            rv.setImageViewResource(R.id.widget_item_dot, WidgetPrefs.getPriorityDotRes(row));
+            rv.setImageViewResource(R.id.widget_item_dot, R.drawable.widget_dot_color);
+            rv.setInt(
+                R.id.widget_item_dot,
+                "setColorFilter",
+                WidgetPrefs.resolveCategoryColorInt(snapshot, row)
+            );
             rv.setTextViewText(R.id.widget_item_title, row.title);
             rv.setInt(R.id.widget_item_title, "setMaxLines", isCompact ? 1 : 2);
             rv.setTextColor(

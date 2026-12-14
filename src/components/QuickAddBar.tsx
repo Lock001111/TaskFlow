@@ -36,6 +36,7 @@ import {
 } from './QuickPresetModal';
 
 export interface QuickAddSubmitPayload {
+  id?: string;
   title: string;
   description: string;
   category: string;

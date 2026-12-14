@@ -109,11 +109,7 @@ public class TaskGroupWidgetProvider extends AppWidgetProvider {
         views.setViewVisibility(R.id.widget_group_btn_quick_add, showQuickAdd ? View.VISIBLE : View.GONE);
         views.setOnClickPendingIntent(
             R.id.widget_group_btn_quick_add,
-            WidgetPrefs.createLaunchPendingIntent(
-                context,
-                89000 + appWidgetId,
-                "taskflowpro://open?action=quick-add&fromWidget=1"
-            )
+            WidgetPrefs.createQuickAddPendingIntent(context, 89000 + appWidgetId, appWidgetId)
         );
 
         Intent serviceIntent = new Intent(context, TaskWidgetService.class);

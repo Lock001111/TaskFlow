@@ -3,7 +3,10 @@ package com.taskflowpro.app.widget;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public class WidgetSnapshotData {
     public final String todayStr;
@@ -12,6 +15,7 @@ public class WidgetSnapshotData {
     public final int inboxPendingCount;
     public final int activeCount;
     public final List<String> categories;
+    public final Map<String, String> categoryColors;
     public final List<WidgetTaskRow> topTasks;
     public final List<WidgetTaskRow> activeTasks;
 
@@ -22,6 +26,7 @@ public class WidgetSnapshotData {
         int inboxPendingCount,
         int activeCount,
         List<String> categories,
+        Map<String, String> categoryColors,
         List<WidgetTaskRow> topTasks,
         List<WidgetTaskRow> activeTasks
     ) {
@@ -31,12 +36,35 @@ public class WidgetSnapshotData {
         this.inboxPendingCount = inboxPendingCount;
         this.activeCount = activeCount;
         this.categories = categories != null ? categories : new ArrayList<>();
+        this.categoryColors = categoryColors != null ? categoryColors : new LinkedHashMap<>();
         this.topTasks = topTasks;
         this.activeTasks = activeTasks;
     }
 
+    public String getCategoryColorHex(String catName) {
+        if (catName == null || catName.trim().isEmpty()) return "#64748B";
+        String direct = categoryColors.get(catName);
+        if (direct != null && !direct.isEmpty()) return direct;
+        for (Map.Entry<String, String> entry : categoryColors.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(catName)) {
+                return entry.getValue();
+            }
+        }
+        return "#64748B";
+    }
+
     public static WidgetSnapshotData empty() {
-        return new WidgetSnapshotData("", 0, 0, 0, 0, new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        return new WidgetSnapshotData(
+            "",
+            0,
+            0,
+            0,
+            0,
+            new ArrayList<>(),
+            new LinkedHashMap<>(),
+            new ArrayList<>(),
+            new ArrayList<>()
+        );
     }
 
     public static WidgetSnapshotData parse(String json) {
@@ -61,8 +89,21 @@ public class WidgetSnapshotData {
                 }
             }
 
-            List<WidgetTaskRow> top = parseRows(obj.optJSONArray("topTasks"));
-            List<WidgetTaskRow> active = parseRows(obj.optJSONArray("activeTasks"));
+            Map<String, String> catColors = new LinkedHashMap<>();
+            JSONObject colorObj = obj.optJSONObject("categoryColors");
+            if (colorObj != null) {
+                Iterator<String> keys = colorObj.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    String val = colorObj.optString(key, "").trim();
+                    if (!key.isEmpty() && !val.isEmpty()) {
+                        catColors.put(key, val);
+                    }
+                }
+            }
+
+            List<WidgetTaskRow> top = parseRows(obj.optJSONArray("topTasks"), catColors);
+            List<WidgetTaskRow> active = parseRows(obj.optJSONArray("activeTasks"), catColors);
             if (active.isEmpty() && !top.isEmpty()) {
                 active = new ArrayList<>(top);
             }
@@ -74,6 +115,7 @@ public class WidgetSnapshotData {
                 inboxCount,
                 activeCount,
                 cats,
+                catColors,
                 top,
                 active
             );
@@ -82,12 +124,22 @@ public class WidgetSnapshotData {
         }
     }
 
-    private static List<WidgetTaskRow> parseRows(JSONArray arr) {
+    private static List<WidgetTaskRow> parseRows(JSONArray arr, Map<String, String> catColors) {
         List<WidgetTaskRow> rows = new ArrayList<>();
         if (arr == null) return rows;
         for (int i = 0; i < arr.length(); i++) {
             JSONObject item = arr.optJSONObject(i);
             if (item == null) continue;
+            String cat = item.optString("category", "Umum");
+            String catColor = item.optString("categoryColor", "");
+            if (catColor.isEmpty() && catColors != null) {
+                for (Map.Entry<String, String> e : catColors.entrySet()) {
+                    if (e.getKey().equalsIgnoreCase(cat)) {
+                        catColor = e.getValue();
+                        break;
+                    }
+                }
+            }
             String schedDate = item.isNull("scheduleDate") ? "" : item.optString("scheduleDate", "");
             boolean hasDl = item.has("hasDeadline")
                 ? item.optBoolean("hasDeadline", !schedDate.isEmpty())
@@ -96,7 +148,8 @@ public class WidgetSnapshotData {
             rows.add(new WidgetTaskRow(
                 item.optString("id", ""),
                 item.optString("title", ""),
-                item.optString("category", "Umum"),
+                cat,
+                catColor,
                 item.optString("subcategory", ""),
                 item.optString("priority", "medium"),
                 schedDate,

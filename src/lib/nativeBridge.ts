@@ -1,7 +1,14 @@
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import type { CategoryGroup, Priority, TaskItem } from '../types/taskflow';
-import { hasValidDeadline, hasValidReminder, parseDueTimestamp, toDateStr, uid } from './utils';
+import {
+  getCategoryColor,
+  hasValidDeadline,
+  hasValidReminder,
+  parseDueTimestamp,
+  toDateStr,
+  uid,
+} from './utils';
 
 export type AppRuntimeMode = 'capacitor-native' | 'pwa-standalone' | 'pwa-browser';
 
@@ -9,6 +16,7 @@ export interface WidgetFocusTaskItem {
   id: string;
   title: string;
   category: string;
+  categoryColor?: string;
   subcategory: string;
   priority: Priority;
   scheduleDate: string | null;
@@ -28,6 +36,7 @@ export interface WidgetFocusSnapshot {
   inboxPendingCount: number;
   activeCount: number;
   categories?: string[];
+  categoryColors?: Record<string, string>;
   topTasks: WidgetFocusTaskItem[];
   activeTasks: WidgetFocusTaskItem[];
 }
@@ -39,12 +48,28 @@ export interface NativeQuickCaptureItem {
   source: 'widget' | 'share-target' | 'deep-link';
 }
 
+export interface NativePendingWidgetTask {
+  id: string;
+  title: string;
+  category: string;
+  priority: Priority;
+  hasDeadline: boolean;
+  dueDate: string | null;
+  dueTime: string | null;
+  hasReminder: boolean;
+  reminderDate: string | null;
+  reminderTime: string | null;
+  rawText: string;
+  createdAt: string;
+}
+
 const WIDGET_SNAPSHOT_KEY = 'TaskFlowPro_WidgetSnapshot_v1';
 const QUICK_QUEUE_KEY = 'TaskFlowPro_NativeQuickQueue_v1';
 
 interface CapacitorLikeWindow extends Window {
   AndroidBridge?: {
     updateWidgetSnapshot?: (json: string) => void;
+    consumePendingWidgetTasks?: () => string;
   };
   __TASKFLOW_PENDING_ANDROID_SHARE__?: string[];
   __TASKFLOW_NATIVE_BRIDGE__?: {
@@ -93,6 +118,14 @@ export function buildWidgetFocusSnapshot(
     low: 3,
   };
 
+  const catList = Array.isArray(categories) ? categories : [];
+  const categoryColors: Record<string, string> = {};
+  for (const cat of catList) {
+    if (cat?.name && cat?.color) {
+      categoryColors[cat.name] = cat.color;
+    }
+  }
+
   const toWidgetItem = (t: TaskItem): WidgetFocusTaskItem => {
     const isDl = hasValidDeadline(t);
     const isRem = !isDl && hasValidReminder(t);
@@ -101,6 +134,7 @@ export function buildWidgetFocusSnapshot(
       id: t.id,
       title: t.title,
       category: t.category,
+      categoryColor: getCategoryColor(catList, t.category),
       subcategory: t.subcategory || '',
       priority: t.priority,
       scheduleDate: isDl ? t.dueDate : isRem ? t.reminderDate || null : null,
@@ -151,8 +185,11 @@ export function buildWidgetFocusSnapshot(
     overdueCount: overdue.length,
     inboxPendingCount: inboxPending.length,
     activeCount: active.length,
-    ...(Array.isArray(categories) && categories.length > 0
-      ? { categories: categories.map((c) => c.name) }
+    ...(catList.length > 0
+      ? {
+          categories: catList.map((c) => c.name),
+          categoryColors,
+        }
       : {}),
     topTasks,
     activeTasks,
@@ -300,6 +337,50 @@ export function consumePendingNativeQuickAdds(): NativeQuickCaptureItem[] {
   }
 
   return collected;
+}
+
+export function consumePendingNativeWidgetTasks(): NativePendingWidgetTask[] {
+  if (typeof window === 'undefined') return [];
+  const w = window as CapacitorLikeWindow;
+  try {
+    const raw = w.AndroidBridge?.consumePendingWidgetTasks?.();
+    if (!raw || !raw.trim() || raw.trim() === '[]') return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: NativePendingWidgetTask[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Partial<NativePendingWidgetTask>;
+      const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+      if (!title) continue;
+      const prio: Priority =
+        obj.priority === 'low' || obj.priority === 'medium' || obj.priority === 'high' || obj.priority === 'critical'
+          ? obj.priority
+          : 'medium';
+      out.push({
+        id:
+          typeof obj.id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(obj.id)
+            ? obj.id
+            : uid('wqt'),
+        title: title.slice(0, 300),
+        category: typeof obj.category === 'string' && obj.category.trim() ? obj.category.trim().slice(0, 80) : 'Umum',
+        priority: prio,
+        hasDeadline: Boolean(obj.hasDeadline),
+        dueDate: typeof obj.dueDate === 'string' && obj.dueDate.trim() ? obj.dueDate.trim() : null,
+        dueTime: typeof obj.dueTime === 'string' && obj.dueTime.trim() ? obj.dueTime.trim() : null,
+        hasReminder: Boolean(obj.hasReminder),
+        reminderDate:
+          typeof obj.reminderDate === 'string' && obj.reminderDate.trim() ? obj.reminderDate.trim() : null,
+        reminderTime:
+          typeof obj.reminderTime === 'string' && obj.reminderTime.trim() ? obj.reminderTime.trim() : null,
+        rawText: typeof obj.rawText === 'string' ? obj.rawText : title,
+        createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export function clearNativeBridgeData(): void {

@@ -26,6 +26,11 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         public void updateWidgetSnapshot(String json) {
             WidgetPrefs.saveSnapshotJson(appContext, json);
         }
+
+        @JavascriptInterface
+        public String consumePendingWidgetTasks() {
+            return WidgetPrefs.consumePendingWidgetTasksJson(appContext);
+        }
     }
 
     @Override

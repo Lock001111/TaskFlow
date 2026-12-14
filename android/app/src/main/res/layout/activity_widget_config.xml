@@ -3,7 +3,7 @@
     android:id="@+id/config_scroll_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F8FAFC"
+    android:background="#F1F5F9"
     android:clipToPadding="false"
     android:fillViewport="true">
 
@@ -14,6 +14,7 @@
         android:padding="20dp">
 
         <TextView
+            android:id="@+id/cfg_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Pengaturan Widget TaskFlow Pro"
@@ -22,6 +23,7 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/cfg_desc"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
@@ -37,6 +39,7 @@
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/cfg_label_filter"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Sumber Daftar Tugas"
@@ -50,16 +53,17 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:layout_marginBottom="16dp"
-                android:background="@drawable/widget_bg_light"
-                android:padding="10dp">
+                android:background="@drawable/widget_config_card_light"
+                android:padding="12dp">
 
                 <RadioButton
                     android:id="@+id/rb_filter_focus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:checked="true"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:paddingStart="6dp"
                     android:text="Fokus Hari Ini &amp; Terlambat"
                     android:textColor="#0F172A"
                     android:textSize="14sp" />
@@ -68,8 +72,9 @@
                     android:id="@+id/rb_filter_all"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:paddingStart="6dp"
                     android:text="Semua Tugas Aktif"
                     android:textColor="#0F172A"
                     android:textSize="14sp" />
@@ -78,8 +83,9 @@
                     android:id="@+id/rb_filter_overdue"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:paddingStart="6dp"
                     android:text="Hanya Terlambat &amp; Kritis"
                     android:textColor="#0F172A"
                     android:textSize="14sp" />
@@ -93,6 +99,7 @@
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/cfg_label_group_sort"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Pengelompokan &amp; Urutan Tugas"
@@ -101,59 +108,63 @@
                 android:textStyle="bold" />
 
             <LinearLayout
+                android:id="@+id/cfg_card_group_sort"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:layout_marginBottom="16dp"
-                android:background="@drawable/widget_bg_light"
+                android:background="@drawable/widget_config_card_light"
                 android:orientation="vertical"
-                android:padding="12dp">
+                android:padding="14dp">
 
                 <LinearLayout
                     android:id="@+id/layout_group_spinner_row"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
+                    android:layout_marginBottom="12dp"
                     android:orientation="vertical">
 
                     <TextView
+                        android:id="@+id/cfg_label_group"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="4dp"
+                        android:layout_marginBottom="6dp"
                         android:text="Pengelompokan (Group By)"
-                        android:textColor="#475569"
+                        android:textColor="#334155"
                         android:textSize="12.5sp"
                         android:textStyle="bold" />
 
                     <Spinner
                         android:id="@+id/sp_group_by"
                         android:layout_width="match_parent"
-                        android:layout_height="44dp"
-                        android:background="@drawable/widget_btn_subtle_light"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp" />
+                        android:layout_height="46dp"
+                        android:background="@drawable/widget_field_box_light"
+                        android:paddingLeft="12dp"
+                        android:paddingRight="12dp" />
                 </LinearLayout>
 
                 <TextView
+                    android:id="@+id/cfg_label_sort"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="4dp"
+                    android:layout_marginBottom="6dp"
                     android:text="Urutan Sortir (Sort By)"
-                    android:textColor="#475569"
+                    android:textColor="#334155"
                     android:textSize="12.5sp"
                     android:textStyle="bold" />
 
                 <Spinner
                     android:id="@+id/sp_sort_by"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="@drawable/widget_btn_subtle_light"
-                    android:paddingLeft="10dp"
-                    android:paddingRight="10dp" />
+                    android:layout_height="46dp"
+                    android:background="@drawable/widget_field_box_light"
+                    android:paddingLeft="12dp"
+                    android:paddingRight="12dp" />
             </LinearLayout>
         </LinearLayout>
 
         <TextView
+            android:id="@+id/cfg_label_theme"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Tema Warna Widget"
@@ -167,16 +178,17 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:layout_marginBottom="16dp"
-            android:background="@drawable/widget_bg_light"
-            android:padding="10dp">
+            android:background="@drawable/widget_config_card_light"
+            android:padding="12dp">
 
             <RadioButton
                 android:id="@+id/rb_theme_system"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:paddingStart="6dp"
                 android:text="Ikuti Tema Sistem (Otomatis)"
                 android:textColor="#0F172A"
                 android:textSize="14sp" />
@@ -185,8 +197,9 @@
                 android:id="@+id/rb_theme_light"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:paddingStart="6dp"
                 android:text="Terang (Light)"
                 android:textColor="#0F172A"
                 android:textSize="14sp" />
@@ -195,8 +208,9 @@
                 android:id="@+id/rb_theme_dark"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:paddingStart="6dp"
                 android:text="Gelap (Dark)"
                 android:textColor="#0F172A"
                 android:textSize="14sp" />
@@ -209,6 +223,7 @@
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/cfg_label_extra"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Opsi Tambahan"
@@ -217,21 +232,23 @@
                 android:textStyle="bold" />
 
             <LinearLayout
+                android:id="@+id/cfg_card_extra"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:layout_marginBottom="20dp"
-                android:background="@drawable/widget_bg_light"
+                android:background="@drawable/widget_config_card_light"
                 android:orientation="vertical"
-                android:padding="10dp">
+                android:padding="12dp">
 
                 <CheckBox
                     android:id="@+id/cb_show_quick_add"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:checked="true"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:paddingStart="6dp"
                     android:text="Tampilkan tombol + Catat Cepat"
                     android:textColor="#0F172A"
                     android:textSize="14sp" />
@@ -241,8 +258,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:checked="true"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="6dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:paddingStart="6dp"
                     android:text="Tampilan baris padat (1 baris judul)"
                     android:textColor="#0F172A"
                     android:textSize="14sp" />
@@ -263,12 +281,12 @@
         <Button
             android:id="@+id/btn_cancel_widget"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="46dp"
             android:layout_marginTop="10dp"
-            android:background="@drawable/widget_btn_subtle_light"
+            android:background="@drawable/widget_config_card_light"
             android:text="Batal"
             android:textAllCaps="false"
-            android:textColor="#475569"
+            android:textColor="#334155"
             android:textSize="13.5sp"
             android:textStyle="bold" />
     </LinearLayout>

@@ -7,9 +7,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.net.Uri;
 import com.taskflowpro.app.MainActivity;
 import com.taskflowpro.app.R;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,6 +27,7 @@ public final class WidgetPrefs {
     private static final String PREFS_NAME = "TaskFlowWidgetPrefs";
     private static final String CAPACITOR_PREFS = "CapacitorStorage";
     private static final String SNAPSHOT_KEY = "snapshot_json";
+    private static final String PENDING_WIDGET_TASKS_KEY = "pending_widget_tasks_json";
     private static final String CAPACITOR_SNAPSHOT_KEY = "TaskFlowPro_WidgetSnapshot_v1";
 
     public static final String FILTER_FOCUS = "focus";
@@ -114,6 +118,13 @@ public final class WidgetPrefs {
             .putString("sort_" + appWidgetId, sortBy != null ? sortBy : SORT_DUE_ASC)
             .putBoolean("quick_add_" + appWidgetId, showQuickAdd)
             .putBoolean("compact_rows_" + appWidgetId, compactRows)
+            .apply();
+    }
+
+    public static void setFilterMode(Context context, int appWidgetId, String filterMode) {
+        prefs(context)
+            .edit()
+            .putString("filter_" + appWidgetId, filterMode != null ? filterMode : FILTER_FOCUS)
             .apply();
     }
 
@@ -429,6 +440,17 @@ public final class WidgetPrefs {
         return "Fokus Hari Ini";
     }
 
+    public static int resolveCategoryColorInt(WidgetSnapshotData data, WidgetTaskRow row) {
+        String hex = (row != null && row.categoryColor != null && !row.categoryColor.isEmpty())
+            ? row.categoryColor
+            : (data != null && row != null ? data.getCategoryColorHex(row.category) : "#64748B");
+        try {
+            return Color.parseColor(hex);
+        } catch (Exception ignored) {
+            return Color.parseColor("#64748B");
+        }
+    }
+
     public static int getPriorityDotRes(WidgetTaskRow row) {
         if (row.isOverdue || "critical".equals(row.priority)) {
             return R.drawable.widget_dot_critical;
@@ -442,9 +464,98 @@ public final class WidgetPrefs {
         return R.drawable.widget_dot_medium;
     }
 
+    public static synchronized void appendPendingWidgetTask(
+        Context context,
+        JSONObject pendingTaskObj,
+        JSONObject snapshotRowObj,
+        boolean addToTodayFocus
+    ) {
+        if (context == null || pendingTaskObj == null) return;
+        SharedPreferences p = prefs(context);
+        try {
+            String rawQueue = p.getString(PENDING_WIDGET_TASKS_KEY, "[]");
+            JSONArray queue = new JSONArray(rawQueue);
+            queue.put(pendingTaskObj);
+
+            String snapJson = p.getString(SNAPSHOT_KEY, null);
+            if (snapJson == null || snapJson.trim().isEmpty()) {
+                snapJson = context.getSharedPreferences(CAPACITOR_PREFS, Context.MODE_PRIVATE)
+                    .getString(CAPACITOR_SNAPSHOT_KEY, null);
+            }
+            String todayStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+            JSONObject snap = (snapJson != null && !snapJson.trim().isEmpty())
+                ? new JSONObject(snapJson)
+                : new JSONObject();
+            if (!snap.has("version")) snap.put("version", 1);
+            if (!snap.has("todayStr") || snap.optString("todayStr", "").isEmpty()) {
+                snap.put("todayStr", todayStr);
+            }
+
+            if (snapshotRowObj != null) {
+                JSONArray prevActive = snap.optJSONArray("activeTasks");
+                JSONArray nextActive = new JSONArray();
+                nextActive.put(snapshotRowObj);
+                if (prevActive != null) {
+                    for (int i = 0; i < prevActive.length(); i++) {
+                        nextActive.put(prevActive.get(i));
+                    }
+                }
+                snap.put("activeTasks", nextActive);
+                snap.put("activeCount", snap.optInt("activeCount", prevActive != null ? prevActive.length() : 0) + 1);
+
+                if (addToTodayFocus) {
+                    JSONArray prevTop = snap.optJSONArray("topTasks");
+                    JSONArray nextTop = new JSONArray();
+                    nextTop.put(snapshotRowObj);
+                    if (prevTop != null) {
+                        for (int i = 0; i < prevTop.length(); i++) {
+                            nextTop.put(prevTop.get(i));
+                        }
+                    }
+                    snap.put("topTasks", nextTop);
+                    snap.put(
+                        "todayActiveCount",
+                        snap.optInt("todayActiveCount", prevTop != null ? prevTop.length() : 0) + 1
+                    );
+                }
+            }
+
+            p.edit()
+                .putString(PENDING_WIDGET_TASKS_KEY, queue.toString())
+                .putString(SNAPSHOT_KEY, snap.toString())
+                .commit();
+        } catch (Exception ignored) {
+            // Keep existing prefs intact on JSON error
+        }
+        broadcastUpdateAllWidgets(context);
+    }
+
+    public static synchronized String consumePendingWidgetTasksJson(Context context) {
+        if (context == null) return "[]";
+        SharedPreferences p = prefs(context);
+        String raw = p.getString(PENDING_WIDGET_TASKS_KEY, "[]");
+        p.edit().remove(PENDING_WIDGET_TASKS_KEY).apply();
+        return raw != null && !raw.trim().isEmpty() ? raw : "[]";
+    }
+
     public static PendingIntent createLaunchPendingIntent(Context context, int requestCode, String deepLinkUri) {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUri), context, MainActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
+    public static PendingIntent createQuickAddPendingIntent(Context context, int requestCode, int appWidgetId) {
+        Intent intent = new Intent(context, WidgetQuickAddActivity.class);
+        intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        intent.setData(Uri.parse("taskflowwidget://quickadd/" + appWidgetId + "/" + requestCode));
+        intent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION
+        );
         return PendingIntent.getActivity(
             context,
             requestCode,
@@ -458,6 +569,7 @@ public final class WidgetPrefs {
         intent.setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE);
         intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
         intent.setData(Uri.parse("taskflowwidget://config/" + appWidgetId));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         return PendingIntent.getActivity(
             context,
             80000 + appWidgetId,
@@ -470,7 +582,9 @@ public final class WidgetPrefs {
         Intent intent = new Intent(context, WidgetGroupPickerActivity.class);
         intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
         intent.setData(Uri.parse("taskflowwidget://grouppicker/" + appWidgetId));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION
+        );
         return PendingIntent.getActivity(
             context,
             85000 + appWidgetId,

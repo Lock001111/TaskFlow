@@ -15,6 +15,30 @@ import com.taskflowpro.app.R;
 import java.util.List;
 
 public class TaskListWidgetProvider extends AppWidgetProvider {
+    public static final String ACTION_TOGGLE_FOCUS = "com.taskflowpro.app.widget.ACTION_TOGGLE_FOCUS";
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        if (intent != null && ACTION_TOGGLE_FOCUS.equals(intent.getAction())) {
+            int appWidgetId = intent.getIntExtra(
+                AppWidgetManager.EXTRA_APPWIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID
+            );
+            if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                String current = WidgetPrefs.getFilterMode(context, appWidgetId);
+                String next = WidgetPrefs.FILTER_FOCUS.equals(current)
+                    ? WidgetPrefs.FILTER_ALL
+                    : WidgetPrefs.FILTER_FOCUS;
+                WidgetPrefs.setFilterMode(context, appWidgetId, next);
+                AppWidgetManager manager = AppWidgetManager.getInstance(context);
+                if (manager != null) {
+                    updateAppWidget(context, manager, appWidgetId);
+                    manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list_view);
+                }
+            }
+        }
+    }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
@@ -62,26 +86,32 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
             Color.parseColor(isDark ? "#CBD5E1" : "#475569")
         );
 
-        boolean showFocusButton = WidgetPrefs.FILTER_ALL.equals(filterMode);
-        views.setViewVisibility(R.id.widget_btn_focus_today, showFocusButton ? View.VISIBLE : View.GONE);
+        boolean isFocusActive = WidgetPrefs.FILTER_FOCUS.equals(filterMode);
+        views.setViewVisibility(R.id.widget_btn_focus_today, View.VISIBLE);
         views.setInt(
             R.id.widget_btn_focus_today,
             "setBackgroundResource",
-            isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
+            isFocusActive
+                ? R.drawable.widget_btn_primary
+                : (isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light)
         );
         views.setInt(
             R.id.widget_btn_focus_today,
             "setColorFilter",
-            Color.parseColor(isDark ? "#818CF8" : "#4F46E5")
+            Color.parseColor(isFocusActive ? "#FFFFFF" : (isDark ? "#818CF8" : "#4F46E5"))
         );
-        views.setOnClickPendingIntent(
-            R.id.widget_btn_focus_today,
-            WidgetPrefs.createLaunchPendingIntent(
-                context,
-                15000 + appWidgetId,
-                "taskflowpro://open?view=myday"
-            )
+
+        Intent toggleIntent = new Intent(context, TaskListWidgetProvider.class);
+        toggleIntent.setAction(ACTION_TOGGLE_FOCUS);
+        toggleIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        toggleIntent.setData(Uri.parse("taskflowwidget://togglefocus/" + appWidgetId));
+        PendingIntent togglePending = PendingIntent.getBroadcast(
+            context,
+            15000 + appWidgetId,
+            toggleIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
+        views.setOnClickPendingIntent(R.id.widget_btn_focus_today, togglePending);
 
         String subtitle = WidgetPrefs.getFilterLabel(filterMode) + " · " + rows.size() + " Tugas";
         if (snapshot.overdueCount > 0) {
@@ -107,11 +137,7 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
         views.setViewVisibility(R.id.widget_btn_quick_add, showQuickAdd ? View.VISIBLE : View.GONE);
         views.setOnClickPendingIntent(
             R.id.widget_btn_quick_add,
-            WidgetPrefs.createLaunchPendingIntent(
-                context,
-                20000 + appWidgetId,
-                "taskflowpro://open?action=quick-add&fromWidget=1"
-            )
+            WidgetPrefs.createQuickAddPendingIntent(context, 20000 + appWidgetId, appWidgetId)
         );
 
         Intent serviceIntent = new Intent(context, TaskWidgetService.class);

@@ -3,19 +3,29 @@ package com.taskflowpro.app.widget;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Spinner;
+import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.core.widget.CompoundButtonCompat;
 import com.taskflowpro.app.R;
 
 public class WidgetConfigActivity extends AppCompatActivity {
@@ -49,6 +59,29 @@ public class WidgetConfigActivity extends AppCompatActivity {
         "Judul Tugas (A–Z)",
     };
 
+    private ArrayAdapter<String> buildContrastAdapter(final String[] items, final boolean isSystemDark) {
+        return new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getView(position, convertView, parent);
+                tv.setTextColor(Color.parseColor(isSystemDark ? "#F8FAFC" : "#0F172A"));
+                tv.setTextSize(14f);
+                tv.setPadding(6, 0, 24, 0);
+                return tv;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getDropDownView(position, convertView, parent);
+                tv.setTextColor(Color.parseColor(isSystemDark ? "#F8FAFC" : "#0F172A"));
+                tv.setBackgroundColor(Color.parseColor(isSystemDark ? "#1E293B" : "#FFFFFF"));
+                tv.setTextSize(14f);
+                tv.setPadding(32, 28, 32, 28);
+                return tv;
+            }
+        };
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -68,7 +101,16 @@ public class WidgetConfigActivity extends AppCompatActivity {
 
         setContentView(R.layout.activity_widget_config);
 
+        boolean isSystemDark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+
         ScrollView scrollRoot = findViewById(R.id.config_scroll_root);
+        WindowInsetsControllerCompat insetsController =
+            WindowCompat.getInsetsController(getWindow(), scrollRoot);
+        if (insetsController != null) {
+            insetsController.setAppearanceLightStatusBars(!isSystemDark);
+        }
+
         final int baseLeft = scrollRoot.getPaddingLeft();
         final int baseTop = scrollRoot.getPaddingTop();
         final int baseRight = scrollRoot.getPaddingRight();
@@ -92,14 +134,90 @@ public class WidgetConfigActivity extends AppCompatActivity {
         LinearLayout groupSpinnerRow = findViewById(R.id.layout_group_spinner_row);
         LinearLayout extraOptionsSection = findViewById(R.id.layout_extra_options);
 
+        TextView cfgTitle = findViewById(R.id.cfg_title);
+        TextView cfgDesc = findViewById(R.id.cfg_desc);
+        TextView cfgLabelFilter = findViewById(R.id.cfg_label_filter);
+        TextView cfgLabelGroupSort = findViewById(R.id.cfg_label_group_sort);
+        TextView cfgLabelGroup = findViewById(R.id.cfg_label_group);
+        TextView cfgLabelSort = findViewById(R.id.cfg_label_sort);
+        TextView cfgLabelTheme = findViewById(R.id.cfg_label_theme);
+        TextView cfgLabelExtra = findViewById(R.id.cfg_label_extra);
+        LinearLayout cardGroupSort = findViewById(R.id.cfg_card_group_sort);
+        LinearLayout cardExtra = findViewById(R.id.cfg_card_extra);
+
         RadioGroup rgFilter = findViewById(R.id.rg_filter_mode);
+        RadioButton rbFilterFocus = findViewById(R.id.rb_filter_focus);
+        RadioButton rbFilterAll = findViewById(R.id.rb_filter_all);
+        RadioButton rbFilterOverdue = findViewById(R.id.rb_filter_overdue);
+
         Spinner spGroupBy = findViewById(R.id.sp_group_by);
         Spinner spSortBy = findViewById(R.id.sp_sort_by);
+
         RadioGroup rgTheme = findViewById(R.id.rg_theme_mode);
+        RadioButton rbThemeSystem = findViewById(R.id.rb_theme_system);
+        RadioButton rbThemeLight = findViewById(R.id.rb_theme_light);
+        RadioButton rbThemeDark = findViewById(R.id.rb_theme_dark);
+
         CheckBox cbQuickAdd = findViewById(R.id.cb_show_quick_add);
         CheckBox cbCompactRows = findViewById(R.id.cb_compact_rows);
         Button btnSave = findViewById(R.id.btn_save_widget);
         Button btnCancel = findViewById(R.id.btn_cancel_widget);
+
+        // Apply crisp, high-contrast colors & visible radio/checkbox tints across Light and Dark modes
+        int pageBg = Color.parseColor(isSystemDark ? "#0F172A" : "#F1F5F9");
+        int headingColor = Color.parseColor(isSystemDark ? "#F8FAFC" : "#0F172A");
+        int subTextColor = Color.parseColor(isSystemDark ? "#94A3B8" : "#475569");
+        int labelColor = Color.parseColor(isSystemDark ? "#CBD5E1" : "#334155");
+        int cardBgRes = isSystemDark ? R.drawable.widget_config_card_dark : R.drawable.widget_config_card_light;
+        int fieldBgRes = isSystemDark ? R.drawable.widget_field_box_dark : R.drawable.widget_field_box_light;
+
+        scrollRoot.setBackgroundColor(pageBg);
+        cfgTitle.setTextColor(headingColor);
+        cfgDesc.setTextColor(subTextColor);
+        cfgLabelFilter.setTextColor(headingColor);
+        cfgLabelGroupSort.setTextColor(headingColor);
+        cfgLabelGroup.setTextColor(labelColor);
+        cfgLabelSort.setTextColor(labelColor);
+        cfgLabelTheme.setTextColor(headingColor);
+        cfgLabelExtra.setTextColor(headingColor);
+
+        rgFilter.setBackgroundResource(cardBgRes);
+        cardGroupSort.setBackgroundResource(cardBgRes);
+        rgTheme.setBackgroundResource(cardBgRes);
+        cardExtra.setBackgroundResource(cardBgRes);
+        btnCancel.setBackgroundResource(cardBgRes);
+        btnCancel.setTextColor(labelColor);
+
+        spGroupBy.setBackgroundResource(fieldBgRes);
+        spSortBy.setBackgroundResource(fieldBgRes);
+        spGroupBy.setPopupBackgroundResource(cardBgRes);
+        spSortBy.setPopupBackgroundResource(cardBgRes);
+
+        ColorStateList controlTint = new ColorStateList(
+            new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{-android.R.attr.state_checked},
+            },
+            new int[]{
+                Color.parseColor(isSystemDark ? "#818CF8" : "#4F46E5"),
+                Color.parseColor(isSystemDark ? "#94A3B8" : "#475569"),
+            }
+        );
+
+        CompoundButton[] controls = {
+            rbFilterFocus,
+            rbFilterAll,
+            rbFilterOverdue,
+            rbThemeSystem,
+            rbThemeLight,
+            rbThemeDark,
+            cbQuickAdd,
+            cbCompactRows,
+        };
+        for (CompoundButton btn : controls) {
+            btn.setTextColor(headingColor);
+            CompoundButtonCompat.setButtonTintList(btn, controlTint);
+        }
 
         AppWidgetManager initialManager = AppWidgetManager.getInstance(this);
         AppWidgetProviderInfo providerInfo = initialManager != null
@@ -128,12 +246,7 @@ public class WidgetConfigActivity extends AppCompatActivity {
             rgFilter.check(R.id.rb_filter_focus);
         }
 
-        ArrayAdapter<String> groupAdapter = new ArrayAdapter<>(
-            this,
-            android.R.layout.simple_spinner_item,
-            GROUP_LABELS
-        );
-        groupAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        ArrayAdapter<String> groupAdapter = buildContrastAdapter(GROUP_LABELS, isSystemDark);
         spGroupBy.setAdapter(groupAdapter);
         String currentGroup = WidgetPrefs.getGroupBy(this, appWidgetId);
         for (int i = 0; i < GROUP_KEYS.length; i++) {
@@ -143,12 +256,7 @@ public class WidgetConfigActivity extends AppCompatActivity {
             }
         }
 
-        ArrayAdapter<String> sortAdapter = new ArrayAdapter<>(
-            this,
-            android.R.layout.simple_spinner_item,
-            SORT_LABELS
-        );
-        sortAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        ArrayAdapter<String> sortAdapter = buildContrastAdapter(SORT_LABELS, isSystemDark);
         spSortBy.setAdapter(sortAdapter);
         String currentSort = WidgetPrefs.getSortBy(this, appWidgetId);
         for (int i = 0; i < SORT_KEYS.length; i++) {
