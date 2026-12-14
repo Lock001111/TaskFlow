@@ -26,9 +26,9 @@ export const app = getApps().find((a) => a.name === '[DEFAULT]') || initializeAp
 const dbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
 
 function createFirestoreDb() {
-  const settings = Capacitor.isNativePlatform()
-    ? { experimentalForceLongPolling: true }
-    : { experimentalAutoDetectLongPolling: true };
+  const settings = {
+    experimentalForceLongPolling: true,
+  };
   try {
     return dbId ? initializeFirestore(app, settings, dbId) : initializeFirestore(app, settings);
   } catch {
@@ -122,12 +122,15 @@ export async function testFirestoreConnection(): Promise<boolean> {
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration (client is offline).');
+      console.error('Please check your Firebase configuration.');
       return false;
     }
     return true;
   }
 }
+
+export const testConnection = testFirestoreConnection;
+void testConnection();
 
 let refreshConnectionPromise: Promise<void> | null = null;
 

@@ -3,9 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocFromServer,
   getDocs,
-  getDocsFromServer,
   limit,
   onSnapshot,
   query,
@@ -51,19 +49,11 @@ export function resetFirestoreSyncSessionCache(): void {
 }
 
 async function getDocPreferServer(ref: Parameters<typeof getDoc>[0]) {
-  try {
-    return await getDocFromServer(ref);
-  } catch {
-    return await getDoc(ref);
-  }
+  return await getDoc(ref);
 }
 
 async function getDocsPreferServer(q: Parameters<typeof getDocs>[0]) {
-  try {
-    return await getDocsFromServer(q);
-  } catch {
-    return await getDocs(q);
-  }
+  return await getDocs(q);
 }
 
 function sanitizeSubtaskForCloud(s: TaskItem['subtasks'][number]) {
@@ -959,28 +949,28 @@ export async function pullUserCloudSnapshot(userId: string): Promise<PulledCloud
   }
   const nowIso = new Date().toISOString();
   const [wsSnap, tasksSnap, trashSnap, histSnap, archiveSnap, logsSnap] = await Promise.all([
-    getDocFromServer(doc(db, 'users', userId)),
-    getDocsFromServer(
+    getDoc(doc(db, 'users', userId)),
+    getDocs(
       query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
     ),
-    getDocsFromServer(
+    getDocs(
       query(collection(db, 'users', userId, 'trashedTasks'), where('ownerId', '==', userId), limit(250))
     ),
-    getDocsFromServer(
+    getDocs(
       query(
         collection(db, 'users', userId, 'completedHistory'),
         where('ownerId', '==', userId),
         limit(500)
       )
     ),
-    getDocsFromServer(
+    getDocs(
       query(
         collection(db, 'users', userId, 'archivedHistory'),
         where('ownerId', '==', userId),
         limit(500)
       )
     ),
-    getDocsFromServer(
+    getDocs(
       query(collection(db, 'users', userId, 'activityLogs'), where('ownerId', '==', userId), limit(300))
     ),
   ]);
