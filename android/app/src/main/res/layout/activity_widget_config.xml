@@ -134,13 +134,37 @@
                         android:textSize="12.5sp"
                         android:textStyle="bold" />
 
-                    <Spinner
-                        android:id="@+id/sp_group_by"
+                    <LinearLayout
+                        android:id="@+id/btn_group_by"
                         android:layout_width="match_parent"
                         android:layout_height="46dp"
                         android:background="@drawable/widget_field_box_light"
-                        android:paddingLeft="12dp"
-                        android:paddingRight="12dp" />
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="14dp"
+                        android:paddingRight="12dp">
+
+                        <TextView
+                            android:id="@+id/tv_group_by_value"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="Tanpa Pengelompokan"
+                            android:textColor="#0F172A"
+                            android:textSize="14sp" />
+
+                        <ImageView
+                            android:id="@+id/iv_group_by_arrow"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_marginStart="8dp"
+                            android:contentDescription="Pilih Pengelompokan"
+                            android:src="@drawable/ic_widget_dropdown" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <TextView
@@ -153,13 +177,37 @@
                     android:textSize="12.5sp"
                     android:textStyle="bold" />
 
-                <Spinner
-                    android:id="@+id/sp_sort_by"
+                <LinearLayout
+                    android:id="@+id/btn_sort_by"
                     android:layout_width="match_parent"
                     android:layout_height="46dp"
                     android:background="@drawable/widget_field_box_light"
-                    android:paddingLeft="12dp"
-                    android:paddingRight="12dp" />
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="12dp">
+
+                    <TextView
+                        android:id="@+id/tv_sort_by_value"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Jadwal Terdekat (Default)"
+                        android:textColor="#0F172A"
+                        android:textSize="14sp" />
+
+                    <ImageView
+                        android:id="@+id/iv_sort_by_arrow"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginStart="8dp"
+                        android:contentDescription="Pilih Urutan"
+                        android:src="@drawable/ic_widget_dropdown" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
 

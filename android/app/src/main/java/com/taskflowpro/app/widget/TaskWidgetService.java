@@ -101,7 +101,10 @@ public class TaskWidgetService extends RemoteViewsService {
                 "setColorFilter",
                 WidgetPrefs.resolveCategoryColorInt(snapshot, row)
             );
-            rv.setTextViewText(R.id.widget_item_title, row.title);
+            rv.setTextViewText(
+                R.id.widget_item_title,
+                isCompact ? row.formatTitleWithDescription(isDark) : row.title
+            );
             rv.setInt(R.id.widget_item_title, "setMaxLines", isCompact ? 1 : 2);
             rv.setTextColor(
                 R.id.widget_item_title,

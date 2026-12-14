@@ -80,11 +80,13 @@ import {
 } from './types/taskflow';
 import {
   auth,
+  buildNativeCloudAuthSessionJson,
   connectGoogleCalendar,
   googleSignIn,
   googleSignOut,
   refreshFirestoreConnection,
   subscribeAuthState,
+  subscribeCloudAuthBridge,
   testFirestoreConnection,
 } from './lib/firebase';
 import {
@@ -156,6 +158,7 @@ import {
   consumePendingNativeWidgetTasks,
   publishWidgetFocusSnapshot,
   registerNativeBridgeGlobals,
+  saveNativeCloudAuthSession,
 } from './lib/nativeBridge';
 import {
   addDays,
@@ -600,7 +603,13 @@ export default function App() {
         setGoogleEvents([]);
       }
     });
-    return () => unsubAuth();
+    const unsubTokenBridge = subscribeCloudAuthBridge((sessionJson) => {
+      saveNativeCloudAuthSession(sessionJson);
+    });
+    return () => {
+      unsubAuth();
+      unsubTokenBridge();
+    };
   }, []);
 
   useEffect(() => {
@@ -2313,7 +2322,7 @@ export default function App() {
       completedAt: null,
     };
     setTasks((prev) => (prev.some((t) => t.id === newTask.id) ? prev : [newTask, ...prev]));
-    if (user) {
+    if (user && !payload.skipCloudCreate) {
       trackCloudWrite(createTaskInCloud(user.uid, newTask), 'Simpan tugas cepat');
     }
     addLog('Catat Cepat', `Menambahkan "${newTask.title}"`);
@@ -3297,15 +3306,18 @@ export default function App() {
       onForegroundResume: () => {
         if (auth.currentUser) {
           void refreshFirestoreConnection();
+          void buildNativeCloudAuthSessionJson(auth.currentUser).then((json) => {
+            if (json) saveNativeCloudAuthSession(json);
+          });
         }
         void checkNativeNotificationPermission().then(setPushPermission);
         void runUrgentCheckRef.current();
+        window.dispatchEvent(new CustomEvent('taskflow:native-quick-capture'));
         publishWidgetFocusSnapshot(
           runtimeHandlersRef.current.tasks,
           toDateStr(new Date()),
           runtimeHandlersRef.current.categories
         );
-        window.dispatchEvent(new CustomEvent('taskflow:native-quick-capture'));
       },
       onOpenView: (view) => {
         launchedFromWidgetRef.current = null;
@@ -3393,7 +3405,7 @@ export default function App() {
         const finalRemTime = finalHasReminder ? wt.reminderTime || parsed.reminderTime || '09:00' : null;
         const finalPriority = wt.priority !== 'medium' ? wt.priority : parsed.priority || 'medium';
         const finalCategory = parsed.category || wt.category || settings.categories[0]?.name || 'Umum';
-        const hasSchedule = finalHasDeadline || finalHasReminder;
+        const mergedTags = Array.from(new Set([...(wt.tags || []), ...parsed.tags]));
 
         handleQuickCreate({
           id: wt.id,
@@ -3409,8 +3421,9 @@ export default function App() {
           reminderDate: finalRemDate,
           reminderTime: finalRemTime,
           recurrence: parsed.recurrence || 'none',
-          tags: parsed.tags,
-          needsDetails: !hasSchedule,
+          tags: mergedTags,
+          needsDetails: true,
+          skipCloudCreate: Boolean(wt.syncedToCloud),
         });
       });
     };

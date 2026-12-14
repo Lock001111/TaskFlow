@@ -126,7 +126,7 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
                     "setColorFilter",
                     WidgetPrefs.resolveCategoryColorInt(snapshot, row)
                 );
-                views.setTextViewText(TITLE_IDS[i], row.title);
+                views.setTextViewText(TITLE_IDS[i], row.formatTitleWithDescription(isDark));
                 views.setTextColor(TITLE_IDS[i], Color.parseColor(isDark ? "#F1F5F9" : "#0F172A"));
                 views.setTextViewText(META_IDS[i], row.formatCompactMeta());
                 views.setTextColor(

@@ -5,6 +5,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  onIdTokenChanged,
   signInWithCredential,
   signInWithPopup,
   signOut,
@@ -164,6 +165,43 @@ export function subscribeAuthState(
       cachedAccessToken = null;
       onUser(null, null);
     }
+  });
+}
+
+export async function buildNativeCloudAuthSessionJson(
+  targetUser: User | null = auth.currentUser
+): Promise<string> {
+  if (!targetUser) return '';
+  try {
+    const tokenResult = await targetUser.getIdTokenResult();
+    const expiresAt = tokenResult.expirationTime
+      ? new Date(tokenResult.expirationTime).getTime()
+      : Date.now() + 3600_000;
+    return JSON.stringify({
+      uid: targetUser.uid,
+      refreshToken: targetUser.refreshToken || '',
+      idToken: tokenResult.token || '',
+      expiresAt,
+      apiKey: firebaseConfig.apiKey || '',
+      projectId: firebaseConfig.projectId || '',
+      databaseId: dbId || '(default)',
+    });
+  } catch {
+    return '';
+  }
+}
+
+export function subscribeCloudAuthBridge(onSessionJson: (json: string) => void) {
+  return onIdTokenChanged(auth, (user) => {
+    if (!user) {
+      if (!isSigningIn) {
+        onSessionJson('');
+      }
+      return;
+    }
+    void buildNativeCloudAuthSessionJson(user).then((json) => {
+      if (json) onSessionJson(json);
+    });
   });
 }
 

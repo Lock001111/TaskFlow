@@ -51,6 +51,8 @@ public class WidgetGroupPickerActivity extends AppCompatActivity {
         subtitle.setTextColor(Color.parseColor(isDark ? "#94A3B8" : "#64748B"));
         btnCancel.setBackgroundResource(isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light);
         btnCancel.setTextColor(Color.parseColor(isDark ? "#CBD5E1" : "#475569"));
+        listView.setDivider(new android.graphics.drawable.ColorDrawable(Color.parseColor(isDark ? "#334155" : "#CBD5E1")));
+        listView.setDividerHeight(Math.max(1, Math.round(getResources().getDisplayMetrics().density)));
 
         ArrayAdapter<WidgetPrefs.GroupOption> adapter = new ArrayAdapter<WidgetPrefs.GroupOption>(
             this,

@@ -51,6 +51,7 @@ export interface QuickAddSubmitPayload {
   recurrence: RecurrenceType;
   tags: string[];
   needsDetails: boolean;
+  skipCloudCreate?: boolean;
 }
 
 interface QuickAddBarProps {

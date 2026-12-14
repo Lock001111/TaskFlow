@@ -1,8 +1,15 @@
 package com.taskflowpro.app.widget;
 
+import android.graphics.Color;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+
 public class WidgetTaskRow {
     public final String id;
     public final String title;
+    public final String description;
     public final String category;
     public final String categoryColor;
     public final String subcategory;
@@ -17,6 +24,7 @@ public class WidgetTaskRow {
     public WidgetTaskRow(
         String id,
         String title,
+        String description,
         String category,
         String categoryColor,
         String subcategory,
@@ -30,6 +38,7 @@ public class WidgetTaskRow {
     ) {
         this.id = id != null ? id : "";
         this.title = title != null && !title.isEmpty() ? title : "Tanpa Judul";
+        this.description = description != null ? description : "";
         this.category = category != null && !category.isEmpty() ? category : "Umum";
         this.categoryColor = categoryColor != null ? categoryColor : "";
         this.subcategory = subcategory != null ? subcategory : "";
@@ -40,6 +49,37 @@ public class WidgetTaskRow {
         this.hasDeadline = hasDeadline;
         this.hasReminder = hasReminder;
         this.createdAt = createdAt != null ? createdAt : "";
+    }
+
+    public CharSequence formatTitleWithDescription(boolean isDark) {
+        if (description == null || description.trim().isEmpty()) {
+            return title;
+        }
+        String cleanDesc = description.replaceAll("\\s+", " ").trim();
+        if (cleanDesc.isEmpty()) {
+            return title;
+        }
+        String snippet = cleanDesc.length() > 72 ? cleanDesc.substring(0, 72) + "…" : cleanDesc;
+        String displayTitle = title.length() > 26 ? title.substring(0, 25) + "…" : title;
+
+        SpannableStringBuilder ssb = new SpannableStringBuilder();
+        ssb.append(displayTitle);
+        int start = ssb.length();
+        ssb.append(" — ").append(snippet);
+        int end = ssb.length();
+        ssb.setSpan(
+            new ForegroundColorSpan(Color.parseColor(isDark ? "#94A3B8" : "#64748B")),
+            start,
+            end,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        );
+        ssb.setSpan(
+            new RelativeSizeSpan(0.84f),
+            start,
+            end,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        );
+        return ssb;
     }
 
     public String formatMeta() {

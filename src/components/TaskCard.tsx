@@ -409,6 +409,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   />
                   <h3
                     className={`text-[13px] font-semibold truncate ${
+                      task.description?.trim() ? 'max-w-[62%] sm:max-w-[58%] shrink-0' : ''
+                    } ${
                       task.status === 'completed'
                         ? 'line-through text-slate-500 dark:text-slate-400'
                         : 'text-slate-900 dark:text-slate-100'
@@ -416,6 +418,14 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   >
                     {task.title}
                   </h3>
+                  {task.description?.trim() && (
+                    <span
+                      className="text-[11px] font-normal text-slate-500 dark:text-slate-400 truncate min-w-0 flex-1"
+                      title={task.description}
+                    >
+                      — {task.description.replace(/\s+/g, ' ').trim()}
+                    </span>
+                  )}
                   <span
                     className={`hidden sm:inline-flex items-center px-1.5 py-0 rounded border text-[10px] font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
                   >

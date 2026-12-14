@@ -148,6 +148,7 @@ public class WidgetSnapshotData {
             rows.add(new WidgetTaskRow(
                 item.optString("id", ""),
                 item.optString("title", ""),
+                item.optString("description", ""),
                 cat,
                 catColor,
                 item.optString("subcategory", ""),

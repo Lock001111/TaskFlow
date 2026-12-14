@@ -15,6 +15,7 @@ export type AppRuntimeMode = 'capacitor-native' | 'pwa-standalone' | 'pwa-browse
 export interface WidgetFocusTaskItem {
   id: string;
   title: string;
+  description?: string;
   category: string;
   categoryColor?: string;
   subcategory: string;
@@ -59,8 +60,10 @@ export interface NativePendingWidgetTask {
   hasReminder: boolean;
   reminderDate: string | null;
   reminderTime: string | null;
+  tags?: string[];
   rawText: string;
   createdAt: string;
+  syncedToCloud?: boolean;
 }
 
 const WIDGET_SNAPSHOT_KEY = 'TaskFlowPro_WidgetSnapshot_v1';
@@ -70,6 +73,7 @@ interface CapacitorLikeWindow extends Window {
   AndroidBridge?: {
     updateWidgetSnapshot?: (json: string) => void;
     consumePendingWidgetTasks?: () => string;
+    saveCloudAuthSession?: (json: string) => void;
   };
   __TASKFLOW_PENDING_ANDROID_SHARE__?: string[];
   __TASKFLOW_NATIVE_BRIDGE__?: {
@@ -133,6 +137,7 @@ export function buildWidgetFocusSnapshot(
     return {
       id: t.id,
       title: t.title,
+      description: (t.description || '').replace(/\s+/g, ' ').trim().slice(0, 140),
       category: t.category,
       categoryColor: getCategoryColor(catList, t.category),
       subcategory: t.subcategory || '',
@@ -373,13 +378,27 @@ export function consumePendingNativeWidgetTasks(): NativePendingWidgetTask[] {
           typeof obj.reminderDate === 'string' && obj.reminderDate.trim() ? obj.reminderDate.trim() : null,
         reminderTime:
           typeof obj.reminderTime === 'string' && obj.reminderTime.trim() ? obj.reminderTime.trim() : null,
+        tags: Array.isArray(obj.tags)
+          ? obj.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 20)
+          : [],
         rawText: typeof obj.rawText === 'string' ? obj.rawText : title,
         createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
+        syncedToCloud: Boolean(obj.syncedToCloud),
       });
     }
     return out;
   } catch {
     return [];
+  }
+}
+
+export function saveNativeCloudAuthSession(json: string): void {
+  if (typeof window === 'undefined') return;
+  const w = window as CapacitorLikeWindow;
+  try {
+    w.AndroidBridge?.saveCloudAuthSession?.(json);
+  } catch {
+    // Optional bridge
   }
 }
 
@@ -395,6 +414,7 @@ export function clearNativeBridgeData(): void {
   w.__TASKFLOW_PENDING_ANDROID_SHARE__ = [];
   try {
     w.AndroidBridge?.updateWidgetSnapshot?.('');
+    w.AndroidBridge?.saveCloudAuthSession?.('');
   } catch {
     // Optional bridge
   }

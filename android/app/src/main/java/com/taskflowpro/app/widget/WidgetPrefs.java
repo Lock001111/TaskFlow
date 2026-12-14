@@ -28,6 +28,9 @@ public final class WidgetPrefs {
     private static final String CAPACITOR_PREFS = "CapacitorStorage";
     private static final String SNAPSHOT_KEY = "snapshot_json";
     private static final String PENDING_WIDGET_TASKS_KEY = "pending_widget_tasks_json";
+    private static final String PENDING_CLOUD_SYNC_KEY = "pending_cloud_sync_json";
+    private static final String SYNCED_WIDGET_IDS_KEY = "synced_widget_task_ids_json";
+    private static final String CLOUD_AUTH_KEY = "cloud_auth_session_json";
     private static final String CAPACITOR_SNAPSHOT_KEY = "TaskFlowPro_WidgetSnapshot_v1";
 
     public static final String FILTER_FOCUS = "focus";
@@ -73,16 +76,111 @@ public final class WidgetPrefs {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    public static void saveSnapshotJson(Context context, String json) {
+    public static synchronized boolean hasPendingWidgetTasks(Context context) {
+        if (context == null) return false;
+        try {
+            String raw = prefs(context).getString(PENDING_WIDGET_TASKS_KEY, "[]");
+            if (raw == null || raw.trim().isEmpty() || "[]".equals(raw.trim())) return false;
+            return new JSONArray(raw).length() > 0;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static synchronized void saveSnapshotJson(Context context, String json) {
         if (context == null) return;
+        boolean clearing = json == null || json.trim().isEmpty();
+        if (!clearing && hasPendingWidgetTasks(context)) {
+            return;
+        }
         SharedPreferences.Editor editor = prefs(context).edit();
-        if (json == null || json.trim().isEmpty()) {
+        if (clearing) {
             editor.remove(SNAPSHOT_KEY);
         } else {
             editor.putString(SNAPSHOT_KEY, json);
         }
         editor.apply();
         broadcastUpdateAllWidgets(context);
+    }
+
+    public static synchronized void saveCloudAuthJson(Context context, String json) {
+        if (context == null) return;
+        SharedPreferences.Editor editor = prefs(context).edit();
+        if (json == null || json.trim().isEmpty()) {
+            editor.remove(CLOUD_AUTH_KEY);
+        } else {
+            editor.putString(CLOUD_AUTH_KEY, json);
+        }
+        editor.apply();
+        if (json != null && !json.trim().isEmpty() && hasPendingCloudSync(context)) {
+            WidgetCloudSyncHelper.syncPendingAsync(context.getApplicationContext());
+        }
+    }
+
+    public static synchronized String getCloudAuthJson(Context context) {
+        if (context == null) return null;
+        return prefs(context).getString(CLOUD_AUTH_KEY, null);
+    }
+
+    public static synchronized boolean hasPendingCloudSync(Context context) {
+        if (context == null) return false;
+        try {
+            String raw = prefs(context).getString(PENDING_CLOUD_SYNC_KEY, "[]");
+            return raw != null && new JSONArray(raw).length() > 0;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static synchronized List<JSONObject> getPendingCloudSyncTasks(Context context) {
+        List<JSONObject> list = new ArrayList<>();
+        if (context == null) return list;
+        try {
+            String raw = prefs(context).getString(PENDING_CLOUD_SYNC_KEY, "[]");
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj != null) list.add(obj);
+            }
+        } catch (Exception ignored) {}
+        return list;
+    }
+
+    public static synchronized void markCloudSyncedTask(Context context, String taskId) {
+        if (context == null || taskId == null || taskId.trim().isEmpty()) return;
+        SharedPreferences p = prefs(context);
+        try {
+            JSONArray cloudQueue = new JSONArray(p.getString(PENDING_CLOUD_SYNC_KEY, "[]"));
+            JSONArray nextCloudQueue = new JSONArray();
+            for (int i = 0; i < cloudQueue.length(); i++) {
+                JSONObject obj = cloudQueue.optJSONObject(i);
+                if (obj != null && !taskId.equals(obj.optString("id", ""))) {
+                    nextCloudQueue.put(obj);
+                }
+            }
+
+            JSONArray syncedIds = new JSONArray(p.getString(SYNCED_WIDGET_IDS_KEY, "[]"));
+            boolean already = false;
+            for (int i = 0; i < syncedIds.length(); i++) {
+                if (taskId.equals(syncedIds.optString(i, ""))) {
+                    already = true;
+                    break;
+                }
+            }
+            if (!already) {
+                syncedIds.put(taskId);
+            }
+            JSONArray trimmedIds = new JSONArray();
+            int start = Math.max(0, syncedIds.length() - 100);
+            for (int i = start; i < syncedIds.length(); i++) {
+                trimmedIds.put(syncedIds.get(i));
+            }
+
+            p.edit()
+                .putString(PENDING_CLOUD_SYNC_KEY, nextCloudQueue.toString())
+                .putString(SYNCED_WIDGET_IDS_KEY, trimmedIds.toString())
+                .commit();
+        } catch (Exception ignored) {}
     }
 
     public static WidgetSnapshotData loadSnapshot(Context context) {
@@ -477,6 +575,10 @@ public final class WidgetPrefs {
             JSONArray queue = new JSONArray(rawQueue);
             queue.put(pendingTaskObj);
 
+            String rawCloudQueue = p.getString(PENDING_CLOUD_SYNC_KEY, "[]");
+            JSONArray cloudQueue = new JSONArray(rawCloudQueue);
+            cloudQueue.put(pendingTaskObj);
+
             String snapJson = p.getString(SNAPSHOT_KEY, null);
             if (snapJson == null || snapJson.trim().isEmpty()) {
                 snapJson = context.getSharedPreferences(CAPACITOR_PREFS, Context.MODE_PRIVATE)
@@ -502,6 +604,7 @@ public final class WidgetPrefs {
                 }
                 snap.put("activeTasks", nextActive);
                 snap.put("activeCount", snap.optInt("activeCount", prevActive != null ? prevActive.length() : 0) + 1);
+                snap.put("inboxPendingCount", snap.optInt("inboxPendingCount", 0) + 1);
 
                 if (addToTodayFocus) {
                     JSONArray prevTop = snap.optJSONArray("topTasks");
@@ -522,6 +625,7 @@ public final class WidgetPrefs {
 
             p.edit()
                 .putString(PENDING_WIDGET_TASKS_KEY, queue.toString())
+                .putString(PENDING_CLOUD_SYNC_KEY, cloudQueue.toString())
                 .putString(SNAPSHOT_KEY, snap.toString())
                 .commit();
         } catch (Exception ignored) {
@@ -534,8 +638,42 @@ public final class WidgetPrefs {
         if (context == null) return "[]";
         SharedPreferences p = prefs(context);
         String raw = p.getString(PENDING_WIDGET_TASKS_KEY, "[]");
-        p.edit().remove(PENDING_WIDGET_TASKS_KEY).apply();
-        return raw != null && !raw.trim().isEmpty() ? raw : "[]";
+        String syncedRaw = p.getString(SYNCED_WIDGET_IDS_KEY, "[]");
+        try {
+            JSONArray queue = new JSONArray(raw != null ? raw : "[]");
+            JSONArray syncedArr = new JSONArray(syncedRaw != null ? syncedRaw : "[]");
+            java.util.Set<String> syncedSet = new java.util.HashSet<>();
+            for (int i = 0; i < syncedArr.length(); i++) {
+                String sid = syncedArr.optString(i, "");
+                if (!sid.isEmpty()) syncedSet.add(sid);
+            }
+            JSONArray remainingSynced = new JSONArray();
+            java.util.Set<String> consumedIds = new java.util.HashSet<>();
+            for (int i = 0; i < queue.length(); i++) {
+                JSONObject obj = queue.optJSONObject(i);
+                if (obj == null) continue;
+                String id = obj.optString("id", "");
+                if (!id.isEmpty()) {
+                    consumedIds.add(id);
+                    if (syncedSet.contains(id)) {
+                        obj.put("syncedToCloud", true);
+                    }
+                }
+            }
+            for (String sid : syncedSet) {
+                if (!consumedIds.contains(sid)) {
+                    remainingSynced.put(sid);
+                }
+            }
+            p.edit()
+                .remove(PENDING_WIDGET_TASKS_KEY)
+                .putString(SYNCED_WIDGET_IDS_KEY, remainingSynced.toString())
+                .commit();
+            return queue.toString();
+        } catch (Exception ignored) {
+            p.edit().remove(PENDING_WIDGET_TASKS_KEY).apply();
+            return raw != null && !raw.trim().isEmpty() ? raw : "[]";
+        }
     }
 
     public static PendingIntent createLaunchPendingIntent(Context context, int requestCode, String deepLinkUri) {
