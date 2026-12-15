@@ -36,6 +36,8 @@ public final class WidgetCloudSyncHelper {
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static volatile long lastPullAtMs = 0L;
 
+    private static final Object SYNC_LOCK = new Object();
+
     private WidgetCloudSyncHelper() {}
 
     public static void syncPendingAsync(final Context context) {
@@ -45,11 +47,11 @@ public final class WidgetCloudSyncHelper {
     public static void syncAndPullAsync(final Context context, final boolean forcePull) {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext();
-        ensurePeriodicSyncScheduled(appCtx);
-        if (WidgetPrefs.hasPendingCloudSync(appCtx)) {
-            scheduleFallbackJob(appCtx);
-        }
         EXECUTOR.execute(() -> {
+            ensurePeriodicSyncScheduledInternal(appCtx);
+            if (WidgetPrefs.hasPendingCloudSync(appCtx)) {
+                scheduleFallbackJobInternal(appCtx);
+            }
             boolean pushOk = syncPendingNow(appCtx);
             long now = System.currentTimeMillis();
             if (forcePull || (now - lastPullAtMs >= PULL_COOLDOWN_MS)) {
@@ -59,23 +61,31 @@ public final class WidgetCloudSyncHelper {
                 }
             }
             if (pushOk && !WidgetPrefs.hasPendingCloudSync(appCtx)) {
-                cancelFallbackJob(appCtx);
+                cancelFallbackJobInternal(appCtx);
             }
         });
     }
 
-    public static synchronized boolean syncAndPullNow(Context context) {
+    public static boolean syncAndPullNow(Context context) {
         if (context == null) return true;
         Context appCtx = context.getApplicationContext();
-        boolean pushOk = syncPendingNow(appCtx);
-        boolean pullOk = pullSnapshotFromFirestore(appCtx);
-        if (pullOk) {
-            lastPullAtMs = System.currentTimeMillis();
+        synchronized (SYNC_LOCK) {
+            boolean pushOk = syncPendingNow(appCtx);
+            boolean pullOk = pullSnapshotFromFirestore(appCtx);
+            if (pullOk) {
+                lastPullAtMs = System.currentTimeMillis();
+            }
+            return pushOk && pullOk;
         }
-        return pushOk && pullOk;
     }
 
     public static void ensurePeriodicSyncScheduled(Context context) {
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
+        EXECUTOR.execute(() -> ensurePeriodicSyncScheduledInternal(appCtx));
+    }
+
+    private static void ensurePeriodicSyncScheduledInternal(Context context) {
         if (context == null) return;
         try {
             JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
@@ -102,6 +112,12 @@ public final class WidgetCloudSyncHelper {
 
     public static void scheduleFallbackJob(Context context) {
         if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
+        EXECUTOR.execute(() -> scheduleFallbackJobInternal(appCtx));
+    }
+
+    private static void scheduleFallbackJobInternal(Context context) {
+        if (context == null) return;
         try {
             JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (scheduler == null) return;
@@ -117,6 +133,12 @@ public final class WidgetCloudSyncHelper {
     }
 
     public static void cancelFallbackJob(Context context) {
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
+        EXECUTOR.execute(() -> cancelFallbackJobInternal(appCtx));
+    }
+
+    private static void cancelFallbackJobInternal(Context context) {
         if (context == null) return;
         try {
             JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
@@ -192,57 +214,60 @@ public final class WidgetCloudSyncHelper {
         }
     }
 
-    public static synchronized boolean syncPendingNow(Context context) {
+    public static boolean syncPendingNow(Context context) {
         if (context == null) return true;
-        List<JSONObject> pending = WidgetPrefs.getPendingCloudSyncTasks(context);
-        if (pending.isEmpty()) {
-            cancelFallbackJob(context);
-            return true;
-        }
+        synchronized (SYNC_LOCK) {
+            List<JSONObject> pending = WidgetPrefs.getPendingCloudSyncTasks(context);
+            if (pending.isEmpty()) {
+                cancelFallbackJobInternal(context);
+                return true;
+            }
 
-        JSONObject auth = ensureValidAuth(context);
-        if (auth == null) {
-            return false;
-        }
+            JSONObject auth = ensureValidAuth(context);
+            if (auth == null) {
+                return false;
+            }
 
-        try {
-            String uid = auth.optString("uid", "").trim();
-            String projectId = auth.optString("projectId", "").trim();
-            String databaseId = auth.optString("databaseId", "(default)").trim();
-            String idToken = auth.optString("idToken", "").trim();
+            try {
+                String uid = auth.optString("uid", "").trim();
+                String projectId = auth.optString("projectId", "").trim();
+                String databaseId = auth.optString("databaseId", "(default)").trim();
+                String idToken = auth.optString("idToken", "").trim();
 
-            boolean allOk = true;
-            for (JSONObject task : pending) {
-                String taskId = task.optString("id", "").trim();
-                if (taskId.isEmpty()) continue;
+                boolean allOk = true;
+                for (JSONObject task : pending) {
+                    String taskId = task.optString("id", "").trim();
+                    if (taskId.isEmpty()) continue;
 
-                int status = commitTaskToFirestore(projectId, databaseId, uid, taskId, idToken, task);
-                if (status == 401) {
-                    String nextToken = refreshAndUpdateAuth(context, auth);
-                    if (nextToken != null) {
-                        idToken = nextToken;
-                        status = commitTaskToFirestore(projectId, databaseId, uid, taskId, idToken, task);
+                    int status = commitTaskToFirestore(projectId, databaseId, uid, taskId, idToken, task);
+                    if (status == 401) {
+                        String nextToken = refreshAndUpdateAuth(context, auth);
+                        if (nextToken != null) {
+                            idToken = nextToken;
+                            status = commitTaskToFirestore(projectId, databaseId, uid, taskId, idToken, task);
+                        }
+                    }
+
+                    if (status == 200 || status == 409) {
+                        WidgetPrefs.markCloudSyncedTask(context, taskId);
+                    } else {
+                        allOk = false;
                     }
                 }
 
-                if (status == 200 || status == 409) {
-                    WidgetPrefs.markCloudSyncedTask(context, taskId);
-                } else {
-                    allOk = false;
+                if (allOk && !WidgetPrefs.hasPendingCloudSync(context)) {
+                    cancelFallbackJobInternal(context);
                 }
+                return allOk;
+            } catch (Exception ignored) {
+                return false;
             }
-
-            if (allOk && !WidgetPrefs.hasPendingCloudSync(context)) {
-                cancelFallbackJob(context);
-            }
-            return allOk;
-        } catch (Exception ignored) {
-            return false;
         }
     }
 
-    public static synchronized boolean pullSnapshotFromFirestore(Context context) {
+    public static boolean pullSnapshotFromFirestore(Context context) {
         if (context == null) return false;
+        synchronized (SYNC_LOCK) {
         JSONObject auth = ensureValidAuth(context);
         if (auth == null) return false;
 
@@ -431,6 +456,7 @@ public final class WidgetCloudSyncHelper {
             return true;
         } catch (Exception ignored) {
             return false;
+        }
         }
     }
 

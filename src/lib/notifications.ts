@@ -26,6 +26,22 @@ const MAX_NATIVE_SCHEDULED_ALARMS = 60;
 let nativeChannelsInitialized = false;
 let registeredDeadlineSnoozeMins = -1;
 let registeredReminderSnoozeMins = -1;
+let lastScheduledSignature = '';
+
+async function scheduleNativeNotificationsWithFallback(
+  notifications: LocalNotificationSchema[]
+): Promise<void> {
+  if (notifications.length === 0) return;
+  try {
+    await LocalNotifications.schedule({ notifications });
+  } catch {
+    const relaxed = notifications.map((n) => ({
+      ...n,
+      schedule: n.schedule ? { ...n.schedule, allowWhileIdle: false } : undefined,
+    }));
+    await LocalNotifications.schedule({ notifications: relaxed });
+  }
+}
 
 export function isCapacitorNativeRuntime(): boolean {
   if (typeof window === 'undefined') return false;
@@ -193,29 +209,27 @@ export async function dispatchSystemPushNotification(
           : DEADLINE_ACTION_TYPE_ID
         : undefined;
 
-      await LocalNotifications.schedule({
-        notifications: [
-          {
-            id: hashTagToNotificationId(tag),
-            title,
-            body,
-            channelId,
-            actionTypeId,
-            sound: kind === 'reminder' ? 'sound_reminder.wav' : 'sound_deadline.wav',
-            smallIcon: 'ic_stat_taskflow',
-            iconColor: kind === 'reminder' ? '#0d9488' : '#4f46e5',
-            schedule: { at: atDate, allowWhileIdle: true },
-            extra: {
-              taskId: taskId || '',
-              tag,
-              urgent,
-              kind,
-              snoozeMinutes: effectiveSnooze,
-              source: 'taskflow-instant',
-            },
+      await scheduleNativeNotificationsWithFallback([
+        {
+          id: hashTagToNotificationId(tag),
+          title,
+          body,
+          channelId,
+          actionTypeId,
+          sound: kind === 'reminder' ? 'sound_reminder.wav' : 'sound_deadline.wav',
+          smallIcon: 'ic_stat_taskflow',
+          iconColor: kind === 'reminder' ? '#0d9488' : '#4f46e5',
+          schedule: { at: atDate, allowWhileIdle: true },
+          extra: {
+            taskId: taskId || '',
+            tag,
+            urgent,
+            kind,
+            snoozeMinutes: effectiveSnooze,
+            source: 'taskflow-instant',
           },
-        ],
-      });
+        },
+      ]);
       return true;
     } catch {
       return false;
@@ -283,6 +297,7 @@ export async function syncNativeScheduledNotifications(params: {
     const pendingList = pendingRes.notifications || [];
 
     if (!params.pushEnabled) {
+      lastScheduledSignature = 'disabled';
       const toCancel = pendingList
         .filter((n) => (n.extra as { source?: string } | undefined)?.source === 'taskflow-scheduled')
         .map((n) => ({ id: n.id }));
@@ -400,15 +415,19 @@ export async function syncNativeScheduledNotifications(params: {
       )
       .map((n) => ({ id: n.id }));
 
+    const nextSig = `${dlSnooze}|${remSnooze}|${capped
+      .map((d) => `${d.id}:${d.trigMs}:${d.schema.title}:${d.schema.channelId}`)
+      .join(';')}`;
+
     if (staleCancel.length > 0) {
       await LocalNotifications.cancel({ notifications: staleCancel });
     }
 
-    // Re-schedule all capped future alarms so edited titles/times/channels stay fresh
-    if (capped.length > 0) {
-      await LocalNotifications.schedule({
-        notifications: capped.map((d) => d.schema),
-      });
+    if (nextSig !== lastScheduledSignature || staleCancel.length > 0) {
+      lastScheduledSignature = nextSig;
+      if (capped.length > 0) {
+        await scheduleNativeNotificationsWithFallback(capped.map((d) => d.schema));
+      }
     }
 
     return capped.length;

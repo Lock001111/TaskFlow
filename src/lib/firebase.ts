@@ -118,7 +118,15 @@ export async function testFirestoreConnection(): Promise<boolean> {
     return false;
   }
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      getDocFromServer(doc(db, 'test', 'connection')),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), 6000);
+      }),
+    ]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
@@ -130,7 +138,6 @@ export async function testFirestoreConnection(): Promise<boolean> {
 }
 
 export const testConnection = testFirestoreConnection;
-void testConnection();
 
 let refreshConnectionPromise: Promise<void> | null = null;
 

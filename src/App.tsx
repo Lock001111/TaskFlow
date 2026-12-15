@@ -522,7 +522,10 @@ export default function App() {
       setHydrated(true);
       void hideNativeSplashScreen();
       if (isCapacitorNativeRuntime()) {
-        void initNativeNotificationChannelsAndActions();
+        void initNativeNotificationChannelsAndActions(
+          payload.settings.deadlineSnoozeMinutes ?? 15,
+          payload.settings.reminderSnoozeMinutes ?? 60
+        );
         void checkNativeNotificationPermission().then((perm) => {
           if (active) setPushPermission(perm);
         });
@@ -1153,30 +1156,10 @@ export default function App() {
     const prevBodyOverscroll = bodyEl.style.overscrollBehavior;
     const prevBodyPaddingRight = bodyEl.style.paddingRight;
     let locked = false;
-
-    const syncBodyLock = () => {
-      const hasOverlay = activeOverlayCount > 0 || findOverlays().length > 0;
-      if (hasOverlay && !locked) {
-        const scrollbarW = Math.max(0, window.innerWidth - htmlEl.clientWidth);
-        htmlEl.style.overflow = 'hidden';
-        bodyEl.style.overflow = 'hidden';
-        htmlEl.style.overscrollBehavior = 'none';
-        bodyEl.style.overscrollBehavior = 'none';
-        if (scrollbarW > 0) {
-          bodyEl.style.paddingRight = `${scrollbarW}px`;
-        }
-        locked = true;
-      } else if (!hasOverlay && locked) {
-        htmlEl.style.overflow = prevHtmlOverflow;
-        bodyEl.style.overflow = prevBodyOverflow;
-        htmlEl.style.overscrollBehavior = prevHtmlOverscroll;
-        bodyEl.style.overscrollBehavior = prevBodyOverscroll;
-        bodyEl.style.paddingRight = prevBodyPaddingRight;
-        locked = false;
-      }
-    };
-
-    syncBodyLock();
+    let listenersAttached = false;
+    let rafId: number | null = null;
+    let lastTouchX = 0;
+    let lastTouchY = 0;
 
     const canScrollWithinTopOverlay = (
       target: EventTarget | null,
@@ -1221,12 +1204,8 @@ export default function App() {
       return false;
     };
 
-    let lastTouchX = 0;
-    let lastTouchY = 0;
-
     const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey) return;
-      if (!locked && activeOverlayCount === 0 && findOverlays().length === 0) return;
+      if (e.ctrlKey || !locked) return;
       if (!canScrollWithinTopOverlay(e.target, e.deltaX, e.deltaY)) {
         e.preventDefault();
       }
@@ -1240,8 +1219,7 @@ export default function App() {
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
-      if (!locked && activeOverlayCount === 0 && findOverlays().length === 0) return;
+      if (!locked || e.touches.length !== 1) return;
       const dx = lastTouchX - e.touches[0].clientX;
       const dy = lastTouchY - e.touches[0].clientY;
       lastTouchX = e.touches[0].clientX;
@@ -1252,18 +1230,70 @@ export default function App() {
       }
     };
 
-    const observer = new MutationObserver(syncBodyLock);
-    observer.observe(document.body, { childList: true, subtree: true });
+    const attachLockListeners = () => {
+      if (listenersAttached) return;
+      document.addEventListener('wheel', onWheel, { passive: false });
+      document.addEventListener('touchstart', onTouchStart, { passive: true });
+      document.addEventListener('touchmove', onTouchMove, { passive: false });
+      listenersAttached = true;
+    };
 
-    document.addEventListener('wheel', onWheel, { passive: false });
-    document.addEventListener('touchstart', onTouchStart, { passive: true });
-    document.addEventListener('touchmove', onTouchMove, { passive: false });
-
-    return () => {
-      observer.disconnect();
+    const detachLockListeners = () => {
+      if (!listenersAttached) return;
       document.removeEventListener('wheel', onWheel);
       document.removeEventListener('touchstart', onTouchStart);
       document.removeEventListener('touchmove', onTouchMove);
+      listenersAttached = false;
+    };
+
+    const syncBodyLock = () => {
+      const hasOverlay = activeOverlayCount > 0 || findOverlays().length > 0;
+      if (hasOverlay && !locked) {
+        const scrollbarW = Math.max(0, window.innerWidth - htmlEl.clientWidth);
+        htmlEl.style.overflow = 'hidden';
+        bodyEl.style.overflow = 'hidden';
+        htmlEl.style.overscrollBehavior = 'none';
+        bodyEl.style.overscrollBehavior = 'none';
+        if (scrollbarW > 0) {
+          bodyEl.style.paddingRight = `${scrollbarW}px`;
+        }
+        locked = true;
+        attachLockListeners();
+      } else if (!hasOverlay && locked) {
+        htmlEl.style.overflow = prevHtmlOverflow;
+        bodyEl.style.overflow = prevBodyOverflow;
+        htmlEl.style.overscrollBehavior = prevHtmlOverscroll;
+        bodyEl.style.overscrollBehavior = prevBodyOverscroll;
+        bodyEl.style.paddingRight = prevBodyPaddingRight;
+        locked = false;
+        detachLockListeners();
+      }
+    };
+
+    syncBodyLock();
+
+    const observer = new MutationObserver((mutations) => {
+      let hasElementDelta = false;
+      for (const m of mutations) {
+        if (m.addedNodes.length > 0 || m.removedNodes.length > 0) {
+          hasElementDelta = true;
+          break;
+        }
+      }
+      if (!hasElementDelta || rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        syncBodyLock();
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      detachLockListeners();
       if (locked) {
         htmlEl.style.overflow = prevHtmlOverflow;
         bodyEl.style.overflow = prevBodyOverflow;

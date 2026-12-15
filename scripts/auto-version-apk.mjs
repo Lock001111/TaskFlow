@@ -65,12 +65,18 @@ function computeNativeFingerprint(pkg) {
     }
   }
 
+  const TEXT_EXTS = new Set(['.java', '.kt', '.xml', '.gradle', '.pro', '.properties', '.ts', '.js', '.mjs', '.json', '.txt', '.md']);
   const sortedFiles = Array.from(files).sort();
   for (const rel of sortedFiles) {
     const abs = path.join(ROOT_DIR, rel);
-    const content = fs.readFileSync(abs);
+    const ext = path.extname(rel).toLowerCase();
     hash.update(`FILE:${rel}\n`);
-    hash.update(content);
+    if (TEXT_EXTS.has(ext)) {
+      const normalized = fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+      hash.update(normalized, 'utf8');
+    } else {
+      hash.update(fs.readFileSync(abs));
+    }
     hash.update('\n');
   }
 

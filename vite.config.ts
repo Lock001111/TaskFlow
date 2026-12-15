@@ -10,7 +10,7 @@ export default defineConfig(() => {
   const pkg = JSON.parse(
     fs.readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8')
   ) as {version?: string};
-  const appVersion = process.env.VITE_APP_VERSION?.trim() || pkg.version || '1.2.7';
+  const appVersion = process.env.VITE_APP_VERSION?.trim() || pkg.version || '1.2.8';
   return {
     base: basePath,
     define: {

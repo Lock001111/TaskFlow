@@ -209,6 +209,8 @@ export function buildWidgetFocusSnapshot(
   };
 }
 
+let lastPublishedSnapshotContent = '';
+
 export function publishWidgetFocusSnapshot(
   tasks: TaskItem[],
   todayStr: string = toDateStr(new Date()),
@@ -216,6 +218,12 @@ export function publishWidgetFocusSnapshot(
 ): WidgetFocusSnapshot {
   const snapshot = buildWidgetFocusSnapshot(tasks, todayStr, categories);
   if (typeof window === 'undefined') return snapshot;
+  const contentOnly = JSON.stringify({ ...snapshot, generatedAt: '' });
+  if (contentOnly === lastPublishedSnapshotContent) {
+    return snapshot;
+  }
+  lastPublishedSnapshotContent = contentOnly;
+
   const serialized = JSON.stringify(snapshot);
   try {
     localStorage.setItem(WIDGET_SNAPSHOT_KEY, serialized);
@@ -224,12 +232,14 @@ export function publishWidgetFocusSnapshot(
   }
 
   const w = window as CapacitorLikeWindow;
-  try {
-    w.AndroidBridge?.updateWidgetSnapshot?.(serialized);
-  } catch {
-    // Optional bridge
-  }
-  if (Capacitor.isNativePlatform()) {
+  const hasNativeBridge = typeof w.AndroidBridge?.updateWidgetSnapshot === 'function';
+  if (hasNativeBridge) {
+    try {
+      w.AndroidBridge!.updateWidgetSnapshot!(serialized);
+    } catch {
+      // Optional bridge
+    }
+  } else if (Capacitor.isNativePlatform()) {
     void Preferences.set({
       key: WIDGET_SNAPSHOT_KEY,
       value: serialized,
@@ -420,6 +430,7 @@ export function saveNativeCloudAuthSession(json: string): void {
 }
 
 export function clearNativeBridgeData(): void {
+  lastPublishedSnapshotContent = '';
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(WIDGET_SNAPSHOT_KEY);
