@@ -89,6 +89,84 @@ public final class QuickTaskParser {
         return clean;
     }
 
+    private static boolean isLowercaseAbbrev(String stripped) {
+        String lower = stripped.toLowerCase(Locale.ROOT);
+        if ("a.n.".equals(lower) || "a.n".equals(lower) ||
+            "s.d.".equals(lower) || "s.d".equals(lower) ||
+            "d.a.".equals(lower) || "d.a".equals(lower) ||
+            "u.p.".equals(lower) || "u.p".equals(lower) ||
+            "u.b.".equals(lower) || "u.b".equals(lower) ||
+            "dll.".equals(lower) || "dkk.".equals(lower) ||
+            "dsb.".equals(lower) || "tsb.".equals(lower)) {
+            return true;
+        }
+        return stripped.matches("(?i)^(?:[a-z]\\.){2,}$");
+    }
+
+    private static String formatSmartSegment(String segment) {
+        if (segment == null || segment.isEmpty()) return segment == null ? "" : segment;
+        String lower = segment.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("www.") || segment.contains("@")) {
+            return segment;
+        }
+        String stripped = segment.replaceAll("^[^\\p{L}0-9]+|[^\\p{L}0-9.]+$", "");
+        if (isLowercaseAbbrev(stripped)) {
+            return segment;
+        }
+        int firstLetterIdx = -1;
+        boolean hasUppercaseAfterFirst = false;
+        for (int i = 0; i < segment.length(); i++) {
+            char ch = segment.charAt(i);
+            if (!Character.isLetter(ch)) continue;
+            if (firstLetterIdx == -1) {
+                firstLetterIdx = i;
+            } else if (Character.isUpperCase(ch)) {
+                hasUppercaseAfterFirst = true;
+                break;
+            }
+        }
+        if (firstLetterIdx == -1 || hasUppercaseAfterFirst) {
+            return segment;
+        }
+        char upper = Character.toUpperCase(segment.charAt(firstLetterIdx));
+        return segment.substring(0, firstLetterIdx) + upper + segment.substring(firstLetterIdx + 1);
+    }
+
+    public static String smartTitleCase(String text) {
+        if (text == null) return "";
+        String trimmed = text.trim().replaceAll("\\s+", " ");
+        if (trimmed.isEmpty()) return "";
+        String[] tokens = trimmed.split(" ");
+        StringBuilder out = new StringBuilder();
+        for (int t = 0; t < tokens.length; t++) {
+            if (t > 0) out.append(' ');
+            String token = tokens[t];
+            if (token.startsWith("#") || token.startsWith("!") ||
+                token.toLowerCase(Locale.ROOT).startsWith("http://") ||
+                token.toLowerCase(Locale.ROOT).startsWith("https://") ||
+                token.toLowerCase(Locale.ROOT).startsWith("www.") ||
+                token.contains("@")) {
+                out.append(token);
+                continue;
+            }
+            StringBuilder segBuf = new StringBuilder();
+            StringBuilder part = new StringBuilder();
+            for (int i = 0; i < token.length(); i++) {
+                char c = token.charAt(i);
+                if (c == '/' || c == '-') {
+                    segBuf.append(formatSmartSegment(part.toString()));
+                    part.setLength(0);
+                    segBuf.append(c);
+                } else {
+                    part.append(c);
+                }
+            }
+            segBuf.append(formatSmartSegment(part.toString()));
+            out.append(segBuf);
+        }
+        return out.toString();
+    }
+
     private static class CatSubPair {
         final String category;
         final String subcategory;
@@ -437,7 +515,8 @@ public final class QuickTaskParser {
         }
 
         String cleanTitle = working.replaceAll("\\s+", " ").trim();
-        out.title = cleanTitle.isEmpty() ? rawInput.trim() : cleanTitle;
+        String baseTitle = cleanTitle.isEmpty() ? rawInput.trim() : cleanTitle;
+        out.title = smartTitleCase(baseTitle);
         return out;
     }
 

@@ -27,6 +27,7 @@ import {
   formatShortDateTime,
   normalizeTag,
   sanitizeTagList,
+  smartTitleCase,
   sortSubcategoriesAlpha,
   toDateStr,
   uid,
@@ -435,7 +436,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanTitle = title.trim();
+    const cleanTitle = smartTitleCase(title);
     if (!cleanTitle) {
       setErrorMsg('Judul tugas wajib diisi.');
       return;
@@ -639,6 +640,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 maxLength={MAX_TITLE_LEN}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
+                onBlur={() => {
+                  if (title.trim()) {
+                    setTitle((prev) => smartTitleCase(prev));
+                  }
+                }}
                 onKeyDown={handleTitleKeyDown}
                 placeholder="Contoh: Bayar Tagihan / Rapat Klien"
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"

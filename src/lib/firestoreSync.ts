@@ -262,6 +262,8 @@ export async function ensureWorkspaceDoc(
           1,
           Math.min(10080, Math.round(Number(settings.reminderSnoozeMinutes) || 60))
         ),
+        autoCheckApkUpdate: settings.autoCheckApkUpdate !== false,
+        githubUpdateRepo: (settings.githubUpdateRepo || '').trim().slice(0, 160),
         fcmEnabled: Boolean(settings.fcmEnabled),
         fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
         categories: sanitizeCategoriesForCloud(settings.categories),
@@ -326,6 +328,8 @@ export async function syncWorkspaceSettingsToCloud(
         1,
         Math.min(10080, Math.round(Number(settings.reminderSnoozeMinutes) || 60))
       ),
+      autoCheckApkUpdate: settings.autoCheckApkUpdate !== false,
+      githubUpdateRepo: (settings.githubUpdateRepo || '').trim().slice(0, 160),
       fcmEnabled: Boolean(settings.fcmEnabled),
       fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
       categories: sanitizeCategoriesForCloud(settings.categories),
@@ -886,6 +890,10 @@ function mapWorkspaceDocToPartial(d: Record<string, unknown>): Partial<Workspace
       typeof d.deadlineSnoozeMinutes === 'number' ? d.deadlineSnoozeMinutes : undefined,
     reminderSnoozeMinutes:
       typeof d.reminderSnoozeMinutes === 'number' ? d.reminderSnoozeMinutes : undefined,
+    autoCheckApkUpdate:
+      typeof d.autoCheckApkUpdate === 'boolean' ? d.autoCheckApkUpdate : undefined,
+    githubUpdateRepo:
+      typeof d.githubUpdateRepo === 'string' ? d.githubUpdateRepo : undefined,
     fcmEnabled: Boolean(d.fcmEnabled),
     fcmVapidKey: typeof d.fcmVapidKey === 'string' ? d.fcmVapidKey : undefined,
     categories: Array.isArray(d.categories) ? (d.categories as CategoryGroup[]) : undefined,

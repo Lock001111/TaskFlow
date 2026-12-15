@@ -37,6 +37,31 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         public void saveCloudAuthSession(String json) {
             WidgetPrefs.saveCloudAuthJson(appContext, json);
         }
+
+        @JavascriptInterface
+        public void downloadAndInstallApk(String downloadUrl, String version) {
+            ApkUpdateHelper.downloadAndInstallApk(appContext, downloadUrl, version);
+        }
+
+        @JavascriptInterface
+        public void installPendingApk() {
+            ApkUpdateHelper.installPendingApk(appContext);
+        }
+
+        @JavascriptInterface
+        public String getApkUpdateStatus() {
+            return ApkUpdateHelper.getStatusJson(appContext);
+        }
+
+        @JavascriptInterface
+        public String getNativeAppVersion() {
+            return ApkUpdateHelper.getNativeAppVersionJson(appContext);
+        }
+
+        @JavascriptInterface
+        public boolean canRequestPackageInstalls() {
+            return ApkUpdateHelper.canInstallPackages(appContext);
+        }
     }
 
     @Override
@@ -53,6 +78,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     public void onResume() {
         super.onResume();
         WidgetPrefs.broadcastUpdateAllWidgetsAsync(this);
+        ApkUpdateHelper.resumePendingInstallIfPermitted(this);
     }
 
     @Override

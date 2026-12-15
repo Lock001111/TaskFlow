@@ -41,6 +41,7 @@ service cloud.firestore {
           'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
           'floatingBarShowLabels', 'quickCategoryFilters',
           'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
+          'autoCheckApkUpdate', 'githubUpdateRepo',
           'pinnedHeaders', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
@@ -73,6 +74,8 @@ service cloud.firestore {
         (!('quickCategoryFilters' in data) || (data.quickCategoryFilters is list && data.quickCategoryFilters.size() <= 30 && (data.quickCategoryFilters.size() == 0 || data.quickCategoryFilters[0] is map))) &&
         (!('autoSnapshotEnabled' in data) || data.autoSnapshotEnabled is bool) &&
         (!('autoSnapshotIntervalMinutes' in data) || (data.autoSnapshotIntervalMinutes is int && data.autoSnapshotIntervalMinutes >= 5 && data.autoSnapshotIntervalMinutes <= 43200)) &&
+        (!('autoCheckApkUpdate' in data) || data.autoCheckApkUpdate is bool) &&
+        (!('githubUpdateRepo' in data) || (data.githubUpdateRepo is string && data.githubUpdateRepo.size() <= 160)) &&
         (!('pinnedHeaders' in data) || data.pinnedHeaders is map) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -248,6 +251,7 @@ service cloud.firestore {
           'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
           'floatingBarShowLabels', 'quickCategoryFilters',
           'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
+          'autoCheckApkUpdate', 'githubUpdateRepo',
           'pinnedHeaders', 'updatedAt'
         ]);
       allow delete: if false;

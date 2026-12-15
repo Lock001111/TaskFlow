@@ -27,7 +27,7 @@ export interface QuickPresetItem {
   system?: boolean;
 }
 
-export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.8';
+export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.9';
 
 export type FloatingBarActionId =
   | 'bulk'
@@ -234,7 +234,7 @@ export interface InAppNotification {
   createdAt: string;
   read: boolean;
   snoozedUntil?: string | null;
-  kind?: 'deadline' | 'reminder';
+  kind?: 'deadline' | 'reminder' | 'app_update';
 }
 
 export interface PinnedHeaders {
@@ -251,6 +251,8 @@ export interface WorkspaceSettings {
   pushEnabled: boolean;
   deadlineSnoozeMinutes?: number;
   reminderSnoozeMinutes?: number;
+  autoCheckApkUpdate?: boolean;
+  githubUpdateRepo?: string;
   fcmEnabled: boolean;
   fcmVapidKey?: string;
   fcmToken?: string;

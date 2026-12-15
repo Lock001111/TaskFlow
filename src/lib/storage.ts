@@ -381,6 +381,9 @@ export function sanitizeWorkspaceSettings(
       typeof s.reminderSnoozeMinutes === 'number' && !Number.isNaN(s.reminderSnoozeMinutes)
         ? Math.max(1, Math.min(10080, Math.round(s.reminderSnoozeMinutes)))
         : 60,
+    autoCheckApkUpdate: s.autoCheckApkUpdate !== false,
+    githubUpdateRepo:
+      typeof s.githubUpdateRepo === 'string' ? s.githubUpdateRepo.trim().slice(0, 160) : '',
     fcmEnabled: Boolean(s.fcmEnabled),
     fcmVapidKey: typeof s.fcmVapidKey === 'string' ? s.fcmVapidKey.slice(0, 256) : '',
     fcmToken: typeof s.fcmToken === 'string' ? s.fcmToken.slice(0, 512) : '',
@@ -607,7 +610,9 @@ export function sanitizeImportedPayload(
       createdAt: typeof n.createdAt === 'string' ? n.createdAt.slice(0, 40) : nowIso,
       read: Boolean(n.read),
       snoozedUntil: typeof n.snoozedUntil === 'string' ? n.snoozedUntil.slice(0, 40) : null,
-      ...(n.kind === 'deadline' || n.kind === 'reminder' ? { kind: n.kind } : {}),
+      ...(n.kind === 'deadline' || n.kind === 'reminder' || n.kind === 'app_update'
+        ? { kind: n.kind }
+        : {}),
     });
   }
 
@@ -643,6 +648,8 @@ export function createDefaultSettings(): WorkspaceSettings {
     pushEnabled: true,
     deadlineSnoozeMinutes: 15,
     reminderSnoozeMinutes: 60,
+    autoCheckApkUpdate: true,
+    githubUpdateRepo: '',
     fcmEnabled: false,
     fcmVapidKey: '',
     fcmToken: '',

@@ -635,3 +635,87 @@ export async function downloadBlob(blob: Blob, filename: string): Promise<void> 
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
+
+const LOWERCASE_ABBREVS = new Set([
+  'a.n.',
+  'a.n',
+  's.d.',
+  's.d',
+  'd.a.',
+  'd.a',
+  'u.p.',
+  'u.p',
+  'u.b.',
+  'u.b',
+  'dll.',
+  'dkk.',
+  'dsb.',
+  'tsb.',
+]);
+
+function formatSmartWordSegment(segment: string): string {
+  if (!segment) return segment;
+  if (/^(?:https?:\/\/|www\.)/i.test(segment) || segment.includes('@')) {
+    return segment;
+  }
+  const strippedPunct = segment.replace(/^[^a-zA-Z\u00C0-\u024F0-9]+|[^a-zA-Z\u00C0-\u024F0-9.]+$/g, '');
+  const lowerCheck = strippedPunct.toLowerCase();
+  if (
+    LOWERCASE_ABBREVS.has(lowerCheck) ||
+    /^(?:[a-z]\.){2,}$/i.test(strippedPunct)
+  ) {
+    return segment;
+  }
+
+  let firstLetterIdx = -1;
+  let hasUppercaseAfterFirst = false;
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i];
+    const isLetter = ch.toLowerCase() !== ch.toUpperCase();
+    if (!isLetter) continue;
+    if (firstLetterIdx === -1) {
+      firstLetterIdx = i;
+    } else if (ch !== ch.toLowerCase() && ch === ch.toUpperCase()) {
+      hasUppercaseAfterFirst = true;
+      break;
+    }
+  }
+
+  if (firstLetterIdx === -1) return segment;
+  // Preserve acronyms (PLN, PDF, KTP) or intentional mixed/uppercase (iPhone, GitHub, BAYAR)
+  if (hasUppercaseAfterFirst) {
+    return segment;
+  }
+
+  const firstUpper = segment[firstLetterIdx].toLocaleUpperCase('id-ID');
+  return (
+    segment.slice(0, firstLetterIdx) +
+    firstUpper +
+    segment.slice(firstLetterIdx + 1)
+  );
+}
+
+export function smartTitleCase(text: string): string {
+  const trimmed = text.trim().replace(/\s+/g, ' ');
+  if (!trimmed) return '';
+  return trimmed
+    .split(' ')
+    .map((token) => {
+      if (!token) return token;
+      if (
+        token.startsWith('#') ||
+        token.startsWith('!') ||
+        /^(?:https?:\/\/|www\.)/i.test(token) ||
+        token.includes('@')
+      ) {
+        return token;
+      }
+      // Handle slash or hyphenated compounds (e.g. follow-up -> Follow-Up, kerja/meeting -> Kerja/Meeting)
+      return token
+        .split(/([/-])/)
+        .map((part) => (part === '/' || part === '-' ? part : formatSmartWordSegment(part)))
+        .join('');
+    })
+    .join(' ');
+}
+

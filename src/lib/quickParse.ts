@@ -4,7 +4,7 @@ import type {
   QuickPresetKind,
   RecurrenceType,
 } from '../types/taskflow';
-import { addDays, normalizeTag, sanitizeTagList, toDateStr } from './utils';
+import { addDays, normalizeTag, sanitizeTagList, smartTitleCase, toDateStr } from './utils';
 
 export interface ParsedQuickTask {
   title: string;
@@ -360,8 +360,9 @@ export function parseQuickTaskInput(
   }
 
   const cleanTitle = working.replace(/\s+/g, ' ').trim();
+  const formattedTitle = smartTitleCase(cleanTitle || rawInput.trim());
   return {
-    title: cleanTitle || rawInput.trim(),
+    title: formattedTitle || cleanTitle || rawInput.trim(),
     hasDeadline,
     dueDate,
     dueTime,

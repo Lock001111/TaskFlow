@@ -12,6 +12,7 @@ import {
   CalendarClock,
   CalendarDays,
   Check,
+  CheckCircle2,
   CheckSquare,
   ChevronsDown,
   ChevronsUp,
@@ -20,6 +21,7 @@ import {
   Columns3,
   Database,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FolderOpen,
   GripVertical,
@@ -98,6 +100,12 @@ import {
   detectAppRuntimeMode,
   getStoredWidgetSnapshot,
 } from '../lib/nativeBridge';
+import {
+  getDefaultConfiguredGithubRepo,
+  getEffectiveInstalledVersion,
+  normalizeGithubRepo,
+  type AppUpdateInfo,
+} from '../lib/appUpdater';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -175,6 +183,12 @@ interface SettingsViewProps {
   trashedCount?: number;
   onOpenTrash?: () => void;
   onRunAutoArchiveNow?: () => void;
+  apkUpdateChecking?: boolean;
+  availableApkUpdate?: AppUpdateInfo | null;
+  apkUpdateLastCheckedAt?: string | null;
+  apkUpdateError?: string | null;
+  onCheckApkUpdate?: (manual?: boolean) => void;
+  onOpenApkUpdateModal?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -237,6 +251,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   trashedCount = 0,
   onOpenTrash,
   onRunAutoArchiveNow,
+  apkUpdateChecking = false,
+  availableApkUpdate = null,
+  apkUpdateLastCheckedAt = null,
+  apkUpdateError = null,
+  onCheckApkUpdate,
+  onOpenApkUpdateModal,
 }) => {
   const [newCatName, setNewCatName] = useState('');
   const [newCatColor, setNewCatColor] = useState('#4f46e5');
@@ -537,17 +557,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             })()}
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-bold text-slate-800 dark:text-slate-100">
                   Versi Aplikasi TaskFlow Pro
                 </span>
                 <span className="px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
-                  v{APP_VERSION}
+                  v{getEffectiveInstalledVersion()}
                 </span>
+                {availableApkUpdate?.hasUpdate && (
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10.5px] font-bold tabular-nums">
+                    Baru: v{availableApkUpdate.latestVersion}
+                  </span>
+                )}
               </div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Widget grup &amp; pratinjau, notifikasi reminder, snooze kustom &amp; ikon preset filter
-              </span>
+              <div className="flex items-center gap-2">
+                {availableApkUpdate?.hasUpdate && onOpenApkUpdateModal ? (
+                  <button
+                    type="button"
+                    onClick={onOpenApkUpdateModal}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    Update v{availableApkUpdate.latestVersion}
+                  </button>
+                ) : (
+                  onCheckApkUpdate && (
+                    <button
+                      type="button"
+                      disabled={apkUpdateChecking}
+                      onClick={() => onCheckApkUpdate(true)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${apkUpdateChecking ? 'animate-spin' : ''}`} />
+                      Cek Update
+                    </button>
+                  )
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -982,6 +1028,155 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             })}
                           </div>
                         </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* App & APK Auto-Update Section */}
+            {(() => {
+              const installedVer = getEffectiveInstalledVersion();
+              const defaultRepo = getDefaultConfiguredGithubRepo();
+              const configuredRepo = normalizeGithubRepo(settings.githubUpdateRepo) || defaultRepo;
+              const autoCheckEnabled = settings.autoCheckApkUpdate !== false;
+              const hasUpdate = Boolean(availableApkUpdate?.hasUpdate);
+
+              return (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                          <Smartphone className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                          Pembaruan Aplikasi &amp; APK (GitHub Release)
+                        </h3>
+                        <span className="px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                          Terpasang: v{installedVer}
+                        </span>
+                        {hasUpdate && availableApkUpdate && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10.5px] font-bold tabular-nums">
+                            <Sparkles className="w-3 h-3" />
+                            Update v{availableApkUpdate.latestVersion} tersedia
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Periksa dan pasang APK versi terbaru langsung dari aplikasi tanpa mengunduh manual lewat browser.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {onCheckApkUpdate && (
+                        <button
+                          type="button"
+                          disabled={apkUpdateChecking}
+                          onClick={() => onCheckApkUpdate(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-indigo-400 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-50 cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${apkUpdateChecking ? 'animate-spin' : ''}`} />
+                          {apkUpdateChecking ? 'Memeriksa...' : 'Cek Update Sekarang'}
+                        </button>
+                      )}
+                      {hasUpdate && onOpenApkUpdateModal && availableApkUpdate && (
+                        <button
+                          type="button"
+                          onClick={onOpenApkUpdateModal}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Download &amp; Pasang v{availableApkUpdate.latestVersion}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                    <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={autoCheckEnabled}
+                        onChange={(e) =>
+                          onUpdateSettings({ autoCheckApkUpdate: e.target.checked })
+                        }
+                        className="mt-0.5 w-4 h-4 accent-indigo-600 rounded shrink-0 cursor-pointer"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                          Cek update otomatis setiap aplikasi dibuka
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Munculkan notifikasi otomatis saat ada versi APK baru di GitHub Release.
+                        </div>
+                      </div>
+                    </label>
+
+                    <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-1">
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        Repository GitHub Release (owner/repo)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={160}
+                        value={settings.githubUpdateRepo || ''}
+                        onChange={(e) =>
+                          onUpdateSettings({ githubUpdateRepo: e.target.value })
+                        }
+                        placeholder={
+                          defaultRepo
+                            ? `Default build: ${defaultRepo}`
+                            : 'Contoh: username/taskflow-pro'
+                        }
+                        className="w-full h-8 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                      />
+                      <div className="text-[10.5px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-1">
+                        <span>
+                          {configuredRepo
+                            ? `Sumber aktif: ${configuredRepo}`
+                            : 'Otomatis terisi saat APK dibangun lewat GitHub Actions.'}
+                        </span>
+                        {configuredRepo && (
+                          <a
+                            href={`https://github.com/${configuredRepo}/releases`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 text-indigo-600 dark:text-indigo-400 font-semibold hover:underline"
+                          >
+                            Releases <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {(apkUpdateLastCheckedAt || apkUpdateError || availableApkUpdate) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-0.5">
+                      {apkUpdateError ? (
+                        <span className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400 font-semibold">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          {apkUpdateError}
+                        </span>
+                      ) : availableApkUpdate ? (
+                        <span
+                          className={`inline-flex items-center gap-1.5 font-semibold ${
+                            availableApkUpdate.hasUpdate
+                              ? 'text-indigo-600 dark:text-indigo-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          {availableApkUpdate.hasUpdate
+                            ? `Versi baru v${availableApkUpdate.latestVersion} siap dipasang.`
+                            : `Sudah menggunakan versi terbaru (v${installedVer}).`}
+                        </span>
+                      ) : (
+                        <span />
+                      )}
+                      {apkUpdateLastCheckedAt && (
+                        <span className="text-slate-400 dark:text-slate-500 tabular-nums">
+                          Terakhir dicek: {new Date(apkUpdateLastCheckedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                        </span>
                       )}
                     </div>
                   )}

@@ -93,6 +93,13 @@
           "type": "string",
           "maxLength": 256
         },
+        "autoCheckApkUpdate": {
+          "type": "boolean"
+        },
+        "githubUpdateRepo": {
+          "type": "string",
+          "maxLength": 160
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

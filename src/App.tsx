@@ -24,6 +24,7 @@ import {
   Columns3,
   Command,
   CornerDownRight,
+  Download,
   Filter,
   FolderInput,
   Hash,
@@ -178,11 +179,18 @@ import {
   parseEffectiveScheduleTimestamp,
   playChime,
   sanitizeTagList,
+  smartTitleCase,
   sortSubcategoriesAlpha,
   toDateStr,
   uid,
   type TaskGroupByMode,
 } from './lib/utils';
+import {
+  checkLatestApkRelease,
+  getDefaultConfiguredGithubRepo,
+  normalizeGithubRepo,
+  type AppUpdateInfo,
+} from './lib/appUpdater';
 import { QuickFilterIcon } from './lib/quickFilterIcons';
 import {
   downloadExcelImportTemplate,
@@ -216,6 +224,7 @@ import { TaskCard } from './components/TaskCard';
 import { TaskModal } from './components/TaskModal';
 import { TemplateModal } from './components/TemplateModal';
 import { TrashModal } from './components/TrashModal';
+import { ApkUpdateModal } from './components/ApkUpdateModal';
 
 type OverlayKey =
   | 'confirm'
@@ -228,6 +237,7 @@ type OverlayKey =
   | 'taskModal'
   | 'quickSheet'
   | 'notifModal'
+  | 'apkUpdateModal'
   | 'digestModal'
   | 'hashtagProgress'
   | 'trashModal'
@@ -330,6 +340,11 @@ export default function App() {
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [filterNeedsDetails, setFilterNeedsDetails] = useState(false);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
+  const [apkUpdateModalOpen, setApkUpdateModalOpen] = useState(false);
+  const [availableApkUpdate, setAvailableApkUpdate] = useState<AppUpdateInfo | null>(null);
+  const [apkUpdateChecking, setApkUpdateChecking] = useState(false);
+  const [apkUpdateLastCheckedAt, setApkUpdateLastCheckedAt] = useState<string | null>(null);
+  const [apkUpdateError, setApkUpdateError] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [scrolledPastTasksHeader, setScrolledPastTasksHeader] = useState(false);
@@ -370,6 +385,7 @@ export default function App() {
     openTaskId?: string | null;
   }>({});
   const autoArchivedOnceRef = useRef(false);
+  const autoUpdateCheckedRef = useRef(false);
   const initBackupTriggeredRef = useRef(false);
   const snoozeTimersRef = useRef<number[]>([]);
   const lastCloudErrorToastRef = useRef<number>(0);
@@ -815,6 +831,88 @@ export default function App() {
     showToast,
   ]);
 
+  const handleCheckApkUpdate = useCallback(
+    async (isManual = false) => {
+      setApkUpdateChecking(true);
+      setApkUpdateError(null);
+      try {
+        const res = await checkLatestApkRelease(settings.githubUpdateRepo);
+        setAvailableApkUpdate(res);
+        setApkUpdateLastCheckedAt(new Date().toISOString());
+
+        if (res.hasUpdate) {
+          const notifId = `app_update_${res.latestVersion}`;
+          const title = `Update Tersedia: TaskFlow Pro v${res.latestVersion}`;
+          const body = `Versi terpasang v${res.currentVersion}. Ketuk untuk mengunduh & memasang APK terbaru.`;
+          const nowIso = new Date().toISOString();
+
+          setInAppNotifications((prev) => {
+            const exists = prev.some((n) => n.id === notifId);
+            if (exists && !isManual) return prev;
+            const entry: InAppNotification = {
+              id: notifId,
+              title,
+              body,
+              taskId: 'app_update',
+              urgent: true,
+              kind: 'app_update',
+              createdAt: nowIso,
+              read: false,
+            };
+            return [entry, ...prev.filter((n) => n.id !== notifId)].slice(0, 80);
+          });
+
+          if (!isManual && settings.pushEnabled !== false) {
+            void dispatchSystemPushNotification(
+              title,
+              body,
+              notifId,
+              false,
+              undefined,
+              undefined,
+              'reminder'
+            );
+          }
+
+          showToast('Update APK Tersedia', `TaskFlow Pro v${res.latestVersion} siap dipasang.`, 'info', {
+            actionLabel: 'Update APK',
+            onAction: () => setApkUpdateModalOpen(true),
+            durationMs: 9000,
+          });
+
+          if (isManual) {
+            setApkUpdateModalOpen(true);
+          }
+        } else if (isManual) {
+          showToast('Aplikasi Sudah Terbaru', `Anda sudah memakai v${res.currentVersion}.`, 'success');
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal memeriksa pembaruan aplikasi.';
+        setApkUpdateError(msg);
+        if (isManual) {
+          showToast('Gagal Cek Update', msg, 'warning');
+          setApkUpdateModalOpen(true);
+        }
+      } finally {
+        setApkUpdateChecking(false);
+      }
+    },
+    [settings.githubUpdateRepo, settings.pushEnabled, showToast]
+  );
+
+  useEffect(() => {
+    if (!hydrated || autoUpdateCheckedRef.current) return;
+    if (settings.autoCheckApkUpdate === false) return;
+    const configuredRepo =
+      normalizeGithubRepo(settings.githubUpdateRepo) || getDefaultConfiguredGithubRepo();
+    if (!configuredRepo) return;
+    autoUpdateCheckedRef.current = true;
+    const timer = window.setTimeout(() => {
+      void handleCheckApkUpdate(false);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, settings.autoCheckApkUpdate, settings.githubUpdateRepo, handleCheckApkUpdate]);
+
   // 6b. Sync Upcoming Task Reminders & Snooze Action Labels to Android OS AlarmManager
   useEffect(() => {
     if (!hydrated || !isCapacitorNativeRuntime()) return;
@@ -982,6 +1080,9 @@ export default function App() {
       case 'notifModal':
         setNotifModalOpen(false);
         break;
+      case 'apkUpdateModal':
+        setApkUpdateModalOpen(false);
+        break;
       case 'digestModal':
         setDigestModalOpen(false);
         break;
@@ -1048,6 +1149,7 @@ export default function App() {
     ['hashtagProgress', hashtagProgressOpen],
     ['digestModal', digestModalOpen],
     ['notifModal', notifModalOpen],
+    ['apkUpdateModal', apkUpdateModalOpen],
     ['quickSheet', quickSheetOpen],
     ['taskModal', taskModalOpen],
     ['templateModal', templateModalOpen],
@@ -1115,6 +1217,7 @@ export default function App() {
     hashtagProgressOpen,
     digestModalOpen,
     notifModalOpen,
+    apkUpdateModalOpen,
     quickSheetOpen,
     taskModalOpen,
     templateModalOpen,
@@ -2222,7 +2325,9 @@ export default function App() {
     const safeMins = Math.max(1, Math.min(10080, Math.round(Number(minutes) || 15)));
     const snoozeLabel = formatSnoozeLabel(safeMins);
     const notifKind: 'deadline' | 'reminder' =
-      notif.kind || (notif.title.startsWith('Pengingat') ? 'reminder' : 'deadline');
+      notif.kind === 'reminder' || (notif.kind !== 'deadline' && notif.title.startsWith('Pengingat'))
+        ? 'reminder'
+        : 'deadline';
     setInAppNotifications((prev) => prev.filter((n) => n.id !== notifId));
     showToast(`Ditunda ${snoozeLabel}`, notif.title, 'info');
     const snoozeTitle = notif.title.startsWith('Tunda')
@@ -2320,10 +2425,12 @@ export default function App() {
     const defaultNotify =
       hasAnySchedule && rawDefaultNotify.length === 0 ? ['on_time'] : rawDefaultNotify;
 
+    const smartTitle = smartTitleCase(payload.title) || payload.title.trim();
+
     const newTask: TaskItem = {
       id: payload.id || uid('tsk'),
       ...(user ? { ownerId: user.uid } : {}),
-      title: payload.title,
+      title: smartTitle,
       description: payload.description || '',
       category: payload.category || settings.categories[0]?.name || 'Umum',
       subcategory: payload.subcategory || '',
@@ -4662,6 +4769,19 @@ export default function App() {
                   </span>
                 )}
               </button>
+
+              {availableApkUpdate?.hasUpdate && (
+                <button
+                  type="button"
+                  onClick={() => setApkUpdateModalOpen(true)}
+                  title={`Update APK v${availableApkUpdate.latestVersion} tersedia`}
+                  aria-label={`Update APK v${availableApkUpdate.latestVersion} tersedia`}
+                  className="relative inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-xs font-bold cursor-pointer min-h-[40px]"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span className="hidden md:inline tabular-nums">v{availableApkUpdate.latestVersion}</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -7007,6 +7127,12 @@ export default function App() {
                   });
                 }}
                 onUpdateSettings={handleUpdateSettings}
+                apkUpdateChecking={apkUpdateChecking}
+                availableApkUpdate={availableApkUpdate}
+                apkUpdateLastCheckedAt={apkUpdateLastCheckedAt}
+                apkUpdateError={apkUpdateError}
+                onCheckApkUpdate={handleCheckApkUpdate}
+                onOpenApkUpdateModal={() => setApkUpdateModalOpen(true)}
                 onRequestPushPermission={handleRequestPushPermission}
                 onTestUrgentPush={handleTestUrgentPush}
                 onTestReminderPush={handleTestReminderPush}
@@ -7301,6 +7427,17 @@ export default function App() {
           setNotifModalOpen(false);
         }}
         onSnoozeNotification={handleSnoozeNotification}
+        onOpenAppUpdate={() => setApkUpdateModalOpen(true)}
+      />
+
+      <ApkUpdateModal
+        open={apkUpdateModalOpen}
+        updateInfo={availableApkUpdate}
+        checking={apkUpdateChecking}
+        errorMsg={apkUpdateError}
+        zIndex={getOverlayZIndex('apkUpdateModal')}
+        onClose={() => setApkUpdateModalOpen(false)}
+        onRecheck={() => void handleCheckApkUpdate(true)}
       />
 
       <ExportPreviewModal
@@ -7973,7 +8110,11 @@ export default function App() {
                   }}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-bold text-[11px] hover:bg-indigo-100 cursor-pointer"
                 >
-                  <Undo2 className="w-3 h-3" />
+                  {t.actionLabel.toLowerCase().includes('update') ? (
+                    <Download className="w-3 h-3" />
+                  ) : (
+                    <Undo2 className="w-3 h-3" />
+                  )}
                   <span>{t.actionLabel}</span>
                 </button>
               )}

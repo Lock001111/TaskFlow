@@ -16,6 +16,7 @@ interface NotificationCenterModalProps {
   onClearAll: () => void;
   onCompleteTaskFromNotif: (taskId: string) => void;
   onSnoozeNotification: (notifId: string, minutes: number) => void;
+  onOpenAppUpdate?: () => void;
   zIndex?: number;
 }
 
@@ -32,6 +33,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   onClearAll,
   onCompleteTaskFromNotif,
   onSnoozeNotification,
+  onOpenAppUpdate,
   zIndex,
 }) => {
   if (!open) return null;
@@ -127,8 +129,10 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
           ) : (
             <div className="space-y-2">
               {notifications.map((n) => {
-                const notifKind: 'deadline' | 'reminder' =
-                  n.kind || (n.title.startsWith('Pengingat') ? 'reminder' : 'deadline');
+                const isAppUpdate = n.kind === 'app_update' || n.taskId === 'app_update';
+                const notifKind: 'deadline' | 'reminder' | 'app_update' = isAppUpdate
+                  ? 'app_update'
+                  : n.kind || (n.title.startsWith('Pengingat') ? 'reminder' : 'deadline');
                 const snoozeMins =
                   notifKind === 'reminder' ? reminderSnoozeMinutes : deadlineSnoozeMinutes;
                 const snoozeLabel = formatSnoozeLabel(snoozeMins);
@@ -137,7 +141,9 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                   <div
                     key={n.id}
                     className={`p-3 rounded-lg border space-y-1.5 ${
-                      n.urgent
+                      isAppUpdate
+                        ? 'bg-indigo-50/80 dark:bg-indigo-950/35 border-indigo-200 dark:border-indigo-800/80'
+                        : n.urgent
                         ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/80'
                         : notifKind === 'reminder'
                         ? 'bg-teal-50/60 dark:bg-teal-950/25 border-teal-200 dark:border-teal-800/70'
@@ -151,14 +157,16 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span
                           className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                            notifKind === 'reminder'
+                            isAppUpdate
+                              ? 'bg-indigo-600 text-white'
+                              : notifKind === 'reminder'
                               ? 'bg-teal-100 dark:bg-teal-900/60 text-teal-700 dark:text-teal-300'
                               : 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300'
                           }`}
                         >
-                          {notifKind === 'reminder' ? 'REMINDER' : 'DEADLINE'}
+                          {isAppUpdate ? 'UPDATE APK' : notifKind === 'reminder' ? 'REMINDER' : 'DEADLINE'}
                         </span>
-                        {n.urgent && (
+                        {n.urgent && !isAppUpdate && (
                           <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
                             MENDESAK
                           </span>
@@ -170,25 +178,40 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                       <span className="text-[10.5px] text-slate-400 dark:text-slate-500 tabular-nums">
                         {new Date(n.createdAt).toLocaleString('id-ID')}
                       </span>
-                      {n.taskId && n.taskId !== 'test' && (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onSnoozeNotification(n.id, snoozeMins)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[32px]"
-                          >
-                            <Clock className="w-3 h-3" />
-                            Tunda {snoozeLabel}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onCompleteTaskFromNotif(n.taskId)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer min-h-[32px]"
-                          >
-                            <Check className="w-3 h-3" />
-                            Selesaikan
-                          </button>
-                        </div>
+                      {isAppUpdate && onOpenAppUpdate ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenAppUpdate();
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer min-h-[32px]"
+                        >
+                          Lihat &amp; Pasang Update
+                        </button>
+                      ) : (
+                        n.taskId &&
+                        n.taskId !== 'test' &&
+                        !isAppUpdate && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onSnoozeNotification(n.id, snoozeMins)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[32px]"
+                            >
+                              <Clock className="w-3 h-3" />
+                              Tunda {snoozeLabel}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onCompleteTaskFromNotif(n.taskId)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer min-h-[32px]"
+                            >
+                              <Check className="w-3 h-3" />
+                              Selesaikan
+                            </button>
+                          </div>
+                        )
                       )}
                     </div>
                   </div>

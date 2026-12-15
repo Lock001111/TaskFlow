@@ -71,6 +71,7 @@ jobs:
       - name: Build web bundle & sync Capacitor Android
         env:
           CAPACITOR_SERVER_URL: ${{ vars.CAPACITOR_SERVER_URL }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
         run: |
           node scripts/auto-version-apk.mjs --sync-hash
           npm run build
