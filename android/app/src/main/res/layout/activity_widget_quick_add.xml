@@ -59,11 +59,32 @@
         android:textColorHint="#64748B"
         android:textSize="14.5sp" />
 
+    <LinearLayout
+        android:id="@+id/qa_parse_preview_box"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="vertical"
+        android:paddingLeft="10dp"
+        android:paddingTop="8dp"
+        android:paddingRight="10dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/qa_parse_preview_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:lineSpacingExtra="3dp"
+            android:textColor="#334155"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <TextView
         android:id="@+id/qa_label_schedule"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="12dp"
         android:layout_marginBottom="6dp"
         android:text="Jenis &amp; Jadwal Cepat"
         android:textColor="#475569"

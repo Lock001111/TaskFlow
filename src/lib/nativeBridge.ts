@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
-import type { CategoryGroup, Priority, TaskItem } from '../types/taskflow';
+import type { CategoryGroup, Priority, RecurrenceType, TaskItem } from '../types/taskflow';
 import {
   getCategoryColor,
   hasValidDeadline,
@@ -38,6 +38,7 @@ export interface WidgetFocusSnapshot {
   activeCount: number;
   categories?: string[];
   categoryColors?: Record<string, string>;
+  categorySubcategories?: Record<string, string[]>;
   topTasks: WidgetFocusTaskItem[];
   activeTasks: WidgetFocusTaskItem[];
 }
@@ -53,6 +54,7 @@ export interface NativePendingWidgetTask {
   id: string;
   title: string;
   category: string;
+  subcategory?: string;
   priority: Priority;
   hasDeadline: boolean;
   dueDate: string | null;
@@ -60,6 +62,7 @@ export interface NativePendingWidgetTask {
   hasReminder: boolean;
   reminderDate: string | null;
   reminderTime: string | null;
+  recurrence?: RecurrenceType;
   tags?: string[];
   rawText: string;
   createdAt: string;
@@ -124,9 +127,13 @@ export function buildWidgetFocusSnapshot(
 
   const catList = Array.isArray(categories) ? categories : [];
   const categoryColors: Record<string, string> = {};
+  const categorySubcategories: Record<string, string[]> = {};
   for (const cat of catList) {
     if (cat?.name && cat?.color) {
       categoryColors[cat.name] = cat.color;
+    }
+    if (cat?.name && Array.isArray(cat.subcategories) && cat.subcategories.length > 0) {
+      categorySubcategories[cat.name] = cat.subcategories.filter((s) => Boolean(s && s.trim()));
     }
   }
 
@@ -194,6 +201,7 @@ export function buildWidgetFocusSnapshot(
       ? {
           categories: catList.map((c) => c.name),
           categoryColors,
+          categorySubcategories,
         }
       : {}),
     topTasks,
@@ -362,6 +370,13 @@ export function consumePendingNativeWidgetTasks(): NativePendingWidgetTask[] {
         obj.priority === 'low' || obj.priority === 'medium' || obj.priority === 'high' || obj.priority === 'critical'
           ? obj.priority
           : 'medium';
+      const rec: RecurrenceType =
+        obj.recurrence === 'daily' ||
+        obj.recurrence === 'weekly' ||
+        obj.recurrence === 'monthly' ||
+        obj.recurrence === 'yearly'
+          ? obj.recurrence
+          : 'none';
       out.push({
         id:
           typeof obj.id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(obj.id)
@@ -369,6 +384,7 @@ export function consumePendingNativeWidgetTasks(): NativePendingWidgetTask[] {
             : uid('wqt'),
         title: title.slice(0, 300),
         category: typeof obj.category === 'string' && obj.category.trim() ? obj.category.trim().slice(0, 80) : 'Umum',
+        subcategory: typeof obj.subcategory === 'string' && obj.subcategory.trim() ? obj.subcategory.trim().slice(0, 80) : '',
         priority: prio,
         hasDeadline: Boolean(obj.hasDeadline),
         dueDate: typeof obj.dueDate === 'string' && obj.dueDate.trim() ? obj.dueDate.trim() : null,
@@ -378,6 +394,7 @@ export function consumePendingNativeWidgetTasks(): NativePendingWidgetTask[] {
           typeof obj.reminderDate === 'string' && obj.reminderDate.trim() ? obj.reminderDate.trim() : null,
         reminderTime:
           typeof obj.reminderTime === 'string' && obj.reminderTime.trim() ? obj.reminderTime.trim() : null,
+        recurrence: rec,
         tags: Array.isArray(obj.tags)
           ? obj.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 20)
           : [],

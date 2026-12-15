@@ -35,6 +35,7 @@ public class WidgetGroupPickerActivity extends AppCompatActivity {
         }
 
         setContentView(R.layout.activity_widget_group_picker);
+        WidgetCloudSyncHelper.syncAndPullAsync(this, false);
 
         final boolean isDark = WidgetPrefs.isDarkThemeActive(this, appWidgetId);
         final String currentSelection = WidgetPrefs.getGroupSelection(this, appWidgetId);

@@ -2960,6 +2960,7 @@ export default function App() {
   // Refs for SW & URL deep-link handlers
   const runtimeHandlersRef = useRef({
     handleToggleTaskComplete,
+    handleQuickCreate,
     tasks,
     categories: settings.categories,
     soundEnabled: settings.soundEnabled !== false,
@@ -2970,6 +2971,7 @@ export default function App() {
   });
   runtimeHandlersRef.current = {
     handleToggleTaskComplete,
+    handleQuickCreate,
     tasks,
     categories: settings.categories,
     soundEnabled: settings.soundEnabled !== false,
@@ -3372,14 +3374,17 @@ export default function App() {
     registerNativeBridgeGlobals();
 
     const drainNativeQueue = () => {
+      const liveCats = runtimeHandlersRef.current.categories;
+      const quickCreateFn = runtimeHandlersRef.current.handleQuickCreate;
+
       const queued = consumePendingNativeQuickAdds();
       queued.forEach((item) => {
-        const parsed = parseQuickTaskInput(item.rawText, settings.categories);
+        const parsed = parseQuickTaskInput(item.rawText, liveCats);
         const hasSchedule = parsed.hasDeadline || parsed.hasReminder;
-        handleQuickCreate({
+        quickCreateFn({
           title: parsed.title || item.rawText,
           description: '',
-          category: parsed.category || settings.categories[0]?.name || 'Umum',
+          category: parsed.category || liveCats[0]?.name || 'Umum',
           subcategory: parsed.subcategory || '',
           priority: parsed.priority || 'medium',
           hasDeadline: parsed.hasDeadline,
@@ -3396,7 +3401,7 @@ export default function App() {
 
       const widgetTasks = consumePendingNativeWidgetTasks();
       widgetTasks.forEach((wt) => {
-        const parsed = parseQuickTaskInput(wt.rawText || wt.title, settings.categories);
+        const parsed = parseQuickTaskInput(wt.rawText || wt.title, liveCats);
         const finalHasDeadline = wt.hasDeadline || (!wt.hasReminder && parsed.hasDeadline);
         const finalHasReminder = !finalHasDeadline && (wt.hasReminder || parsed.hasReminder);
         const finalDueDate = finalHasDeadline ? wt.dueDate || parsed.dueDate : null;
@@ -3404,15 +3409,17 @@ export default function App() {
         const finalRemDate = finalHasReminder ? wt.reminderDate || parsed.reminderDate : null;
         const finalRemTime = finalHasReminder ? wt.reminderTime || parsed.reminderTime || '09:00' : null;
         const finalPriority = wt.priority !== 'medium' ? wt.priority : parsed.priority || 'medium';
-        const finalCategory = parsed.category || wt.category || settings.categories[0]?.name || 'Umum';
+        const finalCategory = parsed.category || wt.category || liveCats[0]?.name || 'Umum';
+        const finalSubcategory = parsed.subcategory || wt.subcategory || '';
+        const finalRecurrence = parsed.recurrence || wt.recurrence || 'none';
         const mergedTags = Array.from(new Set([...(wt.tags || []), ...parsed.tags]));
 
-        handleQuickCreate({
+        quickCreateFn({
           id: wt.id,
           title: parsed.title || wt.title,
           description: '',
           category: finalCategory,
-          subcategory: parsed.subcategory || '',
+          subcategory: finalSubcategory,
           priority: finalPriority,
           hasDeadline: finalHasDeadline,
           dueDate: finalDueDate,
@@ -3420,7 +3427,7 @@ export default function App() {
           hasReminder: finalHasReminder,
           reminderDate: finalRemDate,
           reminderTime: finalRemTime,
-          recurrence: parsed.recurrence || 'none',
+          recurrence: finalRecurrence,
           tags: mergedTags,
           needsDetails: true,
           skipCloudCreate: Boolean(wt.syncedToCloud),
@@ -3442,7 +3449,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisChange);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated]);
+  }, [hydrated, user?.uid]);
 
   const knownTags = useMemo(
     () => collectKnownTags(tasks, settings.categories),

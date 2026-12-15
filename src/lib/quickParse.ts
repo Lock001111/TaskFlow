@@ -135,10 +135,13 @@ export function parseQuickTaskInput(
     const sortedCats = [...categories].sort((a, b) => b.name.length - a.name.length);
     let matchedCatObj: CategoryGroup | undefined;
     for (const c of sortedCats) {
-      if (c.name && buildPhraseRegex(c.name).test(working)) {
+      if (!c.name) continue;
+      const catMatch = working.match(buildPhraseRegex(c.name));
+      if (catMatch) {
         matchedCatObj = c;
         category = c.name;
         if (c.tags && c.tags.length > 0) collectedTags.push(...c.tags);
+        working = working.replace(catMatch[0], catMatch[1] || ' ');
         break;
       }
     }
@@ -149,8 +152,11 @@ export function parseQuickTaskInput(
         (a, b) => b.length - a.length
       );
       for (const s of sortedOwnSubs) {
-        if (s && buildPhraseRegex(s).test(working)) {
+        if (!s) continue;
+        const subMatch = working.match(buildPhraseRegex(s));
+        if (subMatch) {
           subcategory = s;
+          working = working.replace(subMatch[0], subMatch[1] || ' ');
           break;
         }
       }
@@ -165,11 +171,13 @@ export function parseQuickTaskInput(
       }
       subPairs.sort((a, b) => b.sub.length - a.sub.length);
       for (const pair of subPairs) {
-        if (buildPhraseRegex(pair.sub).test(working)) {
+        const subMatch = working.match(buildPhraseRegex(pair.sub));
+        if (subMatch) {
           category = pair.cat.name;
           subcategory = pair.sub;
           if (pair.cat.tags && pair.cat.tags.length > 0) collectedTags.push(...pair.cat.tags);
           tokensDetected.push(`${pair.cat.name}/${pair.sub}`);
+          working = working.replace(subMatch[0], subMatch[1] || ' ');
           break;
         }
       }
@@ -182,9 +190,12 @@ export function parseQuickTaskInput(
         (a, b) => b.length - a.length
       );
       for (const s of sortedOwnSubs) {
-        if (s && buildPhraseRegex(s).test(working)) {
+        if (!s) continue;
+        const subMatch = working.match(buildPhraseRegex(s));
+        if (subMatch) {
           subcategory = s;
           tokensDetected.push(`${matchedCatObj.name}/${s}`);
+          working = working.replace(subMatch[0], subMatch[1] || ' ');
           break;
         }
       }

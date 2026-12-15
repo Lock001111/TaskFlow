@@ -11,8 +11,9 @@ public class WidgetSyncJobService extends JobService {
     @Override
     public boolean onStartJob(final JobParameters params) {
         JOB_EXECUTOR.execute(() -> {
-            boolean ok = WidgetCloudSyncHelper.syncPendingNow(getApplicationContext());
-            jobFinished(params, !ok);
+            boolean ok = WidgetCloudSyncHelper.syncAndPullNow(getApplicationContext());
+            boolean isPeriodic = params != null && params.getJobId() == WidgetCloudSyncHelper.PERIODIC_SYNC_JOB_ID;
+            jobFinished(params, !isPeriodic && !ok);
         });
         return true;
     }

@@ -5,7 +5,15 @@ import android.app.TimePickerDialog;
 import android.appwidget.AppWidgetManager;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -18,25 +26,28 @@ import com.taskflowpro.app.R;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class WidgetQuickAddActivity extends AppCompatActivity {
     private int appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
     private boolean isDark = false;
     private WidgetSnapshotData snapshot;
     private String defaultCategory = "Umum";
+    private String defaultFocusDate = "";
 
     private String selectedDate = ""; // yyyy-MM-dd or ""
     private String selectedTime = "09:00";
-    private boolean hasExplicitTime = false;
     private boolean isReminderMode = false;
 
+    private boolean userOverrodeKind = false;
+    private boolean userOverrodeDate = false;
+    private boolean userOverrodeTime = false;
+
+    private EditText editTitle;
+    private LinearLayout parsePreviewBox;
+    private TextView parsePreviewText;
     private TextView chipNone;
     private TextView chipToday;
     private TextView chipTomorrow;
@@ -44,15 +55,6 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
     private TextView btnKindDeadline;
     private TextView btnKindReminder;
     private TextView btnTime;
-
-    private static class QuickParsedMeta {
-        String title;
-        String category;
-        String priority;
-        List<String> tags = new ArrayList<>();
-        String detectedDate;
-        String detectedTime;
-    }
 
     private String todayStr() {
         if (snapshot != null && snapshot.todayStr != null && !snapshot.todayStr.isEmpty()) {
@@ -67,115 +69,160 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.getTime());
     }
 
-    private QuickParsedMeta parseQuickText(String rawText) {
-        QuickParsedMeta out = new QuickParsedMeta();
-        out.category = defaultCategory;
-        out.priority = "medium";
-        String working = " " + rawText + " ";
+    private static final class ResolvedQuickTask {
+        String title;
+        String category;
+        String subcategory;
+        String priority;
+        String recurrence;
+        boolean hasDeadline;
+        String dueDate;
+        String dueTime;
+        boolean hasReminder;
+        String reminderDate;
+        String reminderTime;
+        java.util.List<String> tags;
+    }
 
-        // 1. Priority token: !kritis, !tinggi, !sedang, !rendah
-        Pattern prioPattern = Pattern.compile(
-            "(?:^|\\s)!(kritis|critical|mendesak|urgent|tinggi|high|sedang|normal|medium|rendah|low)(?=\\s|$)",
-            Pattern.CASE_INSENSITIVE
-        );
-        Matcher prioMatcher = prioPattern.matcher(working);
-        if (prioMatcher.find()) {
-            String tok = prioMatcher.group(1).toLowerCase(Locale.ROOT);
-            if ("kritis".equals(tok) || "critical".equals(tok) || "mendesak".equals(tok) || "urgent".equals(tok)) {
-                out.priority = "critical";
-            } else if ("tinggi".equals(tok) || "high".equals(tok)) {
-                out.priority = "high";
-            } else if ("rendah".equals(tok) || "low".equals(tok)) {
-                out.priority = "low";
+    private ResolvedQuickTask resolveCurrentInput(String rawInput, boolean syncChipsWithParsed) {
+        QuickTaskParser.ParsedResult parsed = QuickTaskParser.parse(rawInput, snapshot);
+
+        if (syncChipsWithParsed) {
+            if ("none".equals(parsed.explicitSchedule)) {
+                if (!userOverrodeKind) isReminderMode = false;
+                if (!userOverrodeDate) selectedDate = "";
+                if (!userOverrodeTime) selectedTime = "09:00";
+            } else if ("reminder".equals(parsed.explicitSchedule)) {
+                if (!userOverrodeKind) isReminderMode = true;
+                if (!userOverrodeDate) {
+                    selectedDate = parsed.reminderDate != null ? parsed.reminderDate : todayStr();
+                }
+                if (!userOverrodeTime) {
+                    selectedTime = parsed.reminderTime != null ? parsed.reminderTime : "09:00";
+                }
+            } else if ("deadline".equals(parsed.explicitSchedule)) {
+                if (!userOverrodeKind) isReminderMode = false;
+                if (!userOverrodeDate) {
+                    selectedDate = parsed.dueDate != null ? parsed.dueDate : todayStr();
+                }
+                if (!userOverrodeTime) {
+                    selectedTime = parsed.dueTime != null ? parsed.dueTime : "09:00";
+                }
             } else {
-                out.priority = "medium";
-            }
-            working = working.substring(0, prioMatcher.start()) + " " + working.substring(prioMatcher.end());
-        }
-
-        // 2. Hash tokens (#category or #tag)
-        List<String> cats = snapshot != null ? snapshot.categories : new ArrayList<>();
-        Pattern hashPattern = Pattern.compile("(?:^|\\s)#([^\\s#]+)(?=\\s|$)");
-        Matcher hashMatcher = hashPattern.matcher(working);
-        StringBuffer sb = new StringBuffer();
-        boolean matchedCatViaHash = false;
-        while (hashMatcher.find()) {
-            String body = hashMatcher.group(1);
-            String part1 = body.contains("/") ? body.substring(0, body.indexOf('/')) : body;
-            String foundCat = null;
-            for (String c : cats) {
-                if (c != null && c.equalsIgnoreCase(part1)) {
-                    foundCat = c;
-                    break;
-                }
-            }
-            if (foundCat != null && !matchedCatViaHash) {
-                out.category = foundCat;
-                matchedCatViaHash = true;
-            } else {
-                String cleanTag = body.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
-                if (!cleanTag.isEmpty() && !out.tags.contains(cleanTag)) {
-                    out.tags.add(cleanTag);
-                }
-            }
-            hashMatcher.appendReplacement(sb, " ");
-        }
-        hashMatcher.appendTail(sb);
-        working = sb.toString();
-
-        // 3. Bare category keyword match (keep natural wording in title)
-        if (!matchedCatViaHash && !cats.isEmpty()) {
-            String lower = working.toLowerCase(Locale.ROOT);
-            String bestCat = null;
-            for (String c : cats) {
-                if (c != null && !c.trim().isEmpty()) {
-                    Pattern catRx = Pattern.compile(
-                        "(^|[\\s,.;:!?(\\[\\\"'])" + Pattern.quote(c.toLowerCase(Locale.ROOT)) + "(?=$|[\\s,.;:!?\\)\\\"'])"
-                    );
-                    if (catRx.matcher(lower).find()) {
-                        if (bestCat == null || c.length() > bestCat.length()) {
-                            bestCat = c;
-                        }
-                    }
-                }
-            }
-            if (bestCat != null) {
-                out.category = bestCat;
+                if (!userOverrodeKind) isReminderMode = false;
+                if (!userOverrodeDate) selectedDate = defaultFocusDate;
+                if (!userOverrodeTime) selectedTime = "09:00";
             }
         }
 
-        // 4. Relative day hints if user didn't pick date chip
-        if (selectedDate == null || selectedDate.isEmpty()) {
-            Pattern todayRx = Pattern.compile("(?:^|\\s)(hari\\s+ini|today)(?=\\s|$)", Pattern.CASE_INSENSITIVE);
-            Pattern tomorrowRx = Pattern.compile("(?:^|\\s)(besok|tomorrow)(?=\\s|$)", Pattern.CASE_INSENSITIVE);
-            Matcher tm = todayRx.matcher(working);
-            if (tm.find()) {
-                out.detectedDate = todayStr();
-                working = working.substring(0, tm.start()) + " " + working.substring(tm.end());
-            } else {
-                Matcher bm = tomorrowRx.matcher(working);
-                if (bm.find()) {
-                    out.detectedDate = tomorrowStr();
-                    working = working.substring(0, bm.start()) + " " + working.substring(bm.end());
-                }
-            }
-        }
+        boolean hasSchedule = selectedDate != null && !selectedDate.trim().isEmpty();
+        boolean hasDl = hasSchedule && !isReminderMode;
+        boolean hasRem = hasSchedule && isReminderMode;
+        String safeTime = (selectedTime != null && !selectedTime.trim().isEmpty()) ? selectedTime.trim() : "09:00";
 
-        // 5. Explicit HH:MM time hint if user didn't pick time explicitly
-        if (!hasExplicitTime) {
-            Pattern timeRx = Pattern.compile("(?:^|\\s)(?:jam\\s+|pukul\\s+)?([01]?\\d|2[0-3])[:.]([0-5]\\d)(?=\\s|$)", Pattern.CASE_INSENSITIVE);
-            Matcher tMatcher = timeRx.matcher(working);
-            if (tMatcher.find()) {
-                int hh = Integer.parseInt(tMatcher.group(1));
-                int mm = Integer.parseInt(tMatcher.group(2));
-                out.detectedTime = String.format(Locale.US, "%02d:%02d", hh, mm);
-                working = working.substring(0, tMatcher.start()) + " " + working.substring(tMatcher.end());
-            }
-        }
-
-        String cleanedTitle = working.replaceAll("\\s+", " ").trim();
-        out.title = cleanedTitle.isEmpty() ? rawText.trim() : cleanedTitle;
+        ResolvedQuickTask out = new ResolvedQuickTask();
+        out.title = (parsed.title != null && !parsed.title.isEmpty()) ? parsed.title : rawInput.trim();
+        out.category = (parsed.category != null && !parsed.category.isEmpty()) ? parsed.category : defaultCategory;
+        out.subcategory = parsed.subcategory != null ? parsed.subcategory : "";
+        out.priority = (parsed.priority != null && !parsed.priority.isEmpty()) ? parsed.priority : "medium";
+        out.recurrence = (hasSchedule && parsed.recurrence != null && !parsed.recurrence.isEmpty())
+            ? parsed.recurrence
+            : "none";
+        out.hasDeadline = hasDl;
+        out.dueDate = hasDl ? selectedDate : null;
+        out.dueTime = hasDl ? safeTime : null;
+        out.hasReminder = hasRem;
+        out.reminderDate = hasRem ? selectedDate : null;
+        out.reminderTime = hasRem ? safeTime : null;
+        out.tags = parsed.tags;
         return out;
+    }
+
+    private void appendColored(SpannableStringBuilder ssb, String text, int color, boolean bold) {
+        int start = ssb.length();
+        ssb.append(text);
+        int end = ssb.length();
+        ssb.setSpan(new ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (bold) {
+            ssb.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+    }
+
+    private void updateLivePreview() {
+        if (editTitle == null || parsePreviewBox == null || parsePreviewText == null) return;
+        String rawInput = editTitle.getText() != null ? editTitle.getText().toString() : "";
+        boolean hasText = !rawInput.trim().isEmpty();
+        if (!hasText && !userOverrodeDate && !userOverrodeKind && !userOverrodeTime) {
+            parsePreviewBox.setVisibility(View.GONE);
+            return;
+        }
+
+        ResolvedQuickTask resolved = resolveCurrentInput(rawInput, false);
+        parsePreviewBox.setVisibility(View.VISIBLE);
+
+        int indigoColor = Color.parseColor(isDark ? "#A5B4FC" : "#4338CA");
+        int tealColor = Color.parseColor(isDark ? "#5EEAD4" : "#0F766E");
+        int titleColor = Color.parseColor(isDark ? "#F8FAFC" : "#0F172A");
+        int mutedColor = Color.parseColor(isDark ? "#94A3B8" : "#64748B");
+        int catColor = Color.parseColor(isDark ? "#E2E8F0" : "#334155");
+        int recColor = Color.parseColor(isDark ? "#7DD3FC" : "#0369A1");
+        int tagColor = Color.parseColor(isDark ? "#6EE7B7" : "#047857");
+
+        int prioColor;
+        if ("critical".equals(resolved.priority)) {
+            prioColor = Color.parseColor(isDark ? "#FDA4AF" : "#BE123C");
+        } else if ("high".equals(resolved.priority)) {
+            prioColor = Color.parseColor(isDark ? "#FDBA74" : "#C2410C");
+        } else if ("low".equals(resolved.priority)) {
+            prioColor = mutedColor;
+        } else {
+            prioColor = Color.parseColor(isDark ? "#93C5FD" : "#1D4ED8");
+        }
+
+        SpannableStringBuilder ssb = new SpannableStringBuilder();
+        appendColored(ssb, "✨ Hasil: ", indigoColor, true);
+        String previewTitle = (resolved.title != null && !resolved.title.isEmpty()) ? resolved.title : "Tugas Baru";
+        appendColored(ssb, "“" + previewTitle + "”", titleColor, true);
+        appendColored(ssb, " · ", mutedColor, false);
+
+        if (resolved.hasDeadline && resolved.dueDate != null) {
+            appendColored(
+                ssb,
+                "Deadline: " + QuickTaskParser.formatDisplayDateId(resolved.dueDate, resolved.dueTime),
+                indigoColor,
+                true
+            );
+        } else if (resolved.hasReminder && resolved.reminderDate != null) {
+            appendColored(
+                ssb,
+                "Reminder: " + QuickTaskParser.formatDisplayDateId(resolved.reminderDate, resolved.reminderTime),
+                tealColor,
+                true
+            );
+        } else {
+            appendColored(ssb, "Tanpa Deadline", mutedColor, false);
+        }
+
+        appendColored(ssb, " · ", mutedColor, false);
+        String catText = resolved.category
+            + (resolved.subcategory != null && !resolved.subcategory.isEmpty() ? (" / " + resolved.subcategory) : "");
+        appendColored(ssb, catText, catColor, true);
+
+        appendColored(ssb, " · ", mutedColor, false);
+        appendColored(ssb, QuickTaskParser.getPriorityLabel(resolved.priority), prioColor, true);
+
+        String recLabel = QuickTaskParser.getRecurrenceLabel(resolved.recurrence);
+        if (!recLabel.isEmpty()) {
+            appendColored(ssb, " · " + recLabel, recColor, true);
+        }
+
+        if (resolved.tags != null && !resolved.tags.isEmpty()) {
+            for (String tg : resolved.tags) {
+                appendColored(ssb, " #" + tg, tagColor, true);
+            }
+        }
+
+        parsePreviewText.setText(ssb);
     }
 
     private void refreshScheduleChips() {
@@ -255,7 +302,9 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         LinearLayout root = findViewById(R.id.qa_dialog_root);
         TextView dialogTitle = findViewById(R.id.qa_dialog_title);
         TextView btnClose = findViewById(R.id.qa_btn_close);
-        EditText editTitle = findViewById(R.id.qa_edit_title);
+        editTitle = findViewById(R.id.qa_edit_title);
+        parsePreviewBox = findViewById(R.id.qa_parse_preview_box);
+        parsePreviewText = findViewById(R.id.qa_parse_preview_text);
         TextView labelSchedule = findViewById(R.id.qa_label_schedule);
 
         chipNone = findViewById(R.id.qa_sched_none);
@@ -285,6 +334,13 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         editTitle.setHintTextColor(Color.parseColor(isDark ? "#64748B" : "#94A3B8"));
         labelSchedule.setTextColor(subColor);
 
+        float density = getResources().getDisplayMetrics().density;
+        GradientDrawable previewBg = new GradientDrawable();
+        previewBg.setCornerRadius(10f * density);
+        previewBg.setColor(Color.parseColor(isDark ? "#1E1B4B" : "#EEF2FF"));
+        previewBg.setStroke(Math.max(1, Math.round(density)), Color.parseColor(isDark ? "#3730A3" : "#C7D2FE"));
+        parsePreviewBox.setBackground(previewBg);
+
         btnCancel.setBackgroundResource(subtleBgRes);
         btnCancel.setTextColor(subColor);
 
@@ -298,23 +354,46 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
             }
             String filterMode = WidgetPrefs.getFilterMode(this, appWidgetId);
             if (WidgetPrefs.FILTER_FOCUS.equals(filterMode)) {
-                selectedDate = todayStr();
+                defaultFocusDate = todayStr();
+                selectedDate = defaultFocusDate;
             }
         }
 
         refreshScheduleChips();
+        updateLivePreview();
+
+        editTitle.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                resolveCurrentInput(s != null ? s.toString() : "", true);
+                refreshScheduleChips();
+                updateLivePreview();
+            }
+        });
 
         chipNone.setOnClickListener((v) -> {
+            userOverrodeDate = true;
             selectedDate = "";
             refreshScheduleChips();
+            updateLivePreview();
         });
         chipToday.setOnClickListener((v) -> {
+            userOverrodeDate = true;
             selectedDate = todayStr();
             refreshScheduleChips();
+            updateLivePreview();
         });
         chipTomorrow.setOnClickListener((v) -> {
+            userOverrodeDate = true;
             selectedDate = tomorrowStr();
             refreshScheduleChips();
+            updateLivePreview();
         });
         chipPick.setOnClickListener((v) -> {
             Calendar cal = Calendar.getInstance();
@@ -327,8 +406,10 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
             DatePickerDialog dp = new DatePickerDialog(
                 this,
                 (view, year, month, dayOfMonth) -> {
+                    userOverrodeDate = true;
                     selectedDate = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, dayOfMonth);
                     refreshScheduleChips();
+                    updateLivePreview();
                 },
                 cal.get(Calendar.YEAR),
                 cal.get(Calendar.MONTH),
@@ -338,12 +419,19 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         });
 
         btnKindDeadline.setOnClickListener((v) -> {
+            userOverrodeKind = true;
             isReminderMode = false;
             refreshScheduleChips();
+            updateLivePreview();
         });
         btnKindReminder.setOnClickListener((v) -> {
+            userOverrodeKind = true;
             isReminderMode = true;
+            if (selectedDate == null || selectedDate.isEmpty()) {
+                selectedDate = todayStr();
+            }
             refreshScheduleChips();
+            updateLivePreview();
         });
         btnTime.setOnClickListener((v) -> {
             int hour = 9;
@@ -358,12 +446,13 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
             TimePickerDialog tp = new TimePickerDialog(
                 this,
                 (view, h, m) -> {
+                    userOverrodeTime = true;
                     selectedTime = String.format(Locale.US, "%02d:%02d", h, m);
-                    hasExplicitTime = true;
                     if (selectedDate == null || selectedDate.isEmpty()) {
                         selectedDate = todayStr();
                     }
                     refreshScheduleChips();
+                    updateLivePreview();
                 },
                 hour,
                 min,
@@ -384,18 +473,12 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
                 return;
             }
 
-            QuickParsedMeta parsed = parseQuickText(rawInput);
-            String finalDate = (selectedDate != null && !selectedDate.isEmpty())
-                ? selectedDate
-                : (parsed.detectedDate != null ? parsed.detectedDate : "");
-            String finalTime = hasExplicitTime
-                ? selectedTime
-                : (parsed.detectedTime != null ? parsed.detectedTime : selectedTime);
-            boolean hasSchedule = !finalDate.isEmpty();
-            boolean hasDl = hasSchedule && !isReminderMode;
-            boolean hasRem = hasSchedule && isReminderMode;
+            ResolvedQuickTask resolved = resolveCurrentInput(rawInput, true);
+            String finalDate = resolved.hasDeadline ? resolved.dueDate : (resolved.hasReminder ? resolved.reminderDate : "");
+            String finalTime = resolved.hasDeadline ? resolved.dueTime : (resolved.hasReminder ? resolved.reminderTime : null);
+            boolean hasSchedule = finalDate != null && !finalDate.isEmpty();
 
-            String catName = parsed.category != null && !parsed.category.isEmpty() ? parsed.category : "Umum";
+            String catName = resolved.category != null && !resolved.category.isEmpty() ? resolved.category : "Umum";
             String catColor = snapshot != null ? snapshot.getCategoryColorHex(catName) : "#64748B";
             String nowIso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(new Date());
             String taskId = "wqt_" + System.currentTimeMillis();
@@ -403,37 +486,39 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
             try {
                 JSONObject pendingObj = new JSONObject();
                 pendingObj.put("id", taskId);
-                pendingObj.put("title", parsed.title);
+                pendingObj.put("title", resolved.title);
                 pendingObj.put("category", catName);
-                pendingObj.put("priority", parsed.priority);
-                pendingObj.put("hasDeadline", hasDl);
-                pendingObj.put("dueDate", hasDl ? finalDate : JSONObject.NULL);
-                pendingObj.put("dueTime", hasDl ? finalTime : JSONObject.NULL);
-                pendingObj.put("hasReminder", hasRem);
-                pendingObj.put("reminderDate", hasRem ? finalDate : JSONObject.NULL);
-                pendingObj.put("reminderTime", hasRem ? finalTime : JSONObject.NULL);
-                pendingObj.put("tags", new JSONArray(parsed.tags));
+                pendingObj.put("subcategory", resolved.subcategory != null ? resolved.subcategory : "");
+                pendingObj.put("priority", resolved.priority);
+                pendingObj.put("hasDeadline", resolved.hasDeadline);
+                pendingObj.put("dueDate", resolved.hasDeadline ? resolved.dueDate : JSONObject.NULL);
+                pendingObj.put("dueTime", resolved.hasDeadline ? resolved.dueTime : JSONObject.NULL);
+                pendingObj.put("hasReminder", resolved.hasReminder);
+                pendingObj.put("reminderDate", resolved.hasReminder ? resolved.reminderDate : JSONObject.NULL);
+                pendingObj.put("reminderTime", resolved.hasReminder ? resolved.reminderTime : JSONObject.NULL);
+                pendingObj.put("recurrence", resolved.recurrence != null ? resolved.recurrence : "none");
+                pendingObj.put("tags", new JSONArray(resolved.tags));
                 pendingObj.put("rawText", rawInput);
                 pendingObj.put("createdAt", nowIso);
 
                 JSONObject snapRowObj = new JSONObject();
                 snapRowObj.put("id", taskId);
-                snapRowObj.put("title", parsed.title);
+                snapRowObj.put("title", resolved.title);
                 snapRowObj.put("description", "");
                 snapRowObj.put("category", catName);
                 snapRowObj.put("categoryColor", catColor);
-                snapRowObj.put("subcategory", "");
-                snapRowObj.put("priority", parsed.priority);
+                snapRowObj.put("subcategory", resolved.subcategory != null ? resolved.subcategory : "");
+                snapRowObj.put("priority", resolved.priority);
                 snapRowObj.put("scheduleDate", hasSchedule ? finalDate : JSONObject.NULL);
-                snapRowObj.put("scheduleTime", hasSchedule ? finalTime : JSONObject.NULL);
+                snapRowObj.put("scheduleTime", hasSchedule && finalTime != null ? finalTime : JSONObject.NULL);
                 snapRowObj.put("isOverdue", false);
-                snapRowObj.put("hasDeadline", hasDl);
-                snapRowObj.put("hasReminder", hasRem);
+                snapRowObj.put("hasDeadline", resolved.hasDeadline);
+                snapRowObj.put("hasReminder", resolved.hasReminder);
                 snapRowObj.put("createdAt", nowIso);
 
                 boolean addToTodayFocus = hasSchedule && todayStr().equals(finalDate);
                 WidgetPrefs.appendPendingWidgetTask(this, pendingObj, snapRowObj, addToTodayFocus);
-                WidgetCloudSyncHelper.syncPendingAsync(getApplicationContext());
+                WidgetCloudSyncHelper.syncAndPullAsync(getApplicationContext(), true);
             } catch (Exception ignored) {}
 
             finishAndStayHome();

@@ -16,6 +16,7 @@ public class WidgetSnapshotData {
     public final int activeCount;
     public final List<String> categories;
     public final Map<String, String> categoryColors;
+    public final Map<String, List<String>> categorySubcategories;
     public final List<WidgetTaskRow> topTasks;
     public final List<WidgetTaskRow> activeTasks;
 
@@ -30,6 +31,32 @@ public class WidgetSnapshotData {
         List<WidgetTaskRow> topTasks,
         List<WidgetTaskRow> activeTasks
     ) {
+        this(
+            todayStr,
+            todayActiveCount,
+            overdueCount,
+            inboxPendingCount,
+            activeCount,
+            categories,
+            categoryColors,
+            new LinkedHashMap<String, List<String>>(),
+            topTasks,
+            activeTasks
+        );
+    }
+
+    public WidgetSnapshotData(
+        String todayStr,
+        int todayActiveCount,
+        int overdueCount,
+        int inboxPendingCount,
+        int activeCount,
+        List<String> categories,
+        Map<String, String> categoryColors,
+        Map<String, List<String>> categorySubcategories,
+        List<WidgetTaskRow> topTasks,
+        List<WidgetTaskRow> activeTasks
+    ) {
         this.todayStr = todayStr != null ? todayStr : "";
         this.todayActiveCount = todayActiveCount;
         this.overdueCount = overdueCount;
@@ -37,8 +64,21 @@ public class WidgetSnapshotData {
         this.activeCount = activeCount;
         this.categories = categories != null ? categories : new ArrayList<>();
         this.categoryColors = categoryColors != null ? categoryColors : new LinkedHashMap<>();
+        this.categorySubcategories = categorySubcategories != null ? categorySubcategories : new LinkedHashMap<>();
         this.topTasks = topTasks;
         this.activeTasks = activeTasks;
+    }
+
+    public List<String> getSubcategories(String catName) {
+        if (catName == null || catName.trim().isEmpty()) return new ArrayList<>();
+        List<String> direct = categorySubcategories.get(catName);
+        if (direct != null) return direct;
+        for (Map.Entry<String, List<String>> entry : categorySubcategories.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(catName)) {
+                return entry.getValue();
+            }
+        }
+        return new ArrayList<>();
     }
 
     public String getCategoryColorHex(String catName) {
@@ -62,6 +102,7 @@ public class WidgetSnapshotData {
             0,
             new ArrayList<>(),
             new LinkedHashMap<>(),
+            new LinkedHashMap<String, List<String>>(),
             new ArrayList<>(),
             new ArrayList<>()
         );
@@ -102,6 +143,28 @@ public class WidgetSnapshotData {
                 }
             }
 
+            Map<String, List<String>> catSubs = new LinkedHashMap<>();
+            JSONObject subObj = obj.optJSONObject("categorySubcategories");
+            if (subObj != null) {
+                Iterator<String> keys = subObj.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    JSONArray sArr = subObj.optJSONArray(key);
+                    if (!key.isEmpty() && sArr != null) {
+                        List<String> sList = new ArrayList<>();
+                        for (int j = 0; j < sArr.length(); j++) {
+                            String subName = sArr.optString(j, "").trim();
+                            if (!subName.isEmpty()) {
+                                sList.add(subName);
+                            }
+                        }
+                        if (!sList.isEmpty()) {
+                            catSubs.put(key, sList);
+                        }
+                    }
+                }
+            }
+
             List<WidgetTaskRow> top = parseRows(obj.optJSONArray("topTasks"), catColors);
             List<WidgetTaskRow> active = parseRows(obj.optJSONArray("activeTasks"), catColors);
             if (active.isEmpty() && !top.isEmpty()) {
@@ -116,6 +179,7 @@ public class WidgetSnapshotData {
                 activeCount,
                 cats,
                 catColors,
+                catSubs,
                 top,
                 active
             );

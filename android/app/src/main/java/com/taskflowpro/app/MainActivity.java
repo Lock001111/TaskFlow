@@ -8,6 +8,7 @@ import android.webkit.JavascriptInterface;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginHandle;
+import com.taskflowpro.app.widget.WidgetCloudSyncHelper;
 import com.taskflowpro.app.widget.WidgetPrefs;
 import ee.forgr.capacitor.social.login.GoogleProvider;
 import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
@@ -44,6 +45,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         if (getBridge() != null && getBridge().getWebView() != null) {
             getBridge().getWebView().addJavascriptInterface(new WidgetJsBridge(this), "AndroidBridge");
         }
+        WidgetCloudSyncHelper.ensurePeriodicSyncScheduled(this);
         handleShareIntent(getIntent());
     }
 
@@ -51,6 +53,12 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     public void onResume() {
         super.onResume();
         WidgetPrefs.broadcastUpdateAllWidgets(this);
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        WidgetCloudSyncHelper.syncAndPullAsync(this, false);
     }
 
     @Override

@@ -15,21 +15,89 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class WidgetCloudSyncHelper {
-    private static final int SYNC_JOB_ID = 74001;
+    public static final int SYNC_JOB_ID = 74001;
+    public static final int PERIODIC_SYNC_JOB_ID = 74002;
+    private static final long PULL_COOLDOWN_MS = 10_000L;
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+    private static volatile long lastPullAtMs = 0L;
 
     private WidgetCloudSyncHelper() {}
 
     public static void syncPendingAsync(final Context context) {
+        syncAndPullAsync(context, true);
+    }
+
+    public static void syncAndPullAsync(final Context context, final boolean forcePull) {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext();
-        scheduleFallbackJob(appCtx);
-        EXECUTOR.execute(() -> syncPendingNow(appCtx));
+        ensurePeriodicSyncScheduled(appCtx);
+        if (WidgetPrefs.hasPendingCloudSync(appCtx)) {
+            scheduleFallbackJob(appCtx);
+        }
+        EXECUTOR.execute(() -> {
+            boolean pushOk = syncPendingNow(appCtx);
+            long now = System.currentTimeMillis();
+            if (forcePull || (now - lastPullAtMs >= PULL_COOLDOWN_MS)) {
+                boolean pullOk = pullSnapshotFromFirestore(appCtx);
+                if (pullOk) {
+                    lastPullAtMs = System.currentTimeMillis();
+                }
+            }
+            if (pushOk && !WidgetPrefs.hasPendingCloudSync(appCtx)) {
+                cancelFallbackJob(appCtx);
+            }
+        });
+    }
+
+    public static synchronized boolean syncAndPullNow(Context context) {
+        if (context == null) return true;
+        Context appCtx = context.getApplicationContext();
+        boolean pushOk = syncPendingNow(appCtx);
+        boolean pullOk = pullSnapshotFromFirestore(appCtx);
+        if (pullOk) {
+            lastPullAtMs = System.currentTimeMillis();
+        }
+        return pushOk && pullOk;
+    }
+
+    public static void ensurePeriodicSyncScheduled(Context context) {
+        if (context == null) return;
+        try {
+            JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (scheduler == null) return;
+            List<JobInfo> jobs = scheduler.getAllPendingJobs();
+            if (jobs != null) {
+                for (JobInfo j : jobs) {
+                    if (j.getId() == PERIODIC_SYNC_JOB_ID) {
+                        return;
+                    }
+                }
+            }
+            ComponentName serviceComponent = new ComponentName(context, WidgetSyncJobService.class);
+            JobInfo.Builder builder = new JobInfo.Builder(PERIODIC_SYNC_JOB_ID, serviceComponent)
+                .setPeriodic(15L * 60L * 1000L)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPersisted(true);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setRequiresBatteryNotLow(false);
+            }
+            scheduler.schedule(builder.build());
+        } catch (Exception ignored) {}
     }
 
     public static void scheduleFallbackJob(Context context) {
@@ -58,19 +126,11 @@ public final class WidgetCloudSyncHelper {
         } catch (Exception ignored) {}
     }
 
-    public static synchronized boolean syncPendingNow(Context context) {
-        if (context == null) return true;
-        List<JSONObject> pending = WidgetPrefs.getPendingCloudSyncTasks(context);
-        if (pending.isEmpty()) {
-            cancelFallbackJob(context);
-            return true;
-        }
-
+    private static JSONObject ensureValidAuth(Context context) {
         String authRaw = WidgetPrefs.getCloudAuthJson(context);
         if (authRaw == null || authRaw.trim().isEmpty()) {
-            return false;
+            return null;
         }
-
         try {
             JSONObject auth = new JSONObject(authRaw);
             String uid = auth.optString("uid", "").trim();
@@ -79,32 +139,77 @@ public final class WidgetCloudSyncHelper {
             String projectId = auth.optString("projectId", "").trim();
             String databaseId = auth.optString("databaseId", "(default)").trim();
             if (databaseId.isEmpty()) databaseId = "(default)";
+            auth.put("databaseId", databaseId);
 
             if (uid.isEmpty() || apiKey.isEmpty() || projectId.isEmpty()) {
-                return false;
+                return null;
             }
 
             String idToken = auth.optString("idToken", "").trim();
             long expiresAt = auth.optLong("expiresAt", 0L);
             if (idToken.isEmpty() || System.currentTimeMillis() + 60_000L >= expiresAt) {
                 if (refreshToken.isEmpty()) {
-                    return false;
+                    return null;
                 }
                 JSONObject refreshed = exchangeRefreshToken(apiKey, refreshToken);
                 if (refreshed == null) {
-                    return false;
+                    return null;
                 }
                 idToken = refreshed.optString("id_token", "");
                 String nextRefresh = refreshed.optString("refresh_token", refreshToken);
                 long expiresInSec = Long.parseLong(refreshed.optString("expires_in", "3600"));
                 if (idToken.isEmpty()) {
-                    return false;
+                    return null;
                 }
                 auth.put("idToken", idToken);
                 auth.put("refreshToken", nextRefresh);
                 auth.put("expiresAt", System.currentTimeMillis() + (expiresInSec * 1000L));
                 WidgetPrefs.saveCloudAuthJson(context, auth.toString());
             }
+            return auth;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String refreshAndUpdateAuth(Context context, JSONObject auth) {
+        try {
+            String apiKey = auth.optString("apiKey", "").trim();
+            String refreshToken = auth.optString("refreshToken", "").trim();
+            if (apiKey.isEmpty() || refreshToken.isEmpty()) return null;
+            JSONObject refreshed = exchangeRefreshToken(apiKey, refreshToken);
+            if (refreshed == null) return null;
+            String idToken = refreshed.optString("id_token", "");
+            if (idToken.isEmpty()) return null;
+            long expiresInSec = Long.parseLong(refreshed.optString("expires_in", "3600"));
+            auth.put("idToken", idToken);
+            auth.put("refreshToken", refreshed.optString("refresh_token", refreshToken));
+            auth.put("expiresAt", System.currentTimeMillis() + (expiresInSec * 1000L));
+            WidgetPrefs.saveCloudAuthJson(context, auth.toString());
+            return idToken;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public static synchronized boolean syncPendingNow(Context context) {
+        if (context == null) return true;
+        List<JSONObject> pending = WidgetPrefs.getPendingCloudSyncTasks(context);
+        if (pending.isEmpty()) {
+            cancelFallbackJob(context);
+            return true;
+        }
+
+        JSONObject auth = ensureValidAuth(context);
+        if (auth == null) {
+            return false;
+        }
+
+        try {
+            String uid = auth.optString("uid", "").trim();
+            String projectId = auth.optString("projectId", "").trim();
+            String databaseId = auth.optString("databaseId", "(default)").trim();
+            String idToken = auth.optString("idToken", "").trim();
 
             boolean allOk = true;
             for (JSONObject task : pending) {
@@ -112,15 +217,10 @@ public final class WidgetCloudSyncHelper {
                 if (taskId.isEmpty()) continue;
 
                 int status = commitTaskToFirestore(projectId, databaseId, uid, taskId, idToken, task);
-                if (status == 401 && !refreshToken.isEmpty()) {
-                    JSONObject refreshed = exchangeRefreshToken(apiKey, refreshToken);
-                    if (refreshed != null && !refreshed.optString("id_token", "").isEmpty()) {
-                        idToken = refreshed.optString("id_token", "");
-                        long expiresInSec = Long.parseLong(refreshed.optString("expires_in", "3600"));
-                        auth.put("idToken", idToken);
-                        auth.put("refreshToken", refreshed.optString("refresh_token", refreshToken));
-                        auth.put("expiresAt", System.currentTimeMillis() + (expiresInSec * 1000L));
-                        WidgetPrefs.saveCloudAuthJson(context, auth.toString());
+                if (status == 401) {
+                    String nextToken = refreshAndUpdateAuth(context, auth);
+                    if (nextToken != null) {
+                        idToken = nextToken;
                         status = commitTaskToFirestore(projectId, databaseId, uid, taskId, idToken, task);
                     }
                 }
@@ -139,6 +239,418 @@ public final class WidgetCloudSyncHelper {
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    public static synchronized boolean pullSnapshotFromFirestore(Context context) {
+        if (context == null) return false;
+        JSONObject auth = ensureValidAuth(context);
+        if (auth == null) return false;
+
+        try {
+            String uid = auth.optString("uid", "").trim();
+            String projectId = auth.optString("projectId", "").trim();
+            String databaseId = auth.optString("databaseId", "(default)").trim();
+            String idToken = auth.optString("idToken", "").trim();
+
+            // 1. Fetch workspace categories (optional, graceful fallback to local snapshot)
+            HttpResult wsRes = fetchWorkspaceDoc(projectId, databaseId, uid, idToken);
+            if (wsRes.code == 401) {
+                String nextToken = refreshAndUpdateAuth(context, auth);
+                if (nextToken != null) {
+                    idToken = nextToken;
+                    wsRes = fetchWorkspaceDoc(projectId, databaseId, uid, idToken);
+                }
+            }
+
+            // 2. Run query on users/{uid}/tasks where ownerId == uid
+            HttpResult tasksRes = queryActiveUserTasks(projectId, databaseId, uid, idToken);
+            if (tasksRes.code == 401) {
+                String nextToken = refreshAndUpdateAuth(context, auth);
+                if (nextToken != null) {
+                    idToken = nextToken;
+                    tasksRes = queryActiveUserTasks(projectId, databaseId, uid, idToken);
+                }
+            }
+            if (tasksRes.code < 200 || tasksRes.code >= 300 || tasksRes.body == null) {
+                return false;
+            }
+
+            // Parse categories
+            List<String> categories = new ArrayList<>();
+            Map<String, String> categoryColors = new LinkedHashMap<>();
+            Map<String, List<String>> categorySubcategories = new LinkedHashMap<>();
+
+            if (wsRes.code >= 200 && wsRes.code < 300 && wsRes.body != null) {
+                parseWorkspaceCategories(wsRes.body, categories, categoryColors, categorySubcategories);
+            }
+            if (categories.isEmpty()) {
+                WidgetSnapshotData prev = WidgetPrefs.loadSnapshot(context);
+                if (prev != null && !prev.categories.isEmpty()) {
+                    categories.addAll(prev.categories);
+                    categoryColors.putAll(prev.categoryColors);
+                    categorySubcategories.putAll(prev.categorySubcategories);
+                } else {
+                    categories.addAll(Arrays.asList("Umum", "Pekerjaan", "Pribadi", "Belanja", "Kesehatan", "Keuangan"));
+                }
+            }
+
+            // Parse tasks
+            JSONArray runQueryArr = new JSONArray(tasksRes.body);
+            String todayStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+            long nowMs = System.currentTimeMillis();
+
+            List<ParsedCloudTask> activeList = new ArrayList<>();
+            int overdueCount = 0;
+            int todayActiveCount = 0;
+            int inboxPendingCount = 0;
+
+            for (int i = 0; i < runQueryArr.length(); i++) {
+                JSONObject entry = runQueryArr.optJSONObject(i);
+                if (entry == null) continue;
+                JSONObject docObj = entry.optJSONObject("document");
+                if (docObj == null) continue;
+                JSONObject fields = docObj.optJSONObject("fields");
+                if (fields == null) continue;
+
+                String status = readString(fields, "status", "active");
+                if (!"active".equals(status)) continue;
+
+                String docName = docObj.optString("name", "");
+                String fallbackId = docName.contains("/") ? docName.substring(docName.lastIndexOf('/') + 1) : "";
+                String id = readString(fields, "id", fallbackId);
+                if (id.isEmpty()) continue;
+
+                String title = readString(fields, "title", "Tanpa Judul");
+                String desc = readString(fields, "description", "").replaceAll("\\s+", " ").trim();
+                if (desc.length() > 140) desc = desc.substring(0, 140);
+                String cat = readString(fields, "category", "Umum");
+                String sub = readString(fields, "subcategory", "");
+                String prio = readString(fields, "priority", "medium");
+                if (!"low".equals(prio) && !"high".equals(prio) && !"critical".equals(prio)) prio = "medium";
+
+                String dueDate = readNullableString(fields, "dueDate");
+                String dueTime = readNullableString(fields, "dueTime");
+                boolean hasDl = readBool(fields, "hasDeadline", false) && isValidDateStr(dueDate);
+
+                String remDate = readNullableString(fields, "reminderDate");
+                String remTime = readNullableString(fields, "reminderTime");
+                boolean hasRem = !hasDl && readBool(fields, "hasReminder", false) && isValidDateStr(remDate);
+
+                boolean needsDetails = readBool(fields, "needsDetails", false);
+                String createdAt = readTimestampOrString(fields, "createdAt");
+
+                Long dueMs = hasDl ? parseLocalDateTimeMs(dueDate, dueTime) : null;
+                boolean isOverdue = hasDl && dueMs != null && dueMs < nowMs;
+                boolean isToday = (hasDl && todayStr.equals(dueDate)) || (hasRem && todayStr.equals(remDate));
+
+                if (isOverdue) overdueCount++;
+                if (isToday) todayActiveCount++;
+                if (needsDetails) inboxPendingCount++;
+
+                String catColor = resolveColor(categoryColors, cat);
+                String schedDate = hasDl ? dueDate : (hasRem ? remDate : null);
+                String schedTime = hasDl
+                    ? (dueTime != null && !dueTime.isEmpty() ? dueTime : "09:00")
+                    : (hasRem ? (remTime != null && !remTime.isEmpty() ? remTime : "09:00") : null);
+                Long effMs = hasDl ? dueMs : (hasRem ? parseLocalDateTimeMs(remDate, remTime) : null);
+
+                JSONObject row = new JSONObject();
+                row.put("id", id);
+                row.put("title", title);
+                row.put("description", desc);
+                row.put("category", cat);
+                row.put("categoryColor", catColor);
+                row.put("subcategory", sub);
+                row.put("priority", prio);
+                row.put("scheduleDate", schedDate != null ? schedDate : JSONObject.NULL);
+                row.put("scheduleTime", schedTime != null ? schedTime : JSONObject.NULL);
+                row.put("isOverdue", isOverdue);
+                row.put("hasDeadline", hasDl);
+                row.put("hasReminder", hasRem);
+                row.put("createdAt", createdAt);
+
+                activeList.add(new ParsedCloudTask(row, isOverdue, isToday, priorityRank(prio), effMs));
+            }
+
+            List<ParsedCloudTask> focusList = new ArrayList<>();
+            for (ParsedCloudTask t : activeList) {
+                if (t.isOverdue || t.isToday) {
+                    focusList.add(t);
+                }
+            }
+            Collections.sort(focusList, new Comparator<ParsedCloudTask>() {
+                @Override
+                public int compare(ParsedCloudTask a, ParsedCloudTask b) {
+                    if (a.isOverdue != b.isOverdue) return a.isOverdue ? -1 : 1;
+                    return Integer.compare(a.priorityRank, b.priorityRank);
+                }
+            });
+
+            Collections.sort(activeList, new Comparator<ParsedCloudTask>() {
+                @Override
+                public int compare(ParsedCloudTask a, ParsedCloudTask b) {
+                    if (a.isOverdue != b.isOverdue) return a.isOverdue ? -1 : 1;
+                    long aMs = a.scheduleMs != null ? a.scheduleMs : Long.MAX_VALUE;
+                    long bMs = b.scheduleMs != null ? b.scheduleMs : Long.MAX_VALUE;
+                    if (aMs != bMs) return Long.compare(aMs, bMs);
+                    return Integer.compare(a.priorityRank, b.priorityRank);
+                }
+            });
+
+            JSONArray topArr = new JSONArray();
+            for (ParsedCloudTask t : focusList) topArr.put(t.row);
+
+            JSONArray activeArr = new JSONArray();
+            for (ParsedCloudTask t : activeList) activeArr.put(t.row);
+
+            JSONObject catColorsJson = new JSONObject();
+            for (Map.Entry<String, String> e : categoryColors.entrySet()) {
+                catColorsJson.put(e.getKey(), e.getValue());
+            }
+
+            JSONObject catSubsJson = new JSONObject();
+            for (Map.Entry<String, List<String>> e : categorySubcategories.entrySet()) {
+                catSubsJson.put(e.getKey(), new JSONArray(e.getValue()));
+            }
+
+            JSONObject snap = new JSONObject();
+            snap.put("version", 1);
+            snap.put("generatedAt", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(new Date()));
+            snap.put("todayStr", todayStr);
+            snap.put("todayActiveCount", todayActiveCount);
+            snap.put("overdueCount", overdueCount);
+            snap.put("inboxPendingCount", inboxPendingCount);
+            snap.put("activeCount", activeList.size());
+            snap.put("categories", new JSONArray(categories));
+            snap.put("categoryColors", catColorsJson);
+            snap.put("categorySubcategories", catSubsJson);
+            snap.put("topTasks", topArr);
+            snap.put("activeTasks", activeArr);
+
+            WidgetPrefs.savePulledSnapshotJson(context, snap);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static class ParsedCloudTask {
+        final JSONObject row;
+        final boolean isOverdue;
+        final boolean isToday;
+        final int priorityRank;
+        final Long scheduleMs;
+
+        ParsedCloudTask(JSONObject row, boolean isOverdue, boolean isToday, int priorityRank, Long scheduleMs) {
+            this.row = row;
+            this.isOverdue = isOverdue;
+            this.isToday = isToday;
+            this.priorityRank = priorityRank;
+            this.scheduleMs = scheduleMs;
+        }
+    }
+
+    private static class HttpResult {
+        final int code;
+        final String body;
+
+        HttpResult(int code, String body) {
+            this.code = code;
+            this.body = body;
+        }
+    }
+
+    private static HttpResult fetchWorkspaceDoc(String projectId, String databaseId, String uid, String idToken) {
+        HttpURLConnection conn = null;
+        try {
+            String endpoint = "https://firestore.googleapis.com/v1/projects/"
+                + URLEncoder.encode(projectId, "UTF-8")
+                + "/databases/"
+                + URLEncoder.encode(databaseId, "UTF-8")
+                + "/documents/users/"
+                + URLEncoder.encode(uid, "UTF-8");
+            URL url = new URL(endpoint);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Authorization", "Bearer " + idToken);
+            int code = conn.getResponseCode();
+            String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            return new HttpResult(code, body);
+        } catch (Exception ignored) {
+            return new HttpResult(0, null);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static HttpResult queryActiveUserTasks(String projectId, String databaseId, String uid, String idToken) {
+        HttpURLConnection conn = null;
+        try {
+            String endpoint = "https://firestore.googleapis.com/v1/projects/"
+                + URLEncoder.encode(projectId, "UTF-8")
+                + "/databases/"
+                + URLEncoder.encode(databaseId, "UTF-8")
+                + "/documents/users/"
+                + URLEncoder.encode(uid, "UTF-8")
+                + ":runQuery";
+            URL url = new URL(endpoint);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(12000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization", "Bearer " + idToken);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+
+            JSONObject fieldRef = new JSONObject().put("fieldPath", "ownerId");
+            JSONObject fieldFilter = new JSONObject()
+                .put("field", fieldRef)
+                .put("op", "EQUAL")
+                .put("value", strVal(uid));
+            JSONObject where = new JSONObject().put("fieldFilter", fieldFilter);
+            JSONObject from = new JSONObject().put("collectionId", "tasks");
+            JSONObject sq = new JSONObject()
+                .put("from", new JSONArray().put(from))
+                .put("where", where)
+                .put("limit", 500);
+            JSONObject payload = new JSONObject().put("structuredQuery", sq);
+
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            return new HttpResult(code, body);
+        } catch (Exception ignored) {
+            return new HttpResult(0, null);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static void parseWorkspaceCategories(
+        String docJson,
+        List<String> outNames,
+        Map<String, String> outColors,
+        Map<String, List<String>> outSubs
+    ) {
+        try {
+            JSONObject doc = new JSONObject(docJson);
+            JSONObject fields = doc.optJSONObject("fields");
+            if (fields == null) return;
+            JSONObject catWrap = fields.optJSONObject("categories");
+            if (catWrap == null) return;
+            JSONObject arrVal = catWrap.optJSONObject("arrayValue");
+            if (arrVal == null) return;
+            JSONArray values = arrVal.optJSONArray("values");
+            if (values == null) return;
+
+            for (int i = 0; i < values.length(); i++) {
+                JSONObject item = values.optJSONObject(i);
+                if (item == null) continue;
+                JSONObject mapVal = item.optJSONObject("mapValue");
+                if (mapVal == null) continue;
+                JSONObject cFields = mapVal.optJSONObject("fields");
+                if (cFields == null) continue;
+
+                String name = readString(cFields, "name", "").trim();
+                if (name.isEmpty()) continue;
+                if (!outNames.contains(name)) outNames.add(name);
+
+                String color = readString(cFields, "color", "").trim();
+                if (!color.isEmpty()) outColors.put(name, color);
+
+                JSONObject subWrap = cFields.optJSONObject("subcategories");
+                if (subWrap != null) {
+                    JSONObject subArrVal = subWrap.optJSONObject("arrayValue");
+                    JSONArray subVals = subArrVal != null ? subArrVal.optJSONArray("values") : null;
+                    if (subVals != null) {
+                        List<String> subs = new ArrayList<>();
+                        for (int j = 0; j < subVals.length(); j++) {
+                            JSONObject sv = subVals.optJSONObject(j);
+                            if (sv != null) {
+                                String sName = sv.optString("stringValue", "").trim();
+                                if (!sName.isEmpty()) subs.add(sName);
+                            }
+                        }
+                        if (!subs.isEmpty()) {
+                            outSubs.put(name, subs);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static String readString(JSONObject fields, String key, String fallback) {
+        if (fields == null) return fallback;
+        JSONObject val = fields.optJSONObject(key);
+        if (val == null || val.has("nullValue")) return fallback;
+        if (val.has("stringValue")) return val.optString("stringValue", fallback);
+        return fallback;
+    }
+
+    private static String readNullableString(JSONObject fields, String key) {
+        if (fields == null) return null;
+        JSONObject val = fields.optJSONObject(key);
+        if (val == null || val.has("nullValue")) return null;
+        if (val.has("stringValue")) {
+            String s = val.optString("stringValue", "").trim();
+            return s.isEmpty() ? null : s;
+        }
+        return null;
+    }
+
+    private static boolean readBool(JSONObject fields, String key, boolean fallback) {
+        if (fields == null) return fallback;
+        JSONObject val = fields.optJSONObject(key);
+        if (val == null || val.has("nullValue")) return fallback;
+        if (val.has("booleanValue")) return val.optBoolean("booleanValue", fallback);
+        return fallback;
+    }
+
+    private static String readTimestampOrString(JSONObject fields, String key) {
+        if (fields == null) return "";
+        JSONObject val = fields.optJSONObject(key);
+        if (val == null || val.has("nullValue")) return "";
+        if (val.has("timestampValue")) return val.optString("timestampValue", "");
+        if (val.has("stringValue")) return val.optString("stringValue", "");
+        return "";
+    }
+
+    private static boolean isValidDateStr(String s) {
+        return s != null && s.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    }
+
+    private static Long parseLocalDateTimeMs(String dateStr, String timeStr) {
+        if (!isValidDateStr(dateStr)) return null;
+        String safeTime = (timeStr != null && timeStr.matches("^\\d{2}:\\d{2}$")) ? timeStr : "09:00";
+        try {
+            SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+            Date dt = fmt.parse(dateStr + " " + safeTime);
+            return dt != null ? dt.getTime() : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static int priorityRank(String priority) {
+        if ("critical".equals(priority)) return 0;
+        if ("high".equals(priority)) return 1;
+        if ("low".equals(priority)) return 3;
+        return 2;
+    }
+
+    private static String resolveColor(Map<String, String> colors, String catName) {
+        if (catName == null || catName.trim().isEmpty()) return "#64748B";
+        String direct = colors.get(catName);
+        if (direct != null && !direct.isEmpty()) return direct;
+        for (Map.Entry<String, String> e : colors.entrySet()) {
+            if (e.getKey().equalsIgnoreCase(catName)) return e.getValue();
+        }
+        return "#64748B";
     }
 
     private static JSONObject exchangeRefreshToken(String apiKey, String refreshToken) {
@@ -203,9 +715,21 @@ public final class WidgetCloudSyncHelper {
             if (category.isEmpty()) category = "Umum";
             if (category.length() > 80) category = category.substring(0, 80);
 
+            String subcategory = task.optString("subcategory", "").trim();
+            if (subcategory.length() > 80) subcategory = subcategory.substring(0, 80);
+
             String priority = task.optString("priority", "medium");
             if (!"low".equals(priority) && !"high".equals(priority) && !"critical".equals(priority)) {
                 priority = "medium";
+            }
+
+            String recurrence = task.optString("recurrence", "none");
+            if (!"daily".equals(recurrence)
+                && !"weekly".equals(recurrence)
+                && !"monthly".equals(recurrence)
+                && !"yearly".equals(recurrence)
+                && !"custom".equals(recurrence)) {
+                recurrence = "none";
             }
 
             boolean hasDl = task.optBoolean("hasDeadline", false)
@@ -215,6 +739,10 @@ public final class WidgetCloudSyncHelper {
                 && task.optBoolean("hasReminder", false)
                 && !task.isNull("reminderDate")
                 && !task.optString("reminderDate", "").trim().isEmpty();
+
+            if (!hasDl && !hasRem) {
+                recurrence = "none";
+            }
 
             String dueDate = hasDl ? task.optString("dueDate", "").trim() : null;
             String dueTime = hasDl ? task.optString("dueTime", "09:00").trim() : null;
@@ -230,7 +758,7 @@ public final class WidgetCloudSyncHelper {
             fields.put("title", strVal(title));
             fields.put("description", strVal(""));
             fields.put("category", strVal(category));
-            fields.put("subcategory", strVal(""));
+            fields.put("subcategory", strVal(subcategory));
             fields.put("priority", strVal(priority));
             fields.put("hasDeadline", boolVal(hasDl));
             fields.put("dueDate", dueDate != null ? strVal(dueDate) : nullVal());
@@ -249,10 +777,10 @@ public final class WidgetCloudSyncHelper {
             }
             fields.put("tags", arrayVal(tagVals));
 
-            fields.put("recurrence", strVal("none"));
+            fields.put("recurrence", strVal(recurrence));
             fields.put("customIntervalValue", intVal(1));
             fields.put("customIntervalUnit", strVal("days"));
-            fields.put("autoRegenerate", boolVal(false));
+            fields.put("autoRegenerate", boolVal(!"none".equals(recurrence)));
             fields.put("resetSubtasksOnRepeat", boolVal(true));
 
             JSONArray notifyVals = new JSONArray();

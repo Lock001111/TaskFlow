@@ -36,12 +36,14 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
                     updateAppWidget(context, manager, appWidgetId);
                     manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list_view);
                 }
+                WidgetCloudSyncHelper.syncAndPullAsync(context, false);
             }
         }
     }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
+        WidgetCloudSyncHelper.syncAndPullAsync(context, false);
         for (int appWidgetId : appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId);
         }

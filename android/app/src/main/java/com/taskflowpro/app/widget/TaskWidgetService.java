@@ -51,6 +51,7 @@ public class TaskWidgetService extends RemoteViewsService {
         @Override
         public void onDataSetChanged() {
             reload();
+            WidgetCloudSyncHelper.syncAndPullAsync(context, false);
         }
 
         @Override
