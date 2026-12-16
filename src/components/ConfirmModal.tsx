@@ -2,10 +2,12 @@ import React from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 
 export interface ConfirmDialogState {
+  id?: string;
   open: boolean;
   title: string;
   description: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   danger?: boolean;
   onConfirm: () => void | Promise<void>;
 }
@@ -67,7 +69,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             disabled={busy}
             className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
           >
-            Batal
+            {dialog.cancelLabel || 'Batal'}
           </button>
           <button
             type="button"

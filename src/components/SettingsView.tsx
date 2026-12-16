@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowDownAZ,
+  ArrowLeftRight,
   ArrowUp,
   ArrowUpAZ,
   Bell,
@@ -69,6 +70,7 @@ const FLOATING_ACTION_ICONS: Record<FloatingBarActionId, React.ComponentType<{ c
   inbox: Sparkles,
   quickAdd: Zap,
   reset: RotateCcw,
+  pagination: ArrowLeftRight,
   scrollTop: ArrowUp,
 };
 import {

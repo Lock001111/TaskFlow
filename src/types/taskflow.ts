@@ -27,7 +27,7 @@ export interface QuickPresetItem {
   system?: boolean;
 }
 
-export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.9';
+export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.10';
 
 export type FloatingBarActionId =
   | 'bulk'
@@ -41,6 +41,7 @@ export type FloatingBarActionId =
   | 'inbox'
   | 'reset'
   | 'quickAdd'
+  | 'pagination'
   | 'scrollTop';
 
 export const DEFAULT_FLOATING_BAR_ACTIONS: FloatingBarActionId[] = [
@@ -50,6 +51,7 @@ export const DEFAULT_FLOATING_BAR_ACTIONS: FloatingBarActionId[] = [
   'filterPanel',
   'overdue',
   'reset',
+  'pagination',
   'scrollTop',
 ];
 
@@ -65,6 +67,7 @@ export const ALL_FLOATING_BAR_ACTIONS: { id: FloatingBarActionId; label: string;
   { id: 'inbox', label: 'Filter Cepat Input Cepat', shortLabel: 'Input Cepat' },
   { id: 'reset', label: 'Reset Semua Filter', shortLabel: 'Reset' },
   { id: 'quickAdd', label: 'Buka Catat Cepat', shortLabel: 'Catat Cepat' },
+  { id: 'pagination', label: 'Paginasi Halaman (Prev / Next)', shortLabel: 'Halaman' },
   { id: 'scrollTop', label: 'Gulir ke Atas', shortLabel: 'Ke Atas' },
 ];
 

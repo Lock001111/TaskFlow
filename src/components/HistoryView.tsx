@@ -1180,6 +1180,7 @@ interface PaginationFooterProps {
   totalPages: number;
   totalItems: number;
   pageSize: number;
+  allowShowAll?: boolean;
   onPageChange: (p: number) => void;
   onPageSizeChange: (sz: number) => void;
 }
@@ -1189,11 +1190,13 @@ export const PaginationFooter: React.FC<PaginationFooterProps> = ({
   totalPages,
   totalItems,
   pageSize,
+  allowShowAll = false,
   onPageChange,
   onPageSizeChange,
 }) => {
-  const start = (page - 1) * pageSize + 1;
-  const end = Math.min(totalItems, page * pageSize);
+  const isShowAll = allowShowAll && pageSize === 0;
+  const start = totalItems === 0 ? 0 : isShowAll ? 1 : (page - 1) * pageSize + 1;
+  const end = isShowAll ? totalItems : Math.min(totalItems, page * pageSize);
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
@@ -1211,29 +1214,32 @@ export const PaginationFooter: React.FC<PaginationFooterProps> = ({
             <option value={25}>25</option>
             <option value={50}>50</option>
             <option value={100}>100</option>
+            {allowShowAll && <option value={0}>Semua</option>}
           </select>
         </label>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => onPageChange(page - 1)}
-            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer text-slate-700 dark:text-slate-200 min-h-[34px]"
-          >
-            Prev
-          </button>
-          <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums px-1">
-            {page} / {totalPages}
-          </span>
-          <button
-            type="button"
-            disabled={page >= totalPages}
-            onClick={() => onPageChange(page + 1)}
-            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer text-slate-700 dark:text-slate-200 min-h-[34px]"
-          >
-            Next
-          </button>
-        </div>
+        {!isShowAll && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => onPageChange(page - 1)}
+              className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer text-slate-700 dark:text-slate-200 min-h-[34px]"
+            >
+              Prev
+            </button>
+            <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums px-1">
+              {page} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => onPageChange(page + 1)}
+              className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer text-slate-700 dark:text-slate-200 min-h-[34px]"
+            >
+              Next
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

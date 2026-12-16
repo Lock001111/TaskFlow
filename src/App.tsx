@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ChevronUp,
   ClipboardList,
@@ -137,6 +138,7 @@ import {
   syncNativeScheduledNotifications,
 } from './lib/notifications';
 import {
+  exitNativeApp,
   hideNativeSplashScreen,
   setupCapacitorAppListeners,
   setupNativeStatusBar,
@@ -297,6 +299,12 @@ export default function App() {
   const [calendarCardFilter, setCalendarCardFilter] = useState<CalendarCardFilter>('none');
   const [historyCardFilter, setHistoryCardFilter] = useState<HistoryCardFilter>('all');
   const [collapsedTaskGroups, setCollapsedTaskGroups] = useState<Record<string, boolean>>({});
+  const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
+  const pendingExpandScrollRef = useRef<{
+    key: string;
+    prevTop: number;
+    mode: 'expand' | 'collapse';
+  } | null>(null);
   const [filterSectionOpen, setFilterSectionOpen] = useState(false);
   const [groupSortSectionOpen, setGroupSortSectionOpen] = useState(false);
   const [mobilePeriodExpanded, setMobilePeriodExpanded] = useState(false);
@@ -376,6 +384,10 @@ export default function App() {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const tasksControlBarRef = useRef<HTMLDivElement>(null);
+  const taskListTopAnchorRef = useRef<HTMLDivElement>(null);
+  const confirmDialogRef = useRef<ConfirmDialogState | null>(null);
+  confirmDialogRef.current = confirmDialog;
+  const lastExitBackAtRef = useRef<number>(0);
   const migratedUidRef = useRef<string | null>(null);
   const lastOwnerUidRef = useRef<string | null>(null);
   const handledUrlParamsRef = useRef(false);
@@ -1050,6 +1062,7 @@ export default function App() {
   const closeOverlayByKey = useCallback((key: OverlayKey) => {
     switch (key) {
       case 'confirm':
+        lastExitBackAtRef.current = 0;
         setConfirmDialog(null);
         break;
       case 'exportPreview':
@@ -3431,6 +3444,16 @@ export default function App() {
           launchedFromWidgetRef.current = null;
           return false;
         }
+        const now = Date.now();
+        if (
+          confirmDialogRef.current?.id === 'exit_app' &&
+          now - lastExitBackAtRef.current <= 1600
+        ) {
+          lastExitBackAtRef.current = 0;
+          setConfirmDialog(null);
+          void exitNativeApp();
+          return true;
+        }
         if (closeTopmostOverlay()) return true;
         if (launchedFromWidgetRef.current) {
           launchedFromWidgetRef.current = null;
@@ -3440,7 +3463,22 @@ export default function App() {
           setCurrentView('tasks');
           return true;
         }
-        return false;
+        lastExitBackAtRef.current = now;
+        setConfirmDialog({
+          id: 'exit_app',
+          open: true,
+          title: 'Keluar dari Aplikasi?',
+          description:
+            'Apakah Anda yakin ingin keluar dari TaskFlow? Tekan kembali 2x dengan cepat untuk langsung keluar tanpa konfirmasi.',
+          confirmLabel: 'Keluar',
+          cancelLabel: 'Tetap di Aplikasi',
+          danger: true,
+          onConfirm: () => {
+            lastExitBackAtRef.current = 0;
+            void exitNativeApp();
+          },
+        });
+        return true;
       },
       onForegroundResume: () => {
         if (auth.currentUser) {
@@ -3623,8 +3661,18 @@ export default function App() {
       if (filterNeedsDetails && !(t.needsDetails && t.status === 'active')) return false;
 
       if (filterPriority !== 'all' && t.priority !== filterPriority) return false;
-      if (filterCategory !== 'all' && t.category !== filterCategory) return false;
-      if (filterSubcategory !== 'all' && (t.subcategory || '') !== filterSubcategory) return false;
+      if (
+        filterCategory !== 'all' &&
+        (t.category || '').trim().toLowerCase() !== filterCategory.trim().toLowerCase()
+      ) {
+        return false;
+      }
+      if (
+        filterSubcategory !== 'all' &&
+        (t.subcategory || '').trim().toLowerCase() !== filterSubcategory.trim().toLowerCase()
+      ) {
+        return false;
+      }
       if (filterTag !== 'all' && !(t.tags || []).includes(filterTag)) return false;
 
       const hasDl = hasValidDeadline(t);
@@ -3829,212 +3877,383 @@ export default function App() {
   const unreadNotifCount = inAppNotifications.filter((n) => !n.read).length;
   const urgentUnreadCount = inAppNotifications.filter((n) => !n.read && n.urgent).length;
 
-  const allCategoryNames = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          ...settings.categories.map((c) => c.name),
-          ...tasks.map((t) => t.category).filter(Boolean),
-        ])
-      ).sort(),
-    [settings.categories, tasks]
-  );
+  const allCategoryNames = useMemo(() => {
+    const map = new Map<string, string>();
+    settings.categories.forEach((c) => {
+      const trimmed = (c.name || '').trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    });
+    tasks.forEach((t) => {
+      const trimmed = (t.category || '').trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [settings.categories, tasks]);
 
   const availableFilterSubs = useMemo(() => {
-    const subs: string[] = [];
+    const map = new Map<string, string>();
+    const addSub = (raw: string) => {
+      const trimmed = (raw || '').trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    };
     if (filterCategory === 'all') {
-      settings.categories.forEach((c) => subs.push(...(c.subcategories || [])));
+      settings.categories.forEach((c) => (c.subcategories || []).forEach(addSub));
       tasks.forEach((t) => {
-        if (t.subcategory) subs.push(t.subcategory);
+        if (t.subcategory) addSub(t.subcategory);
       });
     } else {
-      const found = settings.categories.find((c) => c.name === filterCategory);
-      if (found) subs.push(...(found.subcategories || []));
+      const filterCatKey = filterCategory.trim().toLowerCase();
+      const found = settings.categories.find(
+        (c) => (c.name || '').trim().toLowerCase() === filterCatKey
+      );
+      if (found) (found.subcategories || []).forEach(addSub);
       tasks.forEach((t) => {
-        if (t.category === filterCategory && t.subcategory) subs.push(t.subcategory);
+        if ((t.category || '').trim().toLowerCase() === filterCatKey && t.subcategory) {
+          addSub(t.subcategory);
+        }
       });
     }
-    return sortSubcategoriesAlpha(Array.from(new Set(subs.filter(Boolean))));
+    return sortSubcategoriesAlpha(Array.from(map.values()));
   }, [filterCategory, settings.categories, tasks]);
 
-  const totalTaskPages = Math.max(1, Math.ceil(filteredTasks.length / taskPageSize));
+  const GROUP_PREVIEW_LIMIT = 5;
+
+  const buildGroupedTaskSections = useCallback(
+    (sourceTasks: TaskItem[]) => {
+      if (groupBy === 'none' || groupBy === 'category_sub') return null;
+      const map = new Map<
+        string,
+        {
+          key: string;
+          label: string;
+          color?: string;
+          isTag?: boolean;
+          order?: number;
+          items: TaskItem[];
+        }
+      >();
+
+      if (groupBy === 'tag') {
+        sourceTasks.forEach((t) => {
+          const tTags = t.tags || [];
+          if (tTags.length === 0) {
+            const g = map.get('__untagged') || {
+              key: '__untagged',
+              label: 'Tanpa Hashtag',
+              isTag: false,
+              order: 9999,
+              items: [],
+            };
+            g.items.push(t);
+            map.set('__untagged', g);
+          } else {
+            tTags.forEach((tg) => {
+              const g = map.get(tg) || {
+                key: tg,
+                label: tg,
+                isTag: true,
+                items: [],
+              };
+              g.items.push(t);
+              map.set(tg, g);
+            });
+          }
+        });
+        return Array.from(map.values()).sort((a, b) => {
+          if (a.key === '__untagged') return 1;
+          if (b.key === '__untagged') return -1;
+          return a.label.localeCompare(b.label, 'id');
+        });
+      }
+
+      if (groupBy === 'priority') {
+        const prioOrder: Record<string, { label: string; color: string; order: number }> = {
+          critical: { label: 'Prioritas Kritis', color: '#e11d48', order: 0 },
+          high: { label: 'Prioritas Tinggi', color: '#d97706', order: 1 },
+          medium: { label: 'Prioritas Sedang', color: '#0284c7', order: 2 },
+          low: { label: 'Prioritas Rendah', color: '#64748b', order: 3 },
+        };
+        sourceTasks.forEach((t) => {
+          const meta = prioOrder[t.priority] || prioOrder.medium;
+          const g = map.get(t.priority) || {
+            key: t.priority,
+            label: meta.label,
+            color: meta.color,
+            order: meta.order,
+            items: [],
+          };
+          g.items.push(t);
+          map.set(t.priority, g);
+        });
+        return Array.from(map.values()).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+      }
+
+      if (groupBy === 'deadline') {
+        const nowMs = Date.now();
+        const todayStr = toDateStr(new Date());
+        const tomorrowStr = toDateStr(addDays(new Date(), 1));
+        const sevenStr = toDateStr(addDays(new Date(), 7));
+        sourceTasks.forEach((t) => {
+          const hasDl = hasValidDeadline(t) && Boolean(t.dueDate);
+          const hasRem = !hasDl && hasValidReminder(t) && Boolean(t.reminderDate);
+          const dueMs = parseDueTimestamp(t);
+          let key = 'unscheduled';
+          let label = 'Tanpa Jadwal / Batas Waktu';
+          let color = '#64748b';
+          let order = 5;
+
+          if (hasDl && dueMs !== null && dueMs < nowMs) {
+            key = 'overdue';
+            label = 'Terlambat';
+            color = '#e11d48';
+            order = 0;
+          } else if (hasDl || hasRem) {
+            const targetDate = hasDl ? t.dueDate! : t.reminderDate!;
+            if (targetDate <= todayStr) {
+              key = 'today';
+              label = 'Hari Ini';
+              color = '#d97706';
+              order = 1;
+            } else if (targetDate === tomorrowStr) {
+              key = 'tomorrow';
+              label = 'Besok';
+              color = '#4f46e5';
+              order = 2;
+            } else if (targetDate <= sevenStr) {
+              key = 'week';
+              label = '7 Hari Kedepan';
+              color = '#0284c7';
+              order = 3;
+            } else {
+              key = 'later';
+              label = 'Mendatang (> 7 Hari)';
+              color = '#0d9488';
+              order = 4;
+            }
+          }
+
+          const g = map.get(key) || { key, label, color, order, items: [] };
+          g.items.push(t);
+          map.set(key, g);
+        });
+        return Array.from(map.values()).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+      }
+
+      if (groupBy === 'recurrence') {
+        const recOrder: Record<string, number> = {
+          daily: 0,
+          weekly: 1,
+          monthly: 2,
+          yearly: 3,
+          custom: 4,
+          none: 5,
+        };
+        sourceTasks.forEach((t) => {
+          const recKey = t.recurrence || 'none';
+          const label =
+            recKey === 'custom'
+              ? 'Pengulangan Kustom'
+              : recKey === 'none'
+              ? 'Sekali Saja'
+              : `Rutin ${getRecurrenceLabel(recKey)}`;
+          const g = map.get(recKey) || {
+            key: recKey,
+            label,
+            order: recOrder[recKey] ?? 9,
+            items: [],
+          };
+          g.items.push(t);
+          map.set(recKey, g);
+        });
+        return Array.from(map.values()).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+      }
+
+      // groupBy === 'category'
+      const catOrder = new Map<string, number>();
+      settings.categories.forEach((c, idx) => catOrder.set(c.name.trim().toLowerCase(), idx));
+      sourceTasks.forEach((t) => {
+        const cat = (t.category || '').trim() || 'Umum';
+        const catKey = cat.toLowerCase();
+        const catColor = settings.categories.find(
+          (c) => c.name.trim().toLowerCase() === catKey
+        )?.color;
+        const g = map.get(catKey) || {
+          key: catKey,
+          label: cat,
+          color: catColor,
+          order: catOrder.get(catKey) ?? 999,
+          items: [],
+        };
+        g.items.push(t);
+        map.set(catKey, g);
+      });
+      return Array.from(map.values()).sort((a, b) => {
+        const oa = a.order ?? 999;
+        const ob = b.order ?? 999;
+        if (oa !== ob) return oa - ob;
+        return a.label.localeCompare(b.label, 'id');
+      });
+    },
+    [groupBy, settings.categories]
+  );
+
+  const allCategorySubSections = useMemo(() => {
+    if (groupBy !== 'category_sub') return null;
+    return groupItemsByCategoryAndSubcategory(filteredTasks, settings.categories);
+  }, [filteredTasks, groupBy, settings.categories]);
+
+  const allTaskSections = useMemo(() => {
+    return buildGroupedTaskSections(filteredTasks);
+  }, [filteredTasks, buildGroupedTaskSections]);
+
+  // Pagination only applies when tasks are ungrouped OR effectively contain at most 1 group/subcategory.
+  const shouldUsePagination = useMemo(() => {
+    if (taskViewMode === 'kanban') return false;
+    if (groupBy === 'none') return true;
+    if (groupBy === 'category_sub') {
+      return Boolean(
+        allCategorySubSections &&
+          allCategorySubSections.length === 1 &&
+          allCategorySubSections[0].subgroups.length <= 1
+      );
+    }
+    return Boolean(allTaskSections && allTaskSections.length <= 1);
+  }, [taskViewMode, groupBy, allCategorySubSections, allTaskSections]);
+
+  const effectiveTaskPageSize =
+    taskPageSize === 0 ? Math.max(1, filteredTasks.length) : taskPageSize;
+  const totalTaskPages = shouldUsePagination
+    ? Math.max(1, Math.ceil(filteredTasks.length / effectiveTaskPageSize))
+    : 1;
   const safeTaskPage = Math.min(taskPage, totalTaskPages);
-  const pagedTasks = filteredTasks.slice(
-    (safeTaskPage - 1) * taskPageSize,
-    safeTaskPage * taskPageSize
+
+  const scrollToTaskListTop = useCallback(
+    (behavior: ScrollBehavior = 'smooth') => {
+      const anchor = taskListTopAnchorRef.current;
+      if (!anchor) {
+        window.scrollTo({ top: 0, behavior });
+        return;
+      }
+      const isDesktopLg = window.innerWidth >= 1024;
+      const stickyControlHeight =
+        isDesktopLg && settings.pinnedHeaders.tasks && tasksControlBarRef.current
+          ? tasksControlBarRef.current.getBoundingClientRect().height + 12
+          : 0;
+      const topHeaderOffset = 72 + stickyControlHeight;
+      const targetY = Math.max(
+        0,
+        anchor.getBoundingClientRect().top + window.scrollY - topHeaderOffset
+      );
+      window.scrollTo({ top: targetY, behavior });
+    },
+    [settings.pinnedHeaders.tasks]
+  );
+
+  const handleTaskPageChange = useCallback(
+    (nextPage: number) => {
+      const clamped = Math.max(1, Math.min(totalTaskPages, nextPage));
+      setTaskPage(clamped);
+      window.requestAnimationFrame(() => {
+        scrollToTaskListTop('smooth');
+      });
+    },
+    [totalTaskPages, scrollToTaskListTop]
+  );
+  const pagedTasks = useMemo(
+    () =>
+      shouldUsePagination
+        ? filteredTasks.slice(
+            (safeTaskPage - 1) * effectiveTaskPageSize,
+            safeTaskPage * effectiveTaskPageSize
+          )
+        : filteredTasks,
+    [shouldUsePagination, filteredTasks, safeTaskPage, effectiveTaskPageSize]
   );
 
   const groupedCategorySubSections = useMemo(() => {
     if (groupBy !== 'category_sub') return null;
-    return groupItemsByCategoryAndSubcategory(pagedTasks, settings.categories);
-  }, [pagedTasks, groupBy, settings.categories]);
+    return shouldUsePagination
+      ? groupItemsByCategoryAndSubcategory(pagedTasks, settings.categories)
+      : allCategorySubSections;
+  }, [groupBy, shouldUsePagination, pagedTasks, settings.categories, allCategorySubSections]);
 
   const groupedTaskSections = useMemo(() => {
     if (groupBy === 'none' || groupBy === 'category_sub') return null;
-    const map = new Map<
-      string,
-      { key: string; label: string; color?: string; isTag?: boolean; order?: number; items: TaskItem[] }
-    >();
+    return shouldUsePagination ? buildGroupedTaskSections(pagedTasks) : allTaskSections;
+  }, [groupBy, shouldUsePagination, pagedTasks, buildGroupedTaskSections, allTaskSections]);
 
-    if (groupBy === 'tag') {
-      pagedTasks.forEach((t) => {
-        const tTags = t.tags || [];
-        if (tTags.length === 0) {
-          const g = map.get('__untagged') || {
-            key: '__untagged',
-            label: 'Tanpa Hashtag',
-            isTag: false,
-            order: 9999,
-            items: [],
-          };
-          g.items.push(t);
-          map.set('__untagged', g);
-        } else {
-          tTags.forEach((tg) => {
-            const g = map.get(tg) || {
-              key: tg,
-              label: tg,
-              isTag: true,
-              items: [],
-            };
-            g.items.push(t);
-            map.set(tg, g);
-          });
-        }
-      });
-      return Array.from(map.values()).sort((a, b) => {
-        if (a.key === '__untagged') return 1;
-        if (b.key === '__untagged') return -1;
-        return a.label.localeCompare(b.label, 'id');
-      });
-    }
+  useEffect(() => {
+    setExpandedGroupKey(null);
+  }, [groupBy]);
 
-    if (groupBy === 'priority') {
-      const prioOrder: Record<string, { label: string; color: string; order: number }> = {
-        critical: { label: 'Prioritas Kritis', color: '#e11d48', order: 0 },
-        high: { label: 'Prioritas Tinggi', color: '#d97706', order: 1 },
-        medium: { label: 'Prioritas Sedang', color: '#0284c7', order: 2 },
-        low: { label: 'Prioritas Rendah', color: '#64748b', order: 3 },
-      };
-      pagedTasks.forEach((t) => {
-        const meta = prioOrder[t.priority] || prioOrder.medium;
-        const g = map.get(t.priority) || {
-          key: t.priority,
-          label: meta.label,
-          color: meta.color,
-          order: meta.order,
-          items: [],
-        };
-        g.items.push(t);
-        map.set(t.priority, g);
-      });
-      return Array.from(map.values()).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
-    }
-
-    if (groupBy === 'deadline') {
-      const nowMs = Date.now();
-      const todayStr = toDateStr(new Date());
-      const tomorrowStr = toDateStr(addDays(new Date(), 1));
-      const sevenStr = toDateStr(addDays(new Date(), 7));
-      pagedTasks.forEach((t) => {
-        const hasDl = hasValidDeadline(t) && Boolean(t.dueDate);
-        const hasRem = !hasDl && hasValidReminder(t) && Boolean(t.reminderDate);
-        const dueMs = parseDueTimestamp(t);
-        let key = 'unscheduled';
-        let label = 'Tanpa Jadwal / Batas Waktu';
-        let color = '#64748b';
-        let order = 5;
-
-        if (hasDl && dueMs !== null && dueMs < nowMs) {
-          key = 'overdue';
-          label = 'Terlambat';
-          color = '#e11d48';
-          order = 0;
-        } else if (hasDl || hasRem) {
-          const targetDate = hasDl ? t.dueDate! : t.reminderDate!;
-          if (targetDate <= todayStr) {
-            key = 'today';
-            label = 'Hari Ini';
-            color = '#d97706';
-            order = 1;
-          } else if (targetDate === tomorrowStr) {
-            key = 'tomorrow';
-            label = 'Besok';
-            color = '#4f46e5';
-            order = 2;
-          } else if (targetDate <= sevenStr) {
-            key = 'week';
-            label = '7 Hari Kedepan';
-            color = '#0284c7';
-            order = 3;
-          } else {
-            key = 'later';
-            label = 'Mendatang (> 7 Hari)';
-            color = '#0d9488';
-            order = 4;
-          }
-        }
-
-        const g = map.get(key) || { key, label, color, order, items: [] };
-        g.items.push(t);
-        map.set(key, g);
-      });
-      return Array.from(map.values()).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
-    }
-
-    if (groupBy === 'recurrence') {
-      const recOrder: Record<string, number> = {
-        daily: 0,
-        weekly: 1,
-        monthly: 2,
-        yearly: 3,
-        custom: 4,
-        none: 5,
-      };
-      pagedTasks.forEach((t) => {
-        const recKey = t.recurrence || 'none';
-        const label =
-          recKey === 'custom'
-            ? 'Pengulangan Kustom'
-            : recKey === 'none'
-            ? 'Sekali Saja'
-            : `Rutin ${getRecurrenceLabel(recKey)}`;
-        const g = map.get(recKey) || {
-          key: recKey,
-          label,
-          order: recOrder[recKey] ?? 9,
-          items: [],
-        };
-        g.items.push(t);
-        map.set(recKey, g);
-      });
-      return Array.from(map.values()).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
-    }
-
-    // groupBy === 'category'
-    const catOrder = new Map<string, number>();
-    settings.categories.forEach((c, idx) => catOrder.set(c.name.trim().toLowerCase(), idx));
-    pagedTasks.forEach((t) => {
-      const cat = (t.category || '').trim() || 'Umum';
-      const catKey = cat.toLowerCase();
-      const catColor = settings.categories.find((c) => c.name.trim().toLowerCase() === catKey)?.color;
-      const g = map.get(catKey) || {
-        key: catKey,
-        label: cat,
-        color: catColor,
-        order: catOrder.get(catKey) ?? 999,
-        items: [],
-      };
-      g.items.push(t);
-      map.set(catKey, g);
+  useLayoutEffect(() => {
+    const pending = pendingExpandScrollRef.current;
+    if (!pending) return;
+    pendingExpandScrollRef.current = null;
+    const containers = document.querySelectorAll('[data-group-container]');
+    let targetEl: HTMLElement | null = null;
+    containers.forEach((node) => {
+      if (node.getAttribute('data-group-container') === pending.key) {
+        targetEl = node as HTMLElement;
+      }
     });
-    return Array.from(map.values()).sort((a, b) => {
-      const oa = a.order ?? 999;
-      const ob = b.order ?? 999;
-      if (oa !== ob) return oa - ob;
-      return a.label.localeCompare(b.label, 'id');
-    });
-  }, [pagedTasks, groupBy, settings.categories]);
+    if (!targetEl) return;
+    const newTop = (targetEl as HTMLElement).getBoundingClientRect().top;
+    if (pending.mode === 'expand') {
+      const delta = newTop - pending.prevTop;
+      if (Math.abs(delta) > 4) {
+        window.scrollBy({ top: delta, behavior: 'instant' as ScrollBehavior });
+      }
+    } else if (newTop < 80) {
+      window.scrollBy({ top: newTop - 96, behavior: 'instant' as ScrollBehavior });
+    }
+  }, [expandedGroupKey]);
+
+  const handleToggleGroupExpand = useCallback(
+    (groupKey: string, triggerEl?: HTMLElement | null) => {
+      const containerEl = triggerEl?.closest('[data-group-container]') as HTMLElement | null;
+      const prevTop = containerEl ? containerEl.getBoundingClientRect().top : null;
+      const isCollapsing = expandedGroupKey === groupKey;
+      if (prevTop !== null) {
+        pendingExpandScrollRef.current = {
+          key: groupKey,
+          prevTop,
+          mode: isCollapsing ? 'collapse' : 'expand',
+        };
+      }
+      setExpandedGroupKey(isCollapsing ? null : groupKey);
+    },
+    [expandedGroupKey]
+  );
+
+  const getGroupUrgencyCounts = useCallback((items: TaskItem[]) => {
+    const nowMs = Date.now();
+    const todayStr = toDateStr(new Date());
+    let overdueCount = 0;
+    let todayCount = 0;
+    for (const t of items) {
+      if (t.status !== 'active') continue;
+      const hasDl = hasValidDeadline(t) && Boolean(t.dueDate);
+      const hasRem = !hasDl && hasValidReminder(t) && Boolean(t.reminderDate);
+      const dueMs = parseDueTimestamp(t);
+      const isOverdue = hasDl && dueMs !== null && dueMs < nowMs;
+      if (isOverdue) {
+        overdueCount += 1;
+      } else if (
+        (hasDl && t.dueDate === todayStr) ||
+        (hasRem && t.reminderDate === todayStr)
+      ) {
+        todayCount += 1;
+      }
+    }
+    return { overdueCount, todayCount };
+  }, []);
 
   const activeFilterCount =
     (filterStatus !== 'active' ? 1 : 0) +
@@ -5922,7 +6141,9 @@ export default function App() {
                           onClick={() => setSelectedTaskIds(pagedTasks.map((t) => t.id))}
                           className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
                         >
-                          Pilih Halaman ({pagedTasks.length})
+                          {shouldUsePagination
+                            ? `Pilih Halaman (${pagedTasks.length})`
+                            : `Pilih Semua (${pagedTasks.length})`}
                         </button>
                         {selectedTaskIds.length > 0 && (
                           <button
@@ -6050,6 +6271,8 @@ export default function App() {
                   </div>
                 )}
 
+                <div ref={taskListTopAnchorRef} aria-hidden="true" className="h-0 w-0 pointer-events-none" />
+
                 {/* Task Cards / Kanban Board */}
                 {!hydrated ? (
                   <div className="space-y-3">
@@ -6103,7 +6326,7 @@ export default function App() {
 
                     const colItemsMap = new Map<string, TaskItem[]>();
                     kanbanCols.forEach((c) => colItemsMap.set(c.key, []));
-                    filteredTasks.slice(0, 120).forEach((t) => {
+                    filteredTasks.forEach((t) => {
                       if (kanbanMode === 'priority') {
                         const pk = colItemsMap.has(t.priority) ? t.priority : 'medium';
                         colItemsMap.get(pk)?.push(t);
@@ -6210,7 +6433,53 @@ export default function App() {
                     );
                   })()
                 ) : groupedCategorySubSections ? (
-                  <div className="space-y-4">
+                  <div className="space-y-3.5">
+                    {!shouldUsePagination && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                        <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                          {groupedCategorySubSections.length > 1
+                            ? `${groupedCategorySubSections.length} kategori · ${filteredTasks.length} tugas`
+                            : `${groupedCategorySubSections[0]?.subgroups.length || 0} subkategori · ${filteredTasks.length} tugas`}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {expandedGroupKey && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedGroupKey(null)}
+                              className="px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/40 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer whitespace-nowrap"
+                            >
+                              Ringkas kembali
+                            </button>
+                          )}
+                          {(() => {
+                            const allKeys = groupedCategorySubSections.map((b) => `cat_${b.key}`);
+                            const allCollapsed =
+                              allKeys.length > 0 && allKeys.every((k) => Boolean(collapsedTaskGroups[k]));
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (allCollapsed) {
+                                    setCollapsedTaskGroups({});
+                                  } else {
+                                    const next: Record<string, boolean> = {};
+                                    allKeys.forEach((k) => {
+                                      next[k] = true;
+                                    });
+                                    setCollapsedTaskGroups(next);
+                                    setExpandedGroupKey(null);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                              >
+                                {allCollapsed ? 'Buka semua' : 'Tutup semua'}
+                              </button>
+                            );
+                          })()}
+                        </div>
+                      </div>
+                    )}
+
                     {groupedCategorySubSections.map((catBucket) => {
                       const cKey = `cat_${catBucket.key}`;
                       const isCollapsed = Boolean(collapsedTaskGroups[cKey]);
@@ -6218,9 +6487,60 @@ export default function App() {
                         catBucket.subgroups.length > 1 ||
                         (catBucket.subgroups.length === 1 &&
                           !catBucket.subgroups[0].isUncategorizedSub);
+                      const useSubgroupLevelPreview =
+                        !shouldUsePagination &&
+                        groupedCategorySubSections.length === 1 &&
+                        catBucket.subgroups.length > 1;
+                      const useCategoryLevelPreview =
+                        !shouldUsePagination && groupedCategorySubSections.length > 1;
+                      const isCategoryExpanded =
+                        !useCategoryLevelPreview || expandedGroupKey === cKey;
+
+                      const allCategoryItems = catBucket.subgroups.flatMap((s) => s.items);
+                      const catUrgency = getGroupUrgencyCounts(allCategoryItems);
+
+                      let visibleSubgroups = catBucket.subgroups.map((sub) => ({
+                        ...sub,
+                        totalSubCount: sub.items.length,
+                        visibleItems: sub.items,
+                        hiddenItems: [] as TaskItem[],
+                      }));
+                      const categoryHiddenItems: TaskItem[] = [];
+                      let hiddenSubgroupCount = 0;
+
+                      if (useCategoryLevelPreview && !isCategoryExpanded) {
+                        let remainingBudget = GROUP_PREVIEW_LIMIT;
+                        const sliced: typeof visibleSubgroups = [];
+                        for (const sub of catBucket.subgroups) {
+                          if (remainingBudget <= 0) {
+                            categoryHiddenItems.push(...sub.items);
+                            hiddenSubgroupCount += 1;
+                            continue;
+                          }
+                          const take = sub.items.slice(0, remainingBudget);
+                          const rest = sub.items.slice(remainingBudget);
+                          if (take.length > 0) {
+                            sliced.push({
+                              ...sub,
+                              totalSubCount: sub.items.length,
+                              visibleItems: take,
+                              hiddenItems: rest,
+                            });
+                          }
+                          if (rest.length > 0) {
+                            categoryHiddenItems.push(...rest);
+                          }
+                          remainingBudget -= take.length;
+                        }
+                        visibleSubgroups = sliced;
+                      }
+
+                      const categoryHiddenUrgency = getGroupUrgencyCounts(categoryHiddenItems);
+
                       return (
                         <div
                           key={cKey}
+                          data-group-container={useCategoryLevelPreview ? cKey : undefined}
                           style={{ borderColor: `${catBucket.color}88` }}
                           className="rounded-xl border-2 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs"
                         >
@@ -6255,67 +6575,191 @@ export default function App() {
                                 <span className="truncate">{catBucket.label}</span>
                               </span>
                             </span>
-                            <span className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
-                              {catBucket.totalCount} tugas
+                            <span className="inline-flex items-center gap-1.5 sm:gap-2 text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0">
+                              {catUrgency.overdueCount > 0 && (
+                                <span className="text-rose-600 dark:text-rose-400">
+                                  {catUrgency.overdueCount}{' '}
+                                  <span className="hidden sm:inline">terlambat</span>
+                                  <span className="sm:hidden">telat</span>
+                                </span>
+                              )}
+                              {catUrgency.todayCount > 0 && (
+                                <span className="text-amber-600 dark:text-amber-400">
+                                  {catUrgency.todayCount}{' '}
+                                  <span className="hidden sm:inline">hari ini</span>
+                                  <span className="sm:hidden">hr ini</span>
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 font-bold text-slate-600 dark:text-slate-300">
+                                {catBucket.totalCount} tugas
+                              </span>
                             </span>
                           </button>
 
                           {!isCollapsed && (
                             <div className="p-2.5 sm:p-3 space-y-3">
-                              {catBucket.subgroups.map((sub, subIdx) => (
-                                <div
-                                  key={`${cKey}_${sub.key}`}
-                                  className={`space-y-2 ${
-                                    subIdx > 0
-                                      ? 'pt-2.5 border-t border-slate-200/70 dark:border-slate-800'
-                                      : ''
-                                  }`}
-                                >
-                                  {hasNamedSubgroups && (
-                                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold text-slate-700 dark:text-slate-200">
-                                      <CornerDownRight className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                                      <span>{sub.label}</span>
-                                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-                                        ({sub.items.length})
-                                      </span>
+                              {visibleSubgroups.map((sub, subIdx) => {
+                                const subExpandKey = `${cKey}_${sub.key}`;
+                                const isSubExpanded =
+                                  !useSubgroupLevelPreview || expandedGroupKey === subExpandKey;
+                                const subDisplayedItems =
+                                  useSubgroupLevelPreview && !isSubExpanded
+                                    ? sub.items.slice(0, GROUP_PREVIEW_LIMIT)
+                                    : sub.visibleItems;
+                                const subHiddenItems =
+                                  useSubgroupLevelPreview && !isSubExpanded
+                                    ? sub.items.slice(GROUP_PREVIEW_LIMIT)
+                                    : [];
+                                const subUrgency = getGroupUrgencyCounts(sub.items);
+                                const subHiddenUrgency = getGroupUrgencyCounts(subHiddenItems);
+
+                                return (
+                                  <div
+                                    key={subExpandKey}
+                                    data-group-container={
+                                      useSubgroupLevelPreview ? subExpandKey : undefined
+                                    }
+                                    className={`space-y-2 ${
+                                      subIdx > 0
+                                        ? 'pt-2.5 border-t border-slate-200/70 dark:border-slate-800'
+                                        : ''
+                                    }`}
+                                  >
+                                    {hasNamedSubgroups && (
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold text-slate-700 dark:text-slate-200">
+                                          <CornerDownRight className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                                          <span>{sub.label}</span>
+                                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                                            (
+                                            {subDisplayedItems.length < sub.totalSubCount
+                                              ? `${subDisplayedItems.length}/${sub.totalSubCount}`
+                                              : sub.totalSubCount}
+                                            )
+                                          </span>
+                                        </div>
+                                        {(subUrgency.overdueCount > 0 || subUrgency.todayCount > 0) && (
+                                          <span className="inline-flex items-center gap-2 text-[11px] font-semibold tabular-nums">
+                                            {subUrgency.overdueCount > 0 && (
+                                              <span className="text-rose-600 dark:text-rose-400">
+                                                {subUrgency.overdueCount} terlambat
+                                              </span>
+                                            )}
+                                            {subUrgency.todayCount > 0 && (
+                                              <span className="text-amber-600 dark:text-amber-400">
+                                                {subUrgency.todayCount} hari ini
+                                              </span>
+                                            )}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                    <div
+                                      className={
+                                        taskDensity === 'compact' ? 'space-y-1' : 'space-y-2.5'
+                                      }
+                                    >
+                                      {subDisplayedItems.map((t) => (
+                                        <TaskCard
+                                          key={`${subExpandKey}_${t.id}`}
+                                          task={t}
+                                          categories={settings.categories}
+                                          templates={settings.notificationTemplates}
+                                          isCalendarConnected={Boolean(calendarAccessToken)}
+                                          density={taskDensity}
+                                          registerInlineCancel={registerInlineCancel}
+                                          selectable={bulkSelectMode}
+                                          selected={selectedTaskIds.includes(t.id)}
+                                          onToggleSelect={toggleSelectTask}
+                                          onToggleComplete={handleToggleTaskComplete}
+                                          onEdit={(id) => {
+                                            setEditingTaskId(id);
+                                            setPrefillDate(null);
+                                            setTaskPrefillDraft(null);
+                                            setTaskModalOpen(true);
+                                          }}
+                                          onDelete={handleDeleteTask}
+                                          onToggleSubtask={handleToggleSubtask}
+                                          onAddSubtask={handleAddSubtask}
+                                          onDeleteSubtask={handleDeleteSubtask}
+                                          onSyncCalendar={handleSyncTaskToCalendar}
+                                          onSaveAsTemplate={handleSaveAsTemplate}
+                                          onMoveToTomorrow={handleMoveToTomorrow}
+                                          onTagClick={(tg) => {
+                                            setFilterTag((cur) => (cur === tg ? 'all' : tg));
+                                            setTaskPage(1);
+                                          }}
+                                        />
+                                      ))}
                                     </div>
-                                  )}
-                                  <div className={taskDensity === 'compact' ? 'space-y-1' : 'space-y-2.5'}>
-                                    {sub.items.map((t) => (
-                                      <TaskCard
-                                        key={`${cKey}_${sub.key}_${t.id}`}
-                                        task={t}
-                                        categories={settings.categories}
-                                        templates={settings.notificationTemplates}
-                                        isCalendarConnected={Boolean(calendarAccessToken)}
-                                        density={taskDensity}
-                                        registerInlineCancel={registerInlineCancel}
-                                        selectable={bulkSelectMode}
-                                        selected={selectedTaskIds.includes(t.id)}
-                                        onToggleSelect={toggleSelectTask}
-                                        onToggleComplete={handleToggleTaskComplete}
-                                        onEdit={(id) => {
-                                          setEditingTaskId(id);
-                                          setPrefillDate(null);
-                                          setTaskPrefillDraft(null);
-                                          setTaskModalOpen(true);
-                                        }}
-                                        onDelete={handleDeleteTask}
-                                        onToggleSubtask={handleToggleSubtask}
-                                        onAddSubtask={handleAddSubtask}
-                                        onDeleteSubtask={handleDeleteSubtask}
-                                        onSyncCalendar={handleSyncTaskToCalendar}
-                                        onSaveAsTemplate={handleSaveAsTemplate}
-                                        onMoveToTomorrow={handleMoveToTomorrow}
-                                        onTagClick={(tg) => {
-                                          setFilterTag((cur) => (cur === tg ? 'all' : tg));
-                                          setTaskPage(1);
-                                        }}
-                                      />
-                                    ))}
+                                    {useSubgroupLevelPreview &&
+                                      sub.items.length > GROUP_PREVIEW_LIMIT && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) =>
+                                            handleToggleGroupExpand(subExpandKey, e.currentTarget)
+                                          }
+                                          className="w-full min-h-[38px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/30 hover:border-indigo-300 dark:hover:border-indigo-700 text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer transition-colors"
+                                        >
+                                          {isSubExpanded ? (
+                                            <>
+                                              <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                                              <span>
+                                                Ringkas kembali (tampilkan {GROUP_PREVIEW_LIMIT}{' '}
+                                                teratas)
+                                              </span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                                              <span className="tabular-nums">
+                                                Lihat {subHiddenItems.length} tugas lainnya
+                                                {subHiddenUrgency.overdueCount > 0
+                                                  ? ` · ${subHiddenUrgency.overdueCount} terlambat`
+                                                  : subHiddenUrgency.todayCount > 0
+                                                  ? ` · ${subHiddenUrgency.todayCount} hari ini`
+                                                  : ''}
+                                              </span>
+                                            </>
+                                          )}
+                                        </button>
+                                      )}
                                   </div>
-                                </div>
-                              ))}
+                                );
+                              })}
+
+                              {useCategoryLevelPreview &&
+                                catBucket.totalCount > GROUP_PREVIEW_LIMIT && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleToggleGroupExpand(cKey, e.currentTarget)}
+                                    className="w-full min-h-[38px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/30 hover:border-indigo-300 dark:hover:border-indigo-700 text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer transition-colors"
+                                  >
+                                    {isCategoryExpanded ? (
+                                      <>
+                                        <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                                        <span>
+                                          Ringkas kembali (tampilkan {GROUP_PREVIEW_LIMIT} teratas)
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                                        <span className="tabular-nums">
+                                          Lihat {categoryHiddenItems.length} tugas lainnya
+                                          {hiddenSubgroupCount > 0
+                                            ? ` (${hiddenSubgroupCount} subkategori)`
+                                            : ''}
+                                          {categoryHiddenUrgency.overdueCount > 0
+                                            ? ` · ${categoryHiddenUrgency.overdueCount} terlambat`
+                                            : categoryHiddenUrgency.todayCount > 0
+                                            ? ` · ${categoryHiddenUrgency.todayCount} hari ini`
+                                            : ''}
+                                        </span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
                             </div>
                           )}
                         </div>
@@ -6323,13 +6767,73 @@ export default function App() {
                     })}
                   </div>
                 ) : groupedTaskSections ? (
-                  <div className="space-y-4">
+                  <div className="space-y-3.5">
+                    {!shouldUsePagination && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                        <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                          {groupedTaskSections.length} grup · {filteredTasks.length} tugas
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {expandedGroupKey && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedGroupKey(null)}
+                              className="px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/40 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer whitespace-nowrap"
+                            >
+                              Ringkas kembali
+                            </button>
+                          )}
+                          {(() => {
+                            const allKeys = groupedTaskSections.map(
+                              (s) => `sec_${groupBy}_${s.key}`
+                            );
+                            const allCollapsed =
+                              allKeys.length > 0 && allKeys.every((k) => Boolean(collapsedTaskGroups[k]));
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (allCollapsed) {
+                                    setCollapsedTaskGroups({});
+                                  } else {
+                                    const next: Record<string, boolean> = {};
+                                    allKeys.forEach((k) => {
+                                      next[k] = true;
+                                    });
+                                    setCollapsedTaskGroups(next);
+                                    setExpandedGroupKey(null);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                              >
+                                {allCollapsed ? 'Buka semua' : 'Tutup semua'}
+                              </button>
+                            );
+                          })()}
+                        </div>
+                      </div>
+                    )}
+
                     {groupedTaskSections.map((sec) => {
                       const sKey = `sec_${groupBy}_${sec.key}`;
                       const isCollapsed = Boolean(collapsedTaskGroups[sKey]);
+                      const useSectionPreview = !shouldUsePagination;
+                      const isSectionExpanded = !useSectionPreview || expandedGroupKey === sKey;
+                      const displayedItems =
+                        useSectionPreview && !isSectionExpanded
+                          ? sec.items.slice(0, GROUP_PREVIEW_LIMIT)
+                          : sec.items;
+                      const hiddenItems =
+                        useSectionPreview && !isSectionExpanded
+                          ? sec.items.slice(GROUP_PREVIEW_LIMIT)
+                          : [];
+                      const secUrgency = getGroupUrgencyCounts(sec.items);
+                      const hiddenUrgency = getGroupUrgencyCounts(hiddenItems);
+
                       return (
                         <div
                           key={sKey}
+                          data-group-container={useSectionPreview ? sKey : undefined}
                           style={sec.color ? { borderColor: `${sec.color}88` } : undefined}
                           className={`rounded-xl border-2 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs ${
                             sec.color ? '' : 'border-slate-300 dark:border-slate-700'
@@ -6381,14 +6885,34 @@ export default function App() {
                                 </span>
                               )}
                             </span>
-                            <span className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
-                              {sec.items.length} tugas
+                            <span className="inline-flex items-center gap-1.5 sm:gap-2 text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0">
+                              {secUrgency.overdueCount > 0 && (
+                                <span className="text-rose-600 dark:text-rose-400">
+                                  {secUrgency.overdueCount}{' '}
+                                  <span className="hidden sm:inline">terlambat</span>
+                                  <span className="sm:hidden">telat</span>
+                                </span>
+                              )}
+                              {secUrgency.todayCount > 0 && (
+                                <span className="text-amber-600 dark:text-amber-400">
+                                  {secUrgency.todayCount}{' '}
+                                  <span className="hidden sm:inline">hari ini</span>
+                                  <span className="sm:hidden">hr ini</span>
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 font-bold text-slate-600 dark:text-slate-300">
+                                {sec.items.length} tugas
+                              </span>
                             </span>
                           </button>
 
                           {!isCollapsed && (
-                            <div className={`p-2.5 sm:p-3 ${taskDensity === 'compact' ? 'space-y-1' : 'space-y-2.5'}`}>
-                              {sec.items.map((t) => (
+                            <div
+                              className={`p-2.5 sm:p-3 ${
+                                taskDensity === 'compact' ? 'space-y-1' : 'space-y-2.5'
+                              }`}
+                            >
+                              {displayedItems.map((t) => (
                                 <TaskCard
                                   key={`${sKey}_${t.id}`}
                                   task={t}
@@ -6420,6 +6944,35 @@ export default function App() {
                                   }}
                                 />
                               ))}
+
+                              {useSectionPreview && sec.items.length > GROUP_PREVIEW_LIMIT && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleToggleGroupExpand(sKey, e.currentTarget)}
+                                  className="w-full min-h-[38px] mt-1.5 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/30 hover:border-indigo-300 dark:hover:border-indigo-700 text-xs font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer transition-colors"
+                                >
+                                  {isSectionExpanded ? (
+                                    <>
+                                      <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                                      <span>
+                                        Ringkas kembali (tampilkan {GROUP_PREVIEW_LIMIT} teratas)
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="tabular-nums">
+                                        Lihat {hiddenItems.length} tugas lainnya
+                                        {hiddenUrgency.overdueCount > 0
+                                          ? ` · ${hiddenUrgency.overdueCount} terlambat`
+                                          : hiddenUrgency.todayCount > 0
+                                          ? ` · ${hiddenUrgency.todayCount} hari ini`
+                                          : ''}
+                                      </span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -6463,16 +7016,20 @@ export default function App() {
                   </div>
                 )}
 
-                {filteredTasks.length > 0 && taskViewMode !== 'kanban' && (
+                {filteredTasks.length > 0 && taskViewMode !== 'kanban' && shouldUsePagination && (
                   <PaginationFooter
                     page={safeTaskPage}
                     totalPages={totalTaskPages}
                     totalItems={filteredTasks.length}
                     pageSize={taskPageSize}
-                    onPageChange={setTaskPage}
+                    allowShowAll={true}
+                    onPageChange={handleTaskPageChange}
                     onPageSizeChange={(sz) => {
                       setTaskPageSize(sz);
                       setTaskPage(1);
+                      window.requestAnimationFrame(() => {
+                        scrollToTaskListTop('smooth');
+                      });
                     }}
                   />
                 )}
@@ -7577,7 +8134,10 @@ export default function App() {
         dialog={confirmDialog}
         busy={confirmBusy}
         zIndex={getOverlayZIndex('confirm')}
-        onClose={() => setConfirmDialog(null)}
+        onClose={() => {
+          lastExitBackAtRef.current = 0;
+          setConfirmDialog(null);
+        }}
       />
 
       <OfflineIndicator />
@@ -7600,6 +8160,7 @@ export default function App() {
             'inbox',
             'quickAdd',
             'reset',
+            'pagination',
             'scrollTop',
           ];
           const quickFilterSelectedIds = new Set(settings.floatingBarQuickFilterIds || []);
@@ -7619,9 +8180,20 @@ export default function App() {
             'viewMode',
             'filterPanel',
             'inbox',
+            'pagination',
           ]);
+          const hasActiveTaskPagination =
+            currentView === 'tasks' &&
+            taskViewMode !== 'kanban' &&
+            filteredTasks.length > 0 &&
+            shouldUsePagination &&
+            taskPageSize !== 0 &&
+            totalTaskPages > 1;
           const actions = CANONICAL_FLOATING_BAR_ORDER.filter(
-            (id) => enabledSet.has(id) && (currentView === 'tasks' || !tasksOnlyIds.has(id))
+            (id) =>
+              enabledSet.has(id) &&
+              (currentView === 'tasks' || !tasksOnlyIds.has(id)) &&
+              (id !== 'pagination' || hasActiveTaskPagination)
           );
 
           const showLabels = settings.floatingBarShowLabels !== false;
@@ -7905,6 +8477,39 @@ export default function App() {
                     <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                     <span className={showLabels ? '' : 'sr-only'}>Reset</span>
                   </button>
+                );
+              case 'pagination':
+                return (
+                  <div
+                    key={actionId}
+                    className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      disabled={safeTaskPage <= 1}
+                      onClick={() => handleTaskPageChange(safeTaskPage - 1)}
+                      title="Halaman Sebelumnya"
+                      aria-label="Halaman Sebelumnya"
+                      className={`inline-flex items-center gap-1 ${btnBasePad} font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors`}
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                      <span className={showLabels ? 'hidden sm:inline' : 'sr-only'}>Prev</span>
+                    </button>
+                    <span className="h-8 sm:h-9 px-2 border-x border-slate-200 dark:border-slate-700 inline-flex items-center text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                      {safeTaskPage}/{totalTaskPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeTaskPage >= totalTaskPages}
+                      onClick={() => handleTaskPageChange(safeTaskPage + 1)}
+                      title="Halaman Berikutnya"
+                      aria-label="Halaman Berikutnya"
+                      className={`inline-flex items-center gap-1 ${btnBasePad} font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors`}
+                    >
+                      <span className={showLabels ? 'hidden sm:inline' : 'sr-only'}>Next</span>
+                      <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    </button>
+                  </div>
                 );
               case 'scrollTop':
                 return (

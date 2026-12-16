@@ -14,6 +14,19 @@ export async function hideNativeSplashScreen(): Promise<void> {
   }
 }
 
+export async function exitNativeApp(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await CapacitorApp.exitApp();
+  } catch {
+    try {
+      await CapacitorApp.minimizeApp();
+    } catch {
+      // Ignore on unsupported platforms
+    }
+  }
+}
+
 export async function setupNativeStatusBar(darkMode: boolean): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {
