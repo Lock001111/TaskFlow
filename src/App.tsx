@@ -7,6 +7,7 @@ import {
   Bell,
   BookMarked,
   BookmarkCheck,
+  BrushCleaning,
   Calendar as CalendarIcon,
   CalendarClock,
   CalendarDays,
@@ -107,6 +108,7 @@ import {
   resetFirestoreSyncSessionCache,
   restoreTaskFromTrashInCloud,
   subscribeToUserCloudData,
+  syncNotificationsToCloud,
   syncRestoredWorkspaceToCloud,
   syncWorkspaceSettingsToCloud,
   updateTaskCalendarLinkInCloud,
@@ -266,6 +268,7 @@ export default function App() {
   const [deletedIds, setDeletedIds] = useState<Record<string, string>>({});
   const [sentNotifications, setSentNotifications] = useState<Record<string, string>>({});
   const [inAppNotifications, setInAppNotifications] = useState<InAppNotification[]>([]);
+  const [notificationsClearedAt, setNotificationsClearedAt] = useState<string | null>(null);
   const [settings, setSettings] = useState<WorkspaceSettings>(createDefaultSettings);
   const [internalBackups, setInternalBackups] = useState<InternalBackupEntry[]>([]);
   const [backupDirHandle, setBackupDirHandle] = useState<FileSystemDirectoryHandle | null>(null);
@@ -404,6 +407,33 @@ export default function App() {
   const runUrgentCheckRef = useRef<() => Promise<void>>(async () => {});
   const sentNotificationsRef = useRef<Record<string, string>>(sentNotifications);
   sentNotificationsRef.current = sentNotifications;
+  const inAppNotificationsRef = useRef<InAppNotification[]>(inAppNotifications);
+  inAppNotificationsRef.current = inAppNotifications;
+  const notificationsClearedAtRef = useRef<string | null>(notificationsClearedAt);
+  notificationsClearedAtRef.current = notificationsClearedAt;
+  const settingsRef = useRef<WorkspaceSettings>(settings);
+  settingsRef.current = settings;
+
+  // Mobile floating navigation bar drag-and-drop (top <-> bottom)
+  const [floatingBarMobilePos, setFloatingBarMobilePos] = useState<'bottom' | 'top'>(() => {
+    if (typeof window === 'undefined') return 'bottom';
+    try {
+      return window.localStorage.getItem('TaskFlowPro_FloatingPos_v5') === 'top' ? 'top' : 'bottom';
+    } catch {
+      return 'bottom';
+    }
+  });
+  const [floatingDragY, setFloatingDragY] = useState(0);
+  const [isFloatingDragging, setIsFloatingDragging] = useState(false);
+  const [floatingDropPreview, setFloatingDropPreview] = useState<'top' | 'bottom' | null>(null);
+  const floatingDragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startPos: 'bottom' | 'top';
+    engaged: boolean;
+    holdTimer: number | null;
+  } | null>(null);
+  const suppressNextFloatingClickRef = useRef(false);
 
   // LIFO overlay + inline-edit cancel stacks + Anti-dead-loop mobile Back sentinel + Left-edge swipe refs
   const overlayStackRef = useRef<OverlayKey[]>([]);
@@ -492,6 +522,7 @@ export default function App() {
       deletedIds,
       sentNotifications,
       inAppNotifications: inAppNotifications.slice(0, 80),
+      notificationsClearedAt,
       settings,
       ...overrides,
     }),
@@ -505,8 +536,30 @@ export default function App() {
       deletedIds,
       sentNotifications,
       inAppNotifications,
+      notificationsClearedAt,
       settings,
     ]
+  );
+
+  const syncNotifStateToCloud = useCallback(
+    (
+      nextNotifs: InAppNotification[],
+      nextClearedAt: string | null = notificationsClearedAtRef.current,
+      nextSentMap: Record<string, string> = sentNotificationsRef.current
+    ) => {
+      if (!user) return;
+      trackCloudWrite(
+        syncNotificationsToCloud(
+          user.uid,
+          settingsRef.current,
+          nextNotifs.slice(0, 40),
+          nextClearedAt,
+          nextSentMap
+        ),
+        'Sinkronisasi pusat notifikasi'
+      );
+    },
+    [user, trackCloudWrite]
   );
 
   const addLog = useCallback(
@@ -542,13 +595,18 @@ export default function App() {
       setDeletedIds(payload.deletedIds);
       setSentNotifications(payload.sentNotifications);
       setInAppNotifications(payload.inAppNotifications);
+      setNotificationsClearedAt(payload.notificationsClearedAt ?? null);
       setSettings(payload.settings);
       setTaskDensity('compact');
       setTaskViewMode(payload.settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list');
       setInternalBackups(backups);
       setBackupDirHandle(dirHandle);
       setHydrated(true);
-      void hideNativeSplashScreen();
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          void hideNativeSplashScreen();
+        });
+      });
       if (isCapacitorNativeRuntime()) {
         void initNativeNotificationChannelsAndActions(
           payload.settings.deadlineSnoozeMinutes ?? 15,
@@ -571,6 +629,15 @@ export default function App() {
   }, [hydrated, buildPayload]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem('TaskFlowPro_FloatingPos_v5', floatingBarMobilePos);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [floatingBarMobilePos]);
+
+  useEffect(() => {
     if (!hydrated) return;
     publishWidgetFocusSnapshot(tasks, toDateStr(new Date()), settings.categories);
   }, [hydrated, tasks, settings.categories]);
@@ -579,6 +646,11 @@ export default function App() {
   useEffect(() => {
     const isDark = settings.theme === 'dark';
     document.documentElement.classList.toggle('dark', isDark);
+    try {
+      window.localStorage.setItem('TaskFlowPro_Theme_v5', settings.theme);
+    } catch {
+      // Ignore storage errors
+    }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', isDark ? '#0f172a' : '#4f46e5');
@@ -598,6 +670,7 @@ export default function App() {
       autoArchivedOnceRef.current = false;
       initBackupTriggeredRef.current = false;
       sentNotificationsRef.current = {};
+      notificationsClearedAtRef.current = null;
 
       setTasks([]);
       setTrashedTasks([]);
@@ -607,6 +680,7 @@ export default function App() {
       setDeletedIds({});
       setSentNotifications({});
       setInAppNotifications([]);
+      setNotificationsClearedAt(null);
       setSelectedTaskIds([]);
       setFilterCategory('all');
       setFilterSubcategory('all');
@@ -703,6 +777,64 @@ export default function App() {
               pinnedHeaders: partial.pinnedHeaders || prev.pinnedHeaders,
             }));
             setCloudStatus('synced');
+          },
+          onNotificationsSync: ({
+            notifications: cloudNotifs,
+            clearedAt,
+            sentKeys,
+            hasNotificationsField,
+            hasSentKeysField,
+          }) => {
+            if (hasSentKeysField && sentKeys.length > 0) {
+              const mergedSent = { ...sentNotificationsRef.current };
+              let addedSent = false;
+              const nowIso = new Date().toISOString();
+              for (const k of sentKeys) {
+                if (!mergedSent[k]) {
+                  mergedSent[k] = nowIso;
+                  addedSent = true;
+                }
+              }
+              if (addedSent) {
+                sentNotificationsRef.current = mergedSent;
+                setSentNotifications(mergedSent);
+              }
+            }
+            if (!hasNotificationsField) return;
+            const localCleared = notificationsClearedAtRef.current;
+            const effectiveCleared =
+              clearedAt && (!localCleared || clearedAt >= localCleared) ? clearedAt : localCleared;
+            if (effectiveCleared && effectiveCleared !== localCleared) {
+              notificationsClearedAtRef.current = effectiveCleared;
+              setNotificationsClearedAt(effectiveCleared);
+            }
+            setInAppNotifications((prev) => {
+              const localAppUpdates = prev.filter(
+                (n) =>
+                  (n.kind === 'app_update' || n.taskId === 'app_update') &&
+                  (!effectiveCleared || n.createdAt > effectiveCleared)
+              );
+              const byId = new Map<string, InAppNotification>();
+              for (const n of cloudNotifs) {
+                if (effectiveCleared && n.createdAt <= effectiveCleared) continue;
+                byId.set(n.id, n);
+              }
+              for (const u of localAppUpdates) {
+                if (!byId.has(u.id)) {
+                  byId.set(u.id, u);
+                }
+              }
+              const next = Array.from(byId.values())
+                .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+                .slice(0, 80);
+              if (
+                next.length === prev.length &&
+                next.every((m, idx) => m.id === prev[idx]?.id && m.read === prev[idx]?.read)
+              ) {
+                return prev;
+              }
+              return next;
+            });
           },
           onTasksUpdate: (cloudTasks) => {
             setTasks(cloudTasks);
@@ -818,9 +950,15 @@ export default function App() {
       });
 
       if (res.newInApp.length > 0) {
-        sentNotificationsRef.current = { ...sentNotificationsRef.current, ...res.newSentKeys };
-        setSentNotifications((prev) => ({ ...prev, ...res.newSentKeys }));
-        setInAppNotifications((prev) => [...res.newInApp, ...prev].slice(0, 80));
+        const nextSentMap = { ...sentNotificationsRef.current, ...res.newSentKeys };
+        sentNotificationsRef.current = nextSentMap;
+        setSentNotifications(nextSentMap);
+        const clearedCutoff = notificationsClearedAtRef.current;
+        const mergedNotifs = [...res.newInApp, ...inAppNotificationsRef.current]
+          .filter((n) => !clearedCutoff || n.createdAt > clearedCutoff)
+          .slice(0, 80);
+        setInAppNotifications(mergedNotifs);
+        syncNotifStateToCloud(mergedNotifs, clearedCutoff, nextSentMap);
         res.urgentLogs.forEach((l) => addLog(l.action, l.description));
         const first = res.newInApp[0];
         showToast(first.title, first.body, first.urgent ? 'danger' : 'warning');
@@ -1706,6 +1844,11 @@ export default function App() {
     if (user) {
       trackCloudWrite(updateTaskCycleOrCompleteInCloud(user.uid, updatedTask), 'Selesaikan tugas');
     }
+    if (inAppNotificationsRef.current.some((n) => n.taskId === taskId)) {
+      const nextNotifs = inAppNotificationsRef.current.filter((n) => n.taskId !== taskId);
+      setInAppNotifications(nextNotifs);
+      syncNotifStateToCloud(nextNotifs, notificationsClearedAtRef.current, sentNotificationsRef.current);
+    }
 
     showToast(
       isRegen ? 'Selesai & Ter-generate Ulang' : 'Tugas Selesai',
@@ -2273,19 +2416,23 @@ export default function App() {
       'deadline',
       settings.deadlineSnoozeMinutes ?? 15
     );
-    setInAppNotifications((prev) => [
-      {
-        id: uid('ntf'),
-        title,
-        body,
-        taskId: 'test',
-        urgent: true,
-        kind: 'deadline',
-        createdAt: new Date().toISOString(),
-        read: false,
-      },
-      ...prev,
-    ]);
+    const createdEntry: InAppNotification = {
+      id: uid('ntf'),
+      title,
+      body,
+      taskId: 'test',
+      urgent: true,
+      kind: 'deadline',
+      createdAt: new Date().toISOString(),
+      read: false,
+    };
+    const nextUrgentNotifs = [createdEntry, ...inAppNotificationsRef.current].slice(0, 80);
+    setInAppNotifications(nextUrgentNotifs);
+    syncNotifStateToCloud(
+      nextUrgentNotifs,
+      notificationsClearedAtRef.current,
+      sentNotificationsRef.current
+    );
     showToast(
       sent ? 'Push Deadline Terkirim' : 'Notifikasi Deadline In-App Terkirim',
       sent ? 'Cek notifikasi & nada Deadline pada perangkat Anda.' : 'Izinkan notifikasi untuk push OS.',
@@ -2312,24 +2459,36 @@ export default function App() {
       'reminder',
       settings.reminderSnoozeMinutes ?? 60
     );
-    setInAppNotifications((prev) => [
-      {
-        id: uid('ntf'),
-        title,
-        body,
-        taskId: 'test',
-        urgent: false,
-        kind: 'reminder',
-        createdAt: new Date().toISOString(),
-        read: false,
-      },
-      ...prev,
-    ]);
+    const createdEntry: InAppNotification = {
+      id: uid('ntf'),
+      title,
+      body,
+      taskId: 'test',
+      urgent: false,
+      kind: 'reminder',
+      createdAt: new Date().toISOString(),
+      read: false,
+    };
+    const nextReminderNotifs = [createdEntry, ...inAppNotificationsRef.current].slice(0, 80);
+    setInAppNotifications(nextReminderNotifs);
+    syncNotifStateToCloud(
+      nextReminderNotifs,
+      notificationsClearedAtRef.current,
+      sentNotificationsRef.current
+    );
     showToast(
       sent ? 'Push Reminder Terkirim' : 'Notifikasi Reminder In-App Terkirim',
       sent ? 'Cek notifikasi & nada Reminder pada perangkat Anda.' : 'Izinkan notifikasi untuk push OS.',
       'success'
     );
+  };
+
+  const handleClearAllNotifications = () => {
+    const nowIso = new Date().toISOString();
+    notificationsClearedAtRef.current = nowIso;
+    setNotificationsClearedAt(nowIso);
+    setInAppNotifications([]);
+    syncNotifStateToCloud([], nowIso, sentNotificationsRef.current);
   };
 
   const handleSnoozeNotification = (notifId: string, minutes: number) => {
@@ -2341,7 +2500,13 @@ export default function App() {
       notif.kind === 'reminder' || (notif.kind !== 'deadline' && notif.title.startsWith('Pengingat'))
         ? 'reminder'
         : 'deadline';
-    setInAppNotifications((prev) => prev.filter((n) => n.id !== notifId));
+    const remainingNotifs = inAppNotificationsRef.current.filter((n) => n.id !== notifId);
+    setInAppNotifications(remainingNotifs);
+    syncNotifStateToCloud(
+      remainingNotifs,
+      notificationsClearedAtRef.current,
+      sentNotificationsRef.current
+    );
     showToast(`Ditunda ${snoozeLabel}`, notif.title, 'info');
     const snoozeTitle = notif.title.startsWith('Tunda')
       ? notif.title
@@ -2374,10 +2539,20 @@ export default function App() {
         notifKind,
         safeMins
       );
-      setInAppNotifications((prev) => [
-        { ...notif, id: uid('ntf'), kind: notifKind, createdAt: new Date().toISOString(), read: false },
-        ...prev,
-      ]);
+      const awakenedEntry: InAppNotification = {
+        ...notif,
+        id: uid('ntf'),
+        kind: notifKind,
+        createdAt: new Date().toISOString(),
+        read: false,
+      };
+      const nextAfterWake = [awakenedEntry, ...inAppNotificationsRef.current].slice(0, 80);
+      setInAppNotifications(nextAfterWake);
+      syncNotifStateToCloud(
+        nextAfterWake,
+        notificationsClearedAtRef.current,
+        sentNotificationsRef.current
+      );
       showToast(snoozeTitle, notif.body || 'Waktunya menindaklanjuti tugas ini.', 'warning');
     }, safeMins * 60000);
     snoozeTimersRef.current.push(tid);
@@ -3118,6 +3293,7 @@ export default function App() {
     reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
     showToast,
     setInAppNotifications,
+    syncNotifStateToCloud,
   });
   runtimeHandlersRef.current = {
     handleToggleTaskComplete,
@@ -3129,6 +3305,7 @@ export default function App() {
     reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
     showToast,
     setInAppNotifications,
+    syncNotifStateToCloud,
   };
 
   // 9. Handle PWA Shortcuts, Web Share Target, & Notification Action Query Params
@@ -3338,22 +3515,29 @@ export default function App() {
 
     let unsubFcm: (() => void) | null = null;
     subscribeForegroundFcm((title, body, taskId) => {
-      const { soundEnabled, showToast: toastFn, setInAppNotifications: setNotifs } =
-        runtimeHandlersRef.current;
+      const {
+        soundEnabled,
+        showToast: toastFn,
+        setInAppNotifications: setNotifs,
+        syncNotifStateToCloud: syncCloudNotifs,
+      } = runtimeHandlersRef.current;
       playChime(soundEnabled, title.startsWith('Pengingat') ? 'reminder' : 'deadline');
-      setNotifs((prev) => [
-        {
-          id: uid('ntf'),
-          title,
-          body,
-          taskId: taskId || 'fcm',
-          urgent: true,
-          kind: title.startsWith('Pengingat') ? 'reminder' : 'deadline',
-          createdAt: new Date().toISOString(),
-          read: false,
-        },
-        ...prev,
-      ]);
+      const clearedCutoff = notificationsClearedAtRef.current;
+      const newEntry: InAppNotification = {
+        id: uid('ntf'),
+        title,
+        body,
+        taskId: taskId || 'fcm',
+        urgent: true,
+        kind: title.startsWith('Pengingat') ? 'reminder' : 'deadline',
+        createdAt: new Date().toISOString(),
+        read: false,
+      };
+      const merged = [newEntry, ...inAppNotificationsRef.current]
+        .filter((n) => !clearedCutoff || n.createdAt > clearedCutoff)
+        .slice(0, 80);
+      setNotifs(merged);
+      syncCloudNotifs(merged, clearedCutoff, sentNotificationsRef.current);
       toastFn(title, body, 'warning');
     }).then((unsub) => {
       unsubFcm = unsub;
@@ -3413,21 +3597,25 @@ export default function App() {
       onReceived: (tag, title, body, taskId, urgent, kindArg) => {
         if (!sentNotificationsRef.current[tag]) {
           const nowIso = new Date().toISOString();
-          sentNotificationsRef.current = { ...sentNotificationsRef.current, [tag]: nowIso };
-          setSentNotifications((prev) => ({ ...prev, [tag]: nowIso }));
-          runtimeHandlersRef.current.setInAppNotifications((prev) => [
-            {
-              id: uid('ntf'),
-              title,
-              body,
-              taskId: taskId || 'native',
-              urgent: Boolean(urgent),
-              kind: kindArg || (title.startsWith('Pengingat') ? 'reminder' : 'deadline'),
-              createdAt: nowIso,
-              read: false,
-            },
-            ...prev,
-          ].slice(0, 80));
+          const nextSentMap = { ...sentNotificationsRef.current, [tag]: nowIso };
+          sentNotificationsRef.current = nextSentMap;
+          setSentNotifications(nextSentMap);
+          const clearedCutoff = notificationsClearedAtRef.current;
+          const newEntry: InAppNotification = {
+            id: uid('ntf'),
+            title,
+            body,
+            taskId: taskId || 'native',
+            urgent: Boolean(urgent),
+            kind: kindArg || (title.startsWith('Pengingat') ? 'reminder' : 'deadline'),
+            createdAt: nowIso,
+            read: false,
+          };
+          const merged = [newEntry, ...inAppNotificationsRef.current]
+            .filter((n) => !clearedCutoff || n.createdAt > clearedCutoff)
+            .slice(0, 80);
+          runtimeHandlersRef.current.setInAppNotifications(merged);
+          runtimeHandlersRef.current.syncNotifStateToCloud(merged, clearedCutoff, nextSentMap);
         }
       },
     }).then((cleanup) => {
@@ -3467,11 +3655,10 @@ export default function App() {
         setConfirmDialog({
           id: 'exit_app',
           open: true,
-          title: 'Keluar dari Aplikasi?',
-          description:
-            'Apakah Anda yakin ingin keluar dari TaskFlow? Tekan kembali 2x dengan cepat untuk langsung keluar tanpa konfirmasi.',
+          title: 'Keluar dari aplikasi?',
+          description: 'Apakah Anda ingin menutup TaskFlow Pro sekarang?',
           confirmLabel: 'Keluar',
-          cancelLabel: 'Tetap di Aplikasi',
+          cancelLabel: 'Batal',
           danger: true,
           onConfirm: () => {
             lastExitBackAtRef.current = 0;
@@ -4589,9 +4776,26 @@ export default function App() {
     edgeSwipeRef.current = null;
   };
 
+  if (!hydrated) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <img
+            src={`${import.meta.env.BASE_URL}icon.svg`}
+            alt="TaskFlow Pro"
+            className="w-12 h-12 rounded-2xl shadow-md opacity-90"
+          />
+          <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 tracking-wide">
+            TaskFlow Pro
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors"
+      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors tf-app-reveal"
       onTouchStart={handleRootTouchStart}
       onTouchMove={handleRootTouchMove}
       onTouchEnd={handleRootTouchEnd}
@@ -5463,6 +5667,7 @@ export default function App() {
                 onQuickCreate={handleQuickCreate}
                 onOpenFullModal={handleOpenFullModalFromQuick}
                 onOpenPresetModal={() => setPresetModalOpen(true)}
+                registerInlineCancel={registerInlineCancel}
                 onToggleComplete={handleToggleTaskComplete}
                 onEditTask={(id) => {
                   setEditingTaskId(id);
@@ -5487,6 +5692,7 @@ export default function App() {
                   onQuickCreate={handleQuickCreate}
                   onOpenFullModal={handleOpenFullModalFromQuick}
                   onOpenPresetModal={() => setPresetModalOpen(true)}
+                  registerInlineCancel={registerInlineCancel}
                 />
 
                 {/* Filter & Controls Bar */}
@@ -6149,9 +6355,11 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setSelectedTaskIds([])}
-                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                            title="Bersihkan pilihan"
+                            aria-label="Bersihkan pilihan"
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer shrink-0 transition-colors"
                           >
-                            Bersihkan
+                            <BrushCleaning className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
@@ -6274,16 +6482,7 @@ export default function App() {
                 <div ref={taskListTopAnchorRef} aria-hidden="true" className="h-0 w-0 pointer-events-none" />
 
                 {/* Task Cards / Kanban Board */}
-                {!hydrated ? (
-                  <div className="space-y-3">
-                    {[1, 2, 3].map((i) => (
-                      <div
-                        key={i}
-                        className="h-28 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse"
-                      />
-                    ))}
-                  </div>
-                ) : filteredTasks.length === 0 ? (
+                {filteredTasks.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 sm:p-10 text-center space-y-2">
                     <div className="text-sm font-bold text-slate-800 dark:text-slate-100">
                       Tidak ada tugas ditemukan
@@ -7978,7 +8177,7 @@ export default function App() {
         onRequestPermission={handleRequestPushPermission}
         onTestUrgentPush={handleTestUrgentPush}
         onTestReminderPush={handleTestReminderPush}
-        onClearAll={() => setInAppNotifications([])}
+        onClearAll={handleClearAllNotifications}
         onCompleteTaskFromNotif={(taskId) => {
           handleToggleTaskComplete(taskId);
           setNotifModalOpen(false);
@@ -8528,61 +8727,240 @@ export default function App() {
             }
           };
 
+          const isMobileTop = floatingBarMobilePos === 'top';
+          const positionClasses = isMobileTop
+            ? 'top-[calc(4rem+env(safe-area-inset-top))] bottom-auto'
+            : 'bottom-[calc(7.85rem+env(safe-area-inset-bottom))]';
+
+          const handleFloatingPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+            if (typeof window === 'undefined' || window.innerWidth >= 640 || e.button > 0) return;
+            const targetEl = e.target as HTMLElement | null;
+            const onGrip = Boolean(targetEl?.closest('[data-floating-grip="true"]'));
+            const pointerId = e.pointerId;
+            const startY = e.clientY;
+            const holdDelay = onGrip ? 70 : 210;
+            const el = e.currentTarget;
+            const timer = window.setTimeout(() => {
+              const cur = floatingDragRef.current;
+              if (!cur || cur.pointerId !== pointerId) return;
+              cur.engaged = true;
+              setIsFloatingDragging(true);
+              setFloatingDropPreview(cur.startPos);
+              try {
+                el.setPointerCapture(pointerId);
+              } catch {
+                // Ignore pointer capture restriction
+              }
+              if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                navigator.vibrate(12);
+              }
+            }, holdDelay);
+            floatingDragRef.current = {
+              pointerId,
+              startY,
+              startPos: floatingBarMobilePos,
+              engaged: false,
+              holdTimer: timer,
+            };
+          };
+
+          const handleFloatingPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+            const st = floatingDragRef.current;
+            if (!st || st.pointerId !== e.pointerId) return;
+            const rawDelta = e.clientY - st.startY;
+            if (!st.engaged) {
+              if (Math.abs(rawDelta) > 10) {
+                const targetEl = e.target as HTMLElement | null;
+                if (targetEl?.closest('[data-floating-grip="true"]')) {
+                  if (st.holdTimer !== null) {
+                    window.clearTimeout(st.holdTimer);
+                    st.holdTimer = null;
+                  }
+                  st.engaged = true;
+                  setIsFloatingDragging(true);
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
+                } else {
+                  if (st.holdTimer !== null) {
+                    window.clearTimeout(st.holdTimer);
+                    st.holdTimer = null;
+                  }
+                  floatingDragRef.current = null;
+                  return;
+                }
+              } else {
+                return;
+              }
+            }
+            const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+            const maxUp = st.startPos === 'top' ? -28 : -(vh * 0.65);
+            const maxDown = st.startPos === 'bottom' ? 28 : vh * 0.65;
+            const clampedDelta = Math.max(maxUp, Math.min(maxDown, rawDelta));
+            setFloatingDragY(clampedDelta);
+            const nextZone: 'top' | 'bottom' =
+              st.startPos === 'bottom'
+                ? clampedDelta < -64
+                  ? 'top'
+                  : 'bottom'
+                : clampedDelta > 64
+                ? 'bottom'
+                : 'top';
+            setFloatingDropPreview(nextZone);
+          };
+
+          const finishFloatingDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+            const st = floatingDragRef.current;
+            if (!st || st.pointerId !== e.pointerId) return;
+            if (st.holdTimer !== null) {
+              window.clearTimeout(st.holdTimer);
+            }
+            if (st.engaged) {
+              suppressNextFloatingClickRef.current = true;
+              window.setTimeout(() => {
+                suppressNextFloatingClickRef.current = false;
+              }, 160);
+              const nextZone: 'top' | 'bottom' =
+                floatingDropPreview ||
+                (st.startPos === 'bottom' && e.clientY - st.startY < -64
+                  ? 'top'
+                  : st.startPos === 'top' && e.clientY - st.startY > 64
+                  ? 'bottom'
+                  : st.startPos);
+              if (nextZone !== st.startPos) {
+                setFloatingBarMobilePos(nextZone);
+              }
+            }
+            try {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            } catch {
+              // Ignore
+            }
+            floatingDragRef.current = null;
+            setIsFloatingDragging(false);
+            setFloatingDragY(0);
+            setFloatingDropPreview(null);
+          };
+
           return (
-            <div className="fixed bottom-[calc(7.85rem+env(safe-area-inset-bottom))] left-3 right-3 sm:bottom-auto sm:top-[calc(4rem+env(safe-area-inset-top))] sm:left-1/2 lg:left-[calc(50%+8rem)] sm:right-auto sm:-translate-x-1/2 z-30 pointer-events-none flex justify-center sm:max-w-[calc(100vw-2rem)] lg:max-w-[calc(100vw-18rem)]">
-              <div className="pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 px-2.5 py-2 sm:px-3.5 sm:py-2 rounded-2xl border border-slate-300 dark:border-slate-600 ring-1 ring-slate-900/10 dark:ring-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl max-w-full">
-                {actions.map(renderActionButton)}
-                {quickFilterButtons.length > 0 && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden sm:inline-block"
-                    />
-                    {quickFilterButtons.map((qf) => {
-                      const dotColor =
-                        qf.color ||
-                        (qf.category && qf.category !== 'all'
-                          ? getCategoryColor(settings.categories, qf.category)
-                          : '#6366f1');
-                      const isActive = currentView === 'tasks' && isQuickFilterActive(qf);
-                      return (
-                        <button
-                          key={`float_qf_${qf.id}`}
-                          type="button"
-                          onClick={() => {
-                            if (currentView !== 'tasks') {
-                              setCurrentView('tasks');
-                            }
-                            handleApplyQuickFilter(qf);
-                          }}
-                          title={`Preset: ${qf.label}`}
-                          aria-label={`Preset: ${qf.label}`}
-                          className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
-                            isActive
-                              ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white shadow-xs ring-1 ring-slate-900/10'
-                              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
-                          }`}
-                        >
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: dotColor }}
-                          />
-                          {qf.icon ? (
-                            <QuickFilterIcon
-                              name={qf.icon}
-                              className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
-                            />
-                          ) : (
-                            <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                          )}
-                          <span className={showLabels ? '' : 'sr-only'}>{qf.label}</span>
-                        </button>
-                      );
-                    })}
-                  </>
-                )}
+            <>
+              {isFloatingDragging && (
+                <>
+                  <div
+                    aria-hidden="true"
+                    className={`fixed top-[calc(4rem+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-20 sm:hidden px-3 py-1 rounded-full border-2 border-dashed text-[11px] font-bold transition-all pointer-events-none ${
+                      floatingDropPreview === 'top'
+                        ? 'border-indigo-500 bg-indigo-50/95 dark:bg-indigo-950/90 text-indigo-700 dark:text-indigo-200 scale-105 shadow-md'
+                        : 'border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900/80 text-slate-400'
+                    }`}
+                  >
+                    Lepas di Atas
+                  </div>
+                  <div
+                    aria-hidden="true"
+                    className={`fixed bottom-[calc(8.1rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-20 sm:hidden px-3 py-1 rounded-full border-2 border-dashed text-[11px] font-bold transition-all pointer-events-none ${
+                      floatingDropPreview === 'bottom'
+                        ? 'border-indigo-500 bg-indigo-50/95 dark:bg-indigo-950/90 text-indigo-700 dark:text-indigo-200 scale-105 shadow-md'
+                        : 'border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900/80 text-slate-400'
+                    }`}
+                  >
+                    Lepas di Bawah
+                  </div>
+                </>
+              )}
+              <div
+                className={`fixed ${positionClasses} left-3 right-3 sm:bottom-auto sm:top-[calc(4rem+env(safe-area-inset-top))] sm:left-1/2 lg:left-[calc(50%+8rem)] sm:right-auto sm:-translate-x-1/2 z-30 pointer-events-none flex justify-center sm:max-w-[calc(100vw-2rem)] lg:max-w-[calc(100vw-18rem)] transition-all duration-200`}
+              >
+                <div
+                  onPointerDown={handleFloatingPointerDown}
+                  onPointerMove={handleFloatingPointerMove}
+                  onPointerUp={finishFloatingDrag}
+                  onPointerCancel={finishFloatingDrag}
+                  onClickCapture={(e) => {
+                    if (suppressNextFloatingClickRef.current) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }
+                  }}
+                  style={
+                    floatingDragY !== 0
+                      ? { transform: `translate3d(0, ${floatingDragY}px, 0) scale(1.02)` }
+                      : isFloatingDragging
+                      ? { transform: 'scale(1.02)' }
+                      : undefined
+                  }
+                  className={`pointer-events-auto inline-flex flex-col items-center rounded-2xl border border-slate-300 dark:border-slate-600 ring-1 ring-slate-900/10 dark:ring-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-xl max-w-full select-none ${
+                    isFloatingDragging
+                      ? 'touch-none ring-2 ring-indigo-500/70 shadow-2xl'
+                      : 'transition-transform duration-200'
+                  }`}
+                >
+                  <div
+                    data-floating-grip="true"
+                    title="Tahan & geser ke atas atau bawah untuk memindah posisi"
+                    className="sm:hidden w-full flex items-center justify-center pt-1.5 pb-0.5 cursor-grab active:cursor-grabbing touch-none"
+                  >
+                    <span className="w-8 h-1 rounded-full bg-slate-300 dark:bg-slate-600" />
+                  </div>
+                  <div className="inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 px-2.5 pb-2 pt-1 sm:px-3.5 sm:py-2 max-w-full">
+                    {actions.map(renderActionButton)}
+                    {quickFilterButtons.length > 0 && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 hidden sm:inline-block"
+                        />
+                        {quickFilterButtons.map((qf) => {
+                          const dotColor =
+                            qf.color ||
+                            (qf.category && qf.category !== 'all'
+                              ? getCategoryColor(settings.categories, qf.category)
+                              : '#6366f1');
+                          const isActive = currentView === 'tasks' && isQuickFilterActive(qf);
+                          return (
+                            <button
+                              key={`float_qf_${qf.id}`}
+                              type="button"
+                              onClick={() => {
+                                if (currentView !== 'tasks') {
+                                  setCurrentView('tasks');
+                                }
+                                handleApplyQuickFilter(qf);
+                              }}
+                              title={`Preset: ${qf.label}`}
+                              aria-label={`Preset: ${qf.label}`}
+                              className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
+                                isActive
+                                  ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white shadow-xs ring-1 ring-slate-900/10'
+                                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                              }`}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: dotColor }}
+                              />
+                              {qf.icon ? (
+                                <QuickFilterIcon
+                                  name={qf.icon}
+                                  className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
+                                />
+                              ) : (
+                                <Tag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                              )}
+                              <span className={showLabels ? '' : 'sr-only'}>{qf.label}</span>
+                            </button>
+                          );
+                        })}
+                      </>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
+            </>
           );
         })()}
 

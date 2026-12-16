@@ -27,7 +27,7 @@ export interface QuickPresetItem {
   system?: boolean;
 }
 
-export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.10';
+export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.11';
 
 export type FloatingBarActionId =
   | 'bulk'
@@ -300,6 +300,7 @@ export interface PersistedAppPayload {
   deletedIds: Record<string, string>;
   sentNotifications: Record<string, string>;
   inAppNotifications: InAppNotification[];
+  notificationsClearedAt?: string | null;
   settings: WorkspaceSettings;
 }
 

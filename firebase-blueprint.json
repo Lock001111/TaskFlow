@@ -100,6 +100,16 @@
           "type": "string",
           "maxLength": 160
         },
+        "notificationsClearedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "syncedNotifications": {
+          "type": "array"
+        },
+        "syncedSentNotifKeys": {
+          "type": "array"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

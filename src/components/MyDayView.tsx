@@ -57,6 +57,7 @@ interface MyDayViewProps {
   onQuickCreate: (payload: QuickAddSubmitPayload) => void;
   onOpenFullModal: (prefill: QuickAddSubmitPayload) => void;
   onOpenPresetModal?: () => void;
+  registerInlineCancel?: (id: string, onCancel: () => void) => () => void;
   onToggleComplete: (taskId: string) => void;
   onEditTask: (taskId: string) => void;
   onMoveToTomorrow: (taskId: string) => void;
@@ -78,6 +79,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
   onQuickCreate,
   onOpenFullModal,
   onOpenPresetModal,
+  registerInlineCancel,
   onToggleComplete,
   onEditTask,
   onMoveToTomorrow,
@@ -779,6 +781,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
         onQuickCreate={onQuickCreate}
         onOpenFullModal={onOpenFullModal}
         onOpenPresetModal={onOpenPresetModal}
+        registerInlineCancel={registerInlineCancel}
       />
 
       {focusScope !== 'all' ? (

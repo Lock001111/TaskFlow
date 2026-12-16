@@ -19,6 +19,26 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem('TaskFlowPro_Theme_v5');
+          if (!theme) {
+            var raw = localStorage.getItem('TaskFlowPro_Fallback_v5');
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              if (parsed && parsed.settings && parsed.settings.theme) {
+                theme = parsed.settings.theme;
+              }
+            }
+          }
+          var isDark = theme === 'dark';
+          document.documentElement.classList.toggle('dark', isDark);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isDark ? '#0f172a' : '#4f46e5');
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased selection:bg-indigo-500/20">
     <div id="root"></div>

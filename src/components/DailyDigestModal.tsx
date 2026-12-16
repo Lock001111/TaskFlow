@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BrushCleaning,
   Calendar,
   CheckSquare,
   Sparkles,
@@ -229,9 +230,11 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedIds([])}
-                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    title="Kosongkan pilihan"
+                    aria-label="Kosongkan pilihan"
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer shrink-0 transition-colors"
                   >
-                    Kosongkan
+                    <BrushCleaning className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>

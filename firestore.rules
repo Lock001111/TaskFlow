@@ -42,6 +42,7 @@ service cloud.firestore {
           'floatingBarShowLabels', 'quickCategoryFilters',
           'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
           'autoCheckApkUpdate', 'githubUpdateRepo',
+          'notificationsClearedAt', 'syncedNotifications', 'syncedSentNotifKeys',
           'pinnedHeaders', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
@@ -76,6 +77,9 @@ service cloud.firestore {
         (!('autoSnapshotIntervalMinutes' in data) || (data.autoSnapshotIntervalMinutes is int && data.autoSnapshotIntervalMinutes >= 5 && data.autoSnapshotIntervalMinutes <= 43200)) &&
         (!('autoCheckApkUpdate' in data) || data.autoCheckApkUpdate is bool) &&
         (!('githubUpdateRepo' in data) || (data.githubUpdateRepo is string && data.githubUpdateRepo.size() <= 160)) &&
+        (!('notificationsClearedAt' in data) || data.notificationsClearedAt == null || (data.notificationsClearedAt is string && data.notificationsClearedAt.size() <= 40)) &&
+        (!('syncedNotifications' in data) || (data.syncedNotifications is list && data.syncedNotifications.size() <= 40 && (data.syncedNotifications.size() == 0 || data.syncedNotifications[0] is map))) &&
+        (!('syncedSentNotifKeys' in data) || (data.syncedSentNotifKeys is list && data.syncedSentNotifKeys.size() <= 100 && (data.syncedSentNotifKeys.size() == 0 || data.syncedSentNotifKeys[0] is string))) &&
         (!('pinnedHeaders' in data) || data.pinnedHeaders is map) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -241,19 +245,23 @@ service cloud.firestore {
         isValidUserWorkspace(incoming(), userId) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
-          'fcmEnabled', 'fcmVapidKey',
-          'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
-          'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
-          'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
-          'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
-          'floatingBarShowLabels', 'quickCategoryFilters',
-          'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
-          'autoCheckApkUpdate', 'githubUpdateRepo',
-          'pinnedHeaders', 'updatedAt'
-        ]);
+        incoming().updatedAt == request.time && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
+            'fcmEnabled', 'fcmVapidKey',
+            'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
+            'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
+            'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
+            'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
+            'floatingBarShowLabels', 'quickCategoryFilters',
+            'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
+            'autoCheckApkUpdate', 'githubUpdateRepo',
+            'pinnedHeaders', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'syncedNotifications', 'notificationsClearedAt', 'syncedSentNotifKeys', 'updatedAt'
+          ])
+        );
       allow delete: if false;
 
       match /tasks/{taskId} {

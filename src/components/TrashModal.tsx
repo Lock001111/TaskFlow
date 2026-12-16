@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { RotateCcw, Search, Trash2, X } from 'lucide-react';
+import { BrushCleaning, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import type { CategoryGroup, TrashedTaskItem } from '../types/taskflow';
 import { TRASH_RETENTION_DAYS } from '../lib/storage';
 import { formatShortDateTime, getCategoryColor } from '../lib/utils';
@@ -71,9 +71,11 @@ export const TrashModal: React.FC<TrashModalProps> = ({
               <button
                 type="button"
                 onClick={onEmptyTrash}
-                className="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer min-h-[36px]"
+                title="Kosongkan tempat sampah"
+                aria-label="Kosongkan tempat sampah"
+                className="w-9 h-9 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 cursor-pointer flex items-center justify-center transition-colors shrink-0"
               >
-                Kosongkan
+                <BrushCleaning className="w-4 h-4" />
               </button>
             )}
             <button

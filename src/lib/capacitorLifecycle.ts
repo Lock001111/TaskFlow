@@ -8,7 +8,7 @@ import { enqueueNativeQuickCapture } from './nativeBridge';
 export async function hideNativeSplashScreen(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {
-    await SplashScreen.hide({ fadeOutDuration: 200 });
+    await SplashScreen.hide({ fadeOutDuration: 320 });
   } catch {
     // Ignore on unsupported platforms
   }

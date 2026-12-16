@@ -30,6 +30,7 @@ import {
   type CategoryGroup,
   type CompletedHistoryItem,
   type FloatingBarActionId,
+  type InAppNotification,
   type NotificationTemplate,
   type PersistedAppPayload,
   type QuickCategoryFilterItem,
@@ -233,6 +234,72 @@ function sanitizeQuickCategoryFiltersForCloud(list?: QuickCategoryFilterItem[]) 
     }));
 }
 
+function sanitizeInAppNotificationsForCloud(list?: InAppNotification[]) {
+  return (list || []).slice(0, 40).map((n) => ({
+    id: sanitizeId(n.id, 'ntf'),
+    title: String(n.title || 'Notifikasi').slice(0, 200),
+    body: String(n.body || '').slice(0, 500),
+    taskId: String(n.taskId || 'system').slice(0, 128),
+    urgent: Boolean(n.urgent),
+    createdAt: String(n.createdAt || new Date().toISOString()).slice(0, 40),
+    read: Boolean(n.read),
+    kind:
+      n.kind === 'reminder' || n.kind === 'app_update' || n.kind === 'deadline'
+        ? n.kind
+        : 'deadline',
+  }));
+}
+
+function sanitizeSentNotifKeysForCloud(sentMap?: Record<string, string>): string[] {
+  if (!sentMap || typeof sentMap !== 'object') return [];
+  return Object.entries(sentMap)
+    .sort((a, b) => String(b[1] || '').localeCompare(String(a[1] || '')))
+    .slice(0, 100)
+    .map(([k]) => String(k).slice(0, 160))
+    .filter(Boolean);
+}
+
+function mapCloudNotificationsPayload(d: Record<string, unknown>): {
+  notifications: InAppNotification[];
+  clearedAt: string | null;
+  sentKeys: string[];
+  hasNotificationsField: boolean;
+  hasSentKeysField: boolean;
+} {
+  const hasNotificationsField = 'syncedNotifications' in d || 'notificationsClearedAt' in d;
+  const hasSentKeysField = 'syncedSentNotifKeys' in d;
+  const clearedAt =
+    typeof d.notificationsClearedAt === 'string' && d.notificationsClearedAt.trim()
+      ? d.notificationsClearedAt.trim().slice(0, 40)
+      : null;
+  const rawList = Array.isArray(d.syncedNotifications) ? d.syncedNotifications : [];
+  const notifications: InAppNotification[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const createdAt =
+      typeof o.createdAt === 'string' && o.createdAt ? o.createdAt.slice(0, 40) : new Date().toISOString();
+    if (clearedAt && createdAt <= clearedAt) continue;
+    notifications.push({
+      id: typeof o.id === 'string' && o.id ? o.id : sanitizeId('', 'ntf'),
+      title: typeof o.title === 'string' ? o.title : 'Notifikasi',
+      body: typeof o.body === 'string' ? o.body : '',
+      taskId: typeof o.taskId === 'string' ? o.taskId : 'system',
+      urgent: Boolean(o.urgent),
+      createdAt,
+      read: Boolean(o.read),
+      kind:
+        o.kind === 'reminder' || o.kind === 'app_update' || o.kind === 'deadline'
+          ? o.kind
+          : undefined,
+    });
+  }
+  const sentKeys = Array.isArray(d.syncedSentNotifKeys)
+    ? d.syncedSentNotifKeys.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 100)
+    : [];
+  return { notifications, clearedAt, sentKeys, hasNotificationsField, hasSentKeysField };
+}
+
 function fromFirestoreTime(val: unknown, fallbackIso: string): string {
   if (val instanceof Timestamp) return val.toDate().toISOString();
   if (typeof val === 'string') return val;
@@ -364,6 +431,28 @@ export async function syncWorkspaceSettingsToCloud(
         history: false,
         settings: false,
       },
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function syncNotificationsToCloud(
+  userId: string,
+  settings: WorkspaceSettings,
+  notifications: InAppNotification[],
+  clearedAt: string | null,
+  sentNotifications: Record<string, string>
+): Promise<void> {
+  const path = `users/${userId}`;
+  const ref = doc(db, 'users', userId);
+  try {
+    await ensureWorkspaceDoc(userId, settings);
+    await updateDoc(ref, {
+      syncedNotifications: sanitizeInAppNotificationsForCloud(notifications),
+      notificationsClearedAt: clearedAt ? clearedAt.slice(0, 40) : null,
+      syncedSentNotifKeys: sanitizeSentNotifKeysForCloud(sentNotifications),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -802,6 +891,13 @@ export async function syncRestoredWorkspaceToCloud(
 
 export interface CloudListenersCallbacks {
   onWorkspaceUpdate: (partial: Partial<WorkspaceSettings>) => void;
+  onNotificationsSync?: (data: {
+    notifications: InAppNotification[];
+    clearedAt: string | null;
+    sentKeys: string[];
+    hasNotificationsField: boolean;
+    hasSentKeysField: boolean;
+  }) => void;
   onTasksUpdate: (tasks: TaskItem[]) => void;
   onTrashUpdate?: (trashed: TrashedTaskItem[]) => void;
   onHistoryUpdate: (history: CompletedHistoryItem[]) => void;
@@ -1040,7 +1136,11 @@ export function subscribeToUserCloudData(
       doc(db, 'users', userId),
       (snap) => {
         if (!snap.exists()) return;
-        callbacks.onWorkspaceUpdate(mapWorkspaceDocToPartial(snap.data()));
+        const d = snap.data();
+        callbacks.onWorkspaceUpdate(mapWorkspaceDocToPartial(d));
+        if (callbacks.onNotificationsSync) {
+          callbacks.onNotificationsSync(mapCloudNotificationsPayload(d));
+        }
       },
       (err) => {
         console.error(`Firestore listener error (${wsPath}):`, err);

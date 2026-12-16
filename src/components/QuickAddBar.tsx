@@ -66,6 +66,7 @@ interface QuickAddBarProps {
   onQuickCreate: (payload: QuickAddSubmitPayload) => void;
   onOpenFullModal: (prefill: QuickAddSubmitPayload) => void;
   onOpenPresetModal?: () => void;
+  registerInlineCancel?: (id: string, onCancel: () => void) => () => void;
   zIndex?: number;
 }
 
@@ -81,6 +82,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   onQuickCreate,
   onOpenFullModal,
   onOpenPresetModal,
+  registerInlineCancel,
   zIndex,
 }) => {
   const [rawInput, setRawInput] = useState(initialText);
@@ -89,9 +91,26 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   const [manualTime, setManualTime] = useState<string | null>(null);
   const [manualCategory, setManualCategory] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(variant === 'sheet');
+  const [isInputFocused, setIsInputFocused] = useState(false);
+  const [panelDismissed, setPanelDismissed] = useState(false);
   const [showAllPresets, setShowAllPresets] = useState(false);
   const [showAllQuickCats, setShowAllQuickCats] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const showQuickPanel =
+    variant === 'sheet' || (!panelDismissed && (Boolean(rawInput.trim()) || expanded || isInputFocused));
+
+  useEffect(() => {
+    if (!registerInlineCancel || variant !== 'inline' || !showQuickPanel) return;
+    return registerInlineCancel('inline-quick-add', () => {
+      setExpanded(false);
+      setIsInputFocused(false);
+      setPanelDismissed(true);
+      setShowAllPresets(false);
+      setShowAllQuickCats(false);
+      inputRef.current?.blur();
+    });
+  }, [registerInlineCancel, variant, showQuickPanel]);
 
   useEffect(() => {
     if (initialText) setRawInput(initialText);
@@ -268,6 +287,14 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
     setSelectedPresetIds([]);
     setManualTime(null);
     setManualCategory(null);
+    if (variant === 'inline') {
+      setExpanded(false);
+      setIsInputFocused(false);
+      setPanelDismissed(false);
+      setShowAllPresets(false);
+      setShowAllQuickCats(false);
+      inputRef.current?.blur();
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -304,8 +331,16 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
             ref={inputRef}
             type="text"
             value={rawInput}
-            onFocus={() => setExpanded(true)}
-            onChange={(e) => setRawInput(e.target.value)}
+            onFocus={() => {
+              setPanelDismissed(false);
+              setIsInputFocused(true);
+              setExpanded(true);
+            }}
+            onBlur={() => setIsInputFocused(false)}
+            onChange={(e) => {
+              setPanelDismissed(false);
+              setRawInput(e.target.value);
+            }}
             placeholder='Ketik cepat: "Rapat besok 10:00 #Kerja !tinggi"'
             className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-base sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
           />
@@ -330,7 +365,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
       </div>
 
       {/* Live Smart-Parse Preview + Structured Quick Controls */}
-      {(rawInput.trim() || expanded) && (
+      {showQuickPanel && (
         <div className="space-y-3 pt-1">
           {(rawInput.trim() ||
             selectedPresetIds.length > 0 ||

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, BellRing, CalendarClock, Check, Clock, Trash2, X } from 'lucide-react';
+import { Bell, BellRing, BrushCleaning, CalendarClock, Check, Clock, X } from 'lucide-react';
 import type { InAppNotification } from '../types/taskflow';
 import { formatSnoozeLabel } from '../lib/utils';
 
@@ -101,10 +101,11 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
               <button
                 type="button"
                 onClick={onClearAll}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                title="Bersihkan semua notifikasi"
+                aria-label="Bersihkan semua notifikasi"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer shrink-0 transition-colors"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                Bersihkan
+                <BrushCleaning className="w-4 h-4" />
               </button>
             )}
           </div>

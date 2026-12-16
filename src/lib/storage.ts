@@ -701,6 +701,7 @@ export function createCleanGuestPayload(preserveTheme?: 'light' | 'dark'): Persi
     deletedIds: {},
     sentNotifications: {},
     inAppNotifications: [],
+    notificationsClearedAt: null,
     settings: def,
   };
 }
@@ -760,6 +761,7 @@ export function createInitialSeedPayload(): PersistedAppPayload {
     deletedIds: {},
     sentNotifications: {},
     inAppNotifications: [],
+    notificationsClearedAt: null,
     settings: createDefaultSettings(),
   };
 }
@@ -808,6 +810,8 @@ export async function loadLocalState(): Promise<{
     saved.lastOwnerUid = typeof saved.lastOwnerUid === 'string' ? saved.lastOwnerUid : null;
     saved.trashedTasks = purgeExpiredTrashedTasks(Array.isArray(saved.trashedTasks) ? saved.trashedTasks : []);
     saved.archivedHistory = Array.isArray(saved.archivedHistory) ? saved.archivedHistory : [];
+    saved.notificationsClearedAt =
+      typeof saved.notificationsClearedAt === 'string' ? saved.notificationsClearedAt.slice(0, 40) : null;
     saved.settings = sanitizeWorkspaceSettings(saved.settings, defSettings);
   }
 
