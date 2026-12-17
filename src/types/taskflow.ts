@@ -34,7 +34,7 @@ export interface QuickPresetItem {
   system?: boolean;
 }
 
-export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.13';
+export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.14';
 
 export type FloatingBarActionId =
   | 'bulk'
