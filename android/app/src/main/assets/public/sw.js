@@ -95,7 +95,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "revision": "1472fa1be7042b797aa0c9993e5e5aff"
   }, {
     "url": "index.html",
-    "revision": "f1abe6feaeaec7ae910f9be250c76ac7"
+    "revision": "dc1b59de4753b832463796788d8c2d39"
   }, {
     "url": "icon.svg",
     "revision": "692fdbf275e131055c68a0558e88e06b"
@@ -106,19 +106,19 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/web-xXOQTp40.js",
+    "url": "assets/web-WDukPXzd.js",
     "revision": null
   }, {
-    "url": "assets/web-uOQkmlIe.js",
+    "url": "assets/web-UeAZLSyS.js",
     "revision": null
   }, {
-    "url": "assets/web-CfND6Hy8.js",
+    "url": "assets/web-RWUNtUvQ.js",
     "revision": null
   }, {
-    "url": "assets/web-CJTYkBII.js",
+    "url": "assets/web-CZuj1riN.js",
     "revision": null
   }, {
-    "url": "assets/web-1cgHr2sC.js",
+    "url": "assets/web-C8qpXM8S.js",
     "revision": null
   }, {
     "url": "assets/rolldown-runtime-C_36Fl_j.js",
@@ -136,7 +136,7 @@ define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
     "url": "assets/index-D6wRwgWN.css",
     "revision": null
   }, {
-    "url": "assets/index-Cifnd95-.js",
+    "url": "assets/index-Bq6yngpH.js",
     "revision": null
   }, {
     "url": "assets/html2canvas-NuVdCEVr.js",

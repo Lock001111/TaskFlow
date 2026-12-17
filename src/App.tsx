@@ -197,9 +197,11 @@ import {
   applyWebAppUpdateReload,
   checkLatestApkRelease,
   clearDismissedWebUpdateVersion,
+  compareSemver,
   dismissWebUpdateVersion,
   getDefaultConfiguredGithubRepo,
   getDismissedWebUpdateVersion,
+  getEffectiveInstalledVersion,
   isSwUpdateReady,
   normalizeGithubRepo,
   SW_NEED_REFRESH_EVENT,
@@ -573,11 +575,14 @@ export default function App() {
       nextSentMap: Record<string, string> = sentNotificationsRef.current
     ) => {
       if (!user) return;
+      const cloudSafeNotifs = nextNotifs
+        .filter((n) => n.kind !== 'app_update' && n.taskId !== 'app_update')
+        .slice(0, 40);
       trackCloudWrite(
         syncNotificationsToCloud(
           user.uid,
           settingsRef.current,
-          nextNotifs.slice(0, 40),
+          cloudSafeNotifs,
           nextClearedAt,
           nextSentMap
         ),
@@ -619,7 +624,17 @@ export default function App() {
       setActivityLogs(payload.activityLogs);
       setDeletedIds(payload.deletedIds);
       setSentNotifications(payload.sentNotifications);
-      setInAppNotifications(payload.inAppNotifications);
+      const installedVerOnLoad = getEffectiveInstalledVersion();
+      const isNativeOnLoad = isCapacitorNativeRuntime();
+      setInAppNotifications(
+        (payload.inAppNotifications || []).filter((n) => {
+          if (n.kind !== 'app_update' && n.taskId !== 'app_update') return true;
+          if (!isNativeOnLoad && /apk/i.test(`${n.title} ${n.body}`)) return false;
+          const verMatch = /^app_update_(.+)$/.exec(n.id);
+          if (verMatch && compareSemver(verMatch[1], installedVerOnLoad) <= 0) return false;
+          return true;
+        })
+      );
       setNotificationsClearedAt(payload.notificationsClearedAt ?? null);
       let mergedSettings = payload.settings;
       try {
@@ -877,13 +892,22 @@ export default function App() {
               setNotificationsClearedAt(effectiveCleared);
             }
             setInAppNotifications((prev) => {
+              const currentInstalledVer = getEffectiveInstalledVersion();
+              const isStaleAppUpdate = (n: InAppNotification) => {
+                if (n.kind !== 'app_update' && n.taskId !== 'app_update') return false;
+                const verMatch = /^app_update_(.+)$/.exec(n.id);
+                if (!verMatch) return false;
+                return compareSemver(verMatch[1], currentInstalledVer) <= 0;
+              };
               const localAppUpdates = prev.filter(
                 (n) =>
                   (n.kind === 'app_update' || n.taskId === 'app_update') &&
+                  !isStaleAppUpdate(n) &&
                   (!effectiveCleared || n.createdAt > effectiveCleared)
               );
               const byId = new Map<string, InAppNotification>();
               for (const n of cloudNotifs) {
+                if (n.kind === 'app_update' || n.taskId === 'app_update') continue;
                 if (effectiveCleared && n.createdAt <= effectiveCleared) continue;
                 byId.set(n.id, n);
               }
