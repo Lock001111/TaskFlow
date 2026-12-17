@@ -344,6 +344,78 @@ function fromFirestoreTime(val: unknown, fallbackIso: string): string {
   return fallbackIso;
 }
 
+function buildWorkspaceSettingsFields(settings: WorkspaceSettings): Record<string, unknown> {
+  return {
+    theme: settings.theme === 'dark' ? 'dark' : 'light',
+    soundEnabled: settings.soundEnabled !== false,
+    pushEnabled: settings.pushEnabled !== false,
+    deadlineSnoozeMinutes: Math.max(
+      1,
+      Math.min(10080, Math.round(Number(settings.deadlineSnoozeMinutes) || 15))
+    ),
+    reminderSnoozeMinutes: Math.max(
+      1,
+      Math.min(10080, Math.round(Number(settings.reminderSnoozeMinutes) || 60))
+    ),
+    quickAddDefaultTimeMode: (
+      ['fixed', 'now', 'plus_1h', 'plus_2h', 'plus_3h', 'custom_offset'].includes(
+        String(settings.quickAddDefaultTimeMode || '')
+      )
+        ? settings.quickAddDefaultTimeMode
+        : 'fixed'
+    ) as QuickAddDefaultTimeMode,
+    quickAddDefaultTimeFixed: isValidTimeStr(settings.quickAddDefaultTimeFixed)
+      ? String(settings.quickAddDefaultTimeFixed).slice(0, 10)
+      : '09:00',
+    quickAddDefaultTimeOffsetMinutes: Math.max(
+      1,
+      Math.min(1440, Math.round(Number(settings.quickAddDefaultTimeOffsetMinutes) || 60))
+    ),
+    tasksCollapseQuickAdd: Boolean(settings.tasksCollapseQuickAdd),
+    tasksCollapseControls: Boolean(settings.tasksCollapseControls),
+    tasksCollapseFilters: Boolean(settings.tasksCollapseFilters),
+    tasksCollapsePeriod: Boolean(settings.tasksCollapsePeriod),
+    tasksCollapseQuickPresets: Boolean(settings.tasksCollapseQuickPresets),
+    autoCheckApkUpdate: settings.autoCheckApkUpdate !== false,
+    githubUpdateRepo: (settings.githubUpdateRepo || '').trim().slice(0, 160),
+    fcmEnabled: Boolean(settings.fcmEnabled),
+    fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
+    categories: sanitizeCategoriesForCloud(settings.categories),
+    managedTags: sanitizeManagedTagsForCloud(settings.managedTags),
+    notificationTemplates: sanitizeNotifTemplatesForCloud(settings.notificationTemplates),
+    taskTemplates: sanitizeTaskTemplatesForCloud(settings.taskTemplates),
+    quickAddPresets: sanitizeQuickPresetsForCloud(settings.quickAddPresets),
+    selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
+    targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
+    categoryCalendarMap: sanitizeCategoryCalendarMap(settings.categoryCalendarMap),
+    twoWayCalendarSync: settings.twoWayCalendarSync !== false,
+    autoArchiveDays: Math.max(0, Math.min(3650, Math.round(settings.autoArchiveDays ?? 180))),
+    defaultTaskDensity: settings.defaultTaskDensity === 'normal' ? 'normal' : 'compact',
+    defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
+    floatingBarEnabled: settings.floatingBarEnabled !== false,
+    floatingBarActions: sanitizeFloatingBarActionsForCloud(
+      settings.floatingBarActions,
+      (settings.floatingBarQuickFilterIds || []).length > 0
+    ),
+    floatingBarQuickFilterIds: sanitizeFloatingBarQuickFilterIdsForCloud(settings.floatingBarQuickFilterIds),
+    floatingBarShowLabels: settings.floatingBarShowLabels !== false,
+    quickCategoryFilters: sanitizeQuickCategoryFiltersForCloud(settings.quickCategoryFilters),
+    autoSnapshotEnabled: Boolean(settings.autoSnapshotEnabled),
+    autoSnapshotIntervalMinutes:
+      typeof settings.autoSnapshotIntervalMinutes === 'number' &&
+      settings.autoSnapshotIntervalMinutes > 0
+        ? Math.max(5, Math.min(43200, Math.round(settings.autoSnapshotIntervalMinutes)))
+        : 1440,
+    pinnedHeaders: settings.pinnedHeaders || {
+      myday: false,
+      tasks: false,
+      calendar: false,
+      history: false,
+      settings: false,
+    },
+  };
+}
+
 export async function ensureWorkspaceDoc(
   userId: string,
   settings: WorkspaceSettings
@@ -356,73 +428,7 @@ export async function ensureWorkspaceDoc(
     if (!snap.exists()) {
       await setDoc(ref, {
         ownerId: userId,
-        theme: settings.theme === 'dark' ? 'dark' : 'light',
-        soundEnabled: settings.soundEnabled !== false,
-        pushEnabled: settings.pushEnabled !== false,
-        deadlineSnoozeMinutes: Math.max(
-          1,
-          Math.min(10080, Math.round(Number(settings.deadlineSnoozeMinutes) || 15))
-        ),
-        reminderSnoozeMinutes: Math.max(
-          1,
-          Math.min(10080, Math.round(Number(settings.reminderSnoozeMinutes) || 60))
-        ),
-        quickAddDefaultTimeMode: (
-          ['fixed', 'now', 'plus_1h', 'plus_2h', 'plus_3h', 'custom_offset'].includes(
-            String(settings.quickAddDefaultTimeMode || '')
-          )
-            ? settings.quickAddDefaultTimeMode
-            : 'fixed'
-        ) as QuickAddDefaultTimeMode,
-        quickAddDefaultTimeFixed: isValidTimeStr(settings.quickAddDefaultTimeFixed)
-          ? String(settings.quickAddDefaultTimeFixed).slice(0, 10)
-          : '09:00',
-        quickAddDefaultTimeOffsetMinutes: Math.max(
-          1,
-          Math.min(1440, Math.round(Number(settings.quickAddDefaultTimeOffsetMinutes) || 60))
-        ),
-        tasksCollapseQuickAdd: Boolean(settings.tasksCollapseQuickAdd),
-        tasksCollapseControls: Boolean(settings.tasksCollapseControls),
-        tasksCollapseFilters: Boolean(settings.tasksCollapseFilters),
-        tasksCollapsePeriod: Boolean(settings.tasksCollapsePeriod),
-        tasksCollapseQuickPresets: Boolean(settings.tasksCollapseQuickPresets),
-        autoCheckApkUpdate: settings.autoCheckApkUpdate !== false,
-        githubUpdateRepo: (settings.githubUpdateRepo || '').trim().slice(0, 160),
-        fcmEnabled: Boolean(settings.fcmEnabled),
-        fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
-        categories: sanitizeCategoriesForCloud(settings.categories),
-        managedTags: sanitizeManagedTagsForCloud(settings.managedTags),
-        notificationTemplates: sanitizeNotifTemplatesForCloud(settings.notificationTemplates),
-        taskTemplates: sanitizeTaskTemplatesForCloud(settings.taskTemplates),
-        quickAddPresets: sanitizeQuickPresetsForCloud(settings.quickAddPresets),
-        selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
-        targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
-        categoryCalendarMap: sanitizeCategoryCalendarMap(settings.categoryCalendarMap),
-        twoWayCalendarSync: settings.twoWayCalendarSync !== false,
-        autoArchiveDays: Math.max(0, Math.min(3650, Math.round(settings.autoArchiveDays ?? 180))),
-        defaultTaskDensity: settings.defaultTaskDensity === 'normal' ? 'normal' : 'compact',
-        defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
-        floatingBarEnabled: settings.floatingBarEnabled !== false,
-        floatingBarActions: sanitizeFloatingBarActionsForCloud(
-          settings.floatingBarActions,
-          (settings.floatingBarQuickFilterIds || []).length > 0
-        ),
-        floatingBarQuickFilterIds: sanitizeFloatingBarQuickFilterIdsForCloud(settings.floatingBarQuickFilterIds),
-        floatingBarShowLabels: settings.floatingBarShowLabels !== false,
-        quickCategoryFilters: sanitizeQuickCategoryFiltersForCloud(settings.quickCategoryFilters),
-        autoSnapshotEnabled: Boolean(settings.autoSnapshotEnabled),
-        autoSnapshotIntervalMinutes:
-          typeof settings.autoSnapshotIntervalMinutes === 'number' &&
-          settings.autoSnapshotIntervalMinutes > 0
-            ? Math.max(5, Math.min(43200, Math.round(settings.autoSnapshotIntervalMinutes)))
-            : 1440,
-        pinnedHeaders: settings.pinnedHeaders || {
-          myday: false,
-          tasks: false,
-          calendar: false,
-          history: false,
-          settings: false,
-        },
+        ...buildWorkspaceSettingsFields(settings),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -435,80 +441,31 @@ export async function ensureWorkspaceDoc(
 
 export async function syncWorkspaceSettingsToCloud(
   userId: string,
-  settings: WorkspaceSettings
+  settings: WorkspaceSettings,
+  changedKeys?: (keyof WorkspaceSettings)[]
 ): Promise<void> {
   const path = `users/${userId}`;
   const ref = doc(db, 'users', userId);
   try {
+    const fullFields = buildWorkspaceSettingsFields(settings);
+    let updatePayload: Record<string, unknown>;
+    if (changedKeys && changedKeys.length > 0) {
+      updatePayload = {};
+      for (const k of changedKeys) {
+        const keyStr = String(k);
+        if (Object.prototype.hasOwnProperty.call(fullFields, keyStr)) {
+          updatePayload[keyStr] = fullFields[keyStr];
+        }
+      }
+      if (Object.keys(updatePayload).length === 0) {
+        return;
+      }
+    } else {
+      updatePayload = fullFields;
+    }
     await ensureWorkspaceDoc(userId, settings);
     await updateDoc(ref, {
-      theme: settings.theme === 'dark' ? 'dark' : 'light',
-      soundEnabled: settings.soundEnabled !== false,
-      pushEnabled: settings.pushEnabled !== false,
-      deadlineSnoozeMinutes: Math.max(
-        1,
-        Math.min(10080, Math.round(Number(settings.deadlineSnoozeMinutes) || 15))
-      ),
-      reminderSnoozeMinutes: Math.max(
-        1,
-        Math.min(10080, Math.round(Number(settings.reminderSnoozeMinutes) || 60))
-      ),
-      quickAddDefaultTimeMode: (
-        ['fixed', 'now', 'plus_1h', 'plus_2h', 'plus_3h', 'custom_offset'].includes(
-          String(settings.quickAddDefaultTimeMode || '')
-        )
-          ? settings.quickAddDefaultTimeMode
-          : 'fixed'
-      ) as QuickAddDefaultTimeMode,
-      quickAddDefaultTimeFixed: isValidTimeStr(settings.quickAddDefaultTimeFixed)
-        ? String(settings.quickAddDefaultTimeFixed).slice(0, 10)
-        : '09:00',
-      quickAddDefaultTimeOffsetMinutes: Math.max(
-        1,
-        Math.min(1440, Math.round(Number(settings.quickAddDefaultTimeOffsetMinutes) || 60))
-      ),
-      tasksCollapseQuickAdd: Boolean(settings.tasksCollapseQuickAdd),
-      tasksCollapseControls: Boolean(settings.tasksCollapseControls),
-      tasksCollapseFilters: Boolean(settings.tasksCollapseFilters),
-      tasksCollapsePeriod: Boolean(settings.tasksCollapsePeriod),
-      tasksCollapseQuickPresets: Boolean(settings.tasksCollapseQuickPresets),
-      autoCheckApkUpdate: settings.autoCheckApkUpdate !== false,
-      githubUpdateRepo: (settings.githubUpdateRepo || '').trim().slice(0, 160),
-      fcmEnabled: Boolean(settings.fcmEnabled),
-      fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
-      categories: sanitizeCategoriesForCloud(settings.categories),
-      managedTags: sanitizeManagedTagsForCloud(settings.managedTags),
-      notificationTemplates: sanitizeNotifTemplatesForCloud(settings.notificationTemplates),
-      taskTemplates: sanitizeTaskTemplatesForCloud(settings.taskTemplates),
-      quickAddPresets: sanitizeQuickPresetsForCloud(settings.quickAddPresets),
-      selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
-      targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
-      categoryCalendarMap: sanitizeCategoryCalendarMap(settings.categoryCalendarMap),
-      twoWayCalendarSync: settings.twoWayCalendarSync !== false,
-      autoArchiveDays: Math.max(0, Math.min(3650, Math.round(settings.autoArchiveDays ?? 180))),
-      defaultTaskDensity: settings.defaultTaskDensity === 'normal' ? 'normal' : 'compact',
-      defaultTaskViewMode: settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list',
-      floatingBarEnabled: settings.floatingBarEnabled !== false,
-      floatingBarActions: sanitizeFloatingBarActionsForCloud(
-        settings.floatingBarActions,
-        (settings.floatingBarQuickFilterIds || []).length > 0
-      ),
-      floatingBarQuickFilterIds: sanitizeFloatingBarQuickFilterIdsForCloud(settings.floatingBarQuickFilterIds),
-      floatingBarShowLabels: settings.floatingBarShowLabels !== false,
-      quickCategoryFilters: sanitizeQuickCategoryFiltersForCloud(settings.quickCategoryFilters),
-      autoSnapshotEnabled: Boolean(settings.autoSnapshotEnabled),
-      autoSnapshotIntervalMinutes:
-        typeof settings.autoSnapshotIntervalMinutes === 'number' &&
-        settings.autoSnapshotIntervalMinutes > 0
-          ? Math.max(5, Math.min(43200, Math.round(settings.autoSnapshotIntervalMinutes)))
-          : 1440,
-      pinnedHeaders: settings.pinnedHeaders || {
-        myday: false,
-        tasks: false,
-        calendar: false,
-        history: false,
-        settings: false,
-      },
+      ...updatePayload,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {

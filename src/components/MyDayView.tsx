@@ -53,7 +53,6 @@ interface MyDayViewProps {
   quickPresets?: QuickPresetItem[];
   defaultTimeConfig?: QuickAddDefaultTimeConfig | null;
   showQuickInbox?: boolean;
-  onToggleQuickInbox?: () => void;
   pinned: boolean;
   density?: TaskDensity;
   onToggleDensity?: () => void;
@@ -80,7 +79,6 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
   quickPresets,
   defaultTimeConfig,
   showQuickInbox = false,
-  onToggleQuickInbox,
   pinned,
   density = 'compact',
   onToggleDensity,
@@ -747,37 +745,6 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
               />
             </div>
           </div>
-
-          {onToggleQuickInbox && (
-            <button
-              type="button"
-              onClick={onToggleQuickInbox}
-              title={
-                showQuickInbox
-                  ? 'Sembunyikan Inbox Input Cepat'
-                  : 'Tampilkan Inbox Input Cepat'
-              }
-              className={`inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                showQuickInbox
-                  ? 'bg-amber-600 border-amber-600 text-white'
-                  : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'
-              }`}
-            >
-              <Inbox className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Inbox</span>
-              {inboxNeedsDetails.length > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
-                    showQuickInbox
-                      ? 'bg-white/20 text-white'
-                      : 'bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300'
-                  }`}
-                >
-                  {inboxNeedsDetails.length}
-                </span>
-              )}
-            </button>
-          )}
 
           {onToggleDensity && (
             <button

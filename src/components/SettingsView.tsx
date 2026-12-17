@@ -299,19 +299,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [editingColorValue, setEditingColorValue] = useState('#4f46e5');
   const [renamingSub, setRenamingSub] = useState<{ catId: string; oldSub: string } | null>(null);
   const [renamingSubText, setRenamingSubText] = useState('');
-  const [editingSubSnooze, setEditingSubSnooze] = useState<{ catId: string; sub: string } | null>(null);
-  const [customSubSnoozeText, setCustomSubSnoozeText] = useState('');
-  const [customCatSnoozeInputs, setCustomCatSnoozeInputs] = useState<Record<string, string>>({});
+  const [snoozeTargetCatId, setSnoozeTargetCatId] = useState<string>(
+    () => settings.categories[0]?.id || ''
+  );
+  const [snoozeTargetSub, setSnoozeTargetSub] = useState<string>('');
+  const [snoozeRuleMinutes, setSnoozeRuleMinutes] = useState<number>(30);
   const [catReorderMode, setCatReorderMode] = useState(false);
   const [draggingCatId, setDraggingCatId] = useState<string | null>(null);
   const [dragOverCatId, setDragOverCatId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (activeTab !== 'general' && activeTab !== 'categories') {
+    if (
+      settings.categories.length > 0 &&
+      !settings.categories.some((c) => c.id === snoozeTargetCatId)
+    ) {
+      setSnoozeTargetCatId(settings.categories[0].id);
+      setSnoozeTargetSub('');
+    }
+  }, [settings.categories, snoozeTargetCatId]);
+
+  useEffect(() => {
+    if (activeTab !== 'categories') {
       setRenamingCatId(null);
       setEditingColorCatId(null);
       setRenamingSub(null);
-      setEditingSubSnooze(null);
       setCatReorderMode(false);
     }
   }, [activeTab]);
@@ -360,6 +371,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
     { id: 'general', label: 'General', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
+    { id: 'categories', label: 'Kategori & Tunda', icon: <Tag className="w-3.5 h-3.5" /> },
     { id: 'sync', label: 'Cloud Sync & PWA', icon: <Cloud className="w-3.5 h-3.5" /> },
     { id: 'calendar', label: 'Google Calendar', icon: <Calendar className="w-3.5 h-3.5" /> },
     { id: 'notifications', label: 'Push Notifikasi', icon: <Bell className="w-3.5 h-3.5" /> },
@@ -774,20 +786,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {/* TAB 1: GENERAL (TOOLS, FLOATING TOOLBAR & CATEGORIES) */}
-        {(activeTab === 'general' || activeTab === 'categories') && (
-          <div className="space-y-5">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/80 dark:border-slate-800">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                    <SlidersHorizontal className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    Alat Cepat, Template &amp; Toolbar Melayang
-                  </h2>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Atur template tugas, pemicu catat cepat, preset filter, dan tombol toolbar mengambang.
-                  </p>
-                </div>
+        {/* TAB 1: GENERAL (PRODUCTIVITY TOOLS, QUICK ADD, FLOATING TOOLBAR & APK UPDATE) */}
+        {activeTab === 'general' && (
+          <div className="space-y-6">
+            {/* Subjudul 1: Alat Produktivitas & Template */}
+            <section className="space-y-3">
+              <div className="pb-2 border-b border-slate-200/80 dark:border-slate-800">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  1. Alat Produktivitas &amp; Template
+                </span>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
+                  <BookMarked className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  Template Tugas, Catat Cepat &amp; Preset Filter
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Kelola template checklist, kata pemicu catat cepat, dan tombol preset filter satu-klik.
+                </p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -851,6 +865,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 </div>
               )}
+              </div>
+            </section>
+
+            {/* Subjudul 2: Pengaturan Catat Cepat */}
+            <section className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+              <div className="pb-1">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  2. Pengaturan Catat Cepat
+                </span>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-amber-500" />
+                  Jadwal &amp; Jam Default Input Cepat
+                </h2>
               </div>
 
               {/* Quick-Add Default Time Settings */}
@@ -951,9 +978,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 );
               })()}
-            </div>
+            </section>
 
-            {/* Customizable Floating Scroll Toolbar Settings */}
+            {/* Subjudul 3: Toolbar Navigasi Melayang */}
+            <section className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+              <div className="pb-1">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  3. Toolbar Navigasi Melayang
+                </span>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  Aksi Cepat Saat Halaman Di-Scroll
+                </h2>
+              </div>
             {(() => {
               const fbEnabled = settings.floatingBarEnabled !== false;
               const fbShowLabels = settings.floatingBarShowLabels !== false;
@@ -1161,8 +1198,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               );
             })()}
+            </section>
 
-            {/* App & APK Auto-Update Section */}
+            {/* Subjudul 4: Aplikasi & Pembaruan APK */}
+            <section className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+              <div className="pb-1">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  4. Aplikasi &amp; Pembaruan APK
+                </span>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
+                  <Smartphone className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  Versi Aplikasi &amp; Cek Update Otomatis
+                </h2>
+              </div>
             {(() => {
               const installedVer = getEffectiveInstalledVersion();
               const defaultRepo = getDefaultConfiguredGithubRepo();
@@ -1310,16 +1358,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               );
             })()}
+            </section>
+          </div>
+        )}
 
-            {/* Category Management Grouping Section */}
-            <div className="space-y-3 pt-3 border-t-2 border-slate-200/80 dark:border-slate-800">
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {/* TAB 2: KATEGORI, TUNDA NOTIFIKASI & HASHTAG */}
+        {activeTab === 'categories' && (
+          <div className="space-y-6">
+            {/* Section 1: Category & Subcategory Management (Clean, without inline snooze clutter) */}
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2 border-b border-slate-200/80 dark:border-slate-800">
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                    1. Kategori &amp; Subkategori
+                  </span>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
                     <Tag className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    Manajemen Kategori, Subkategori &amp; Hashtag
+                    Manajemen Kategori &amp; Subkategori
                   </h2>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     Urutan kategori di sini berlaku sebagai urutan pengelompokan default di Daftar Tugas &amp; Fokus.
                   </p>
                 </div>
@@ -1679,37 +1736,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 </div>
                               );
                             }
-                            const subSnooze = c.subcategorySnoozeMinutes?.[sn] ?? null;
-                            const isEditingSnoozeThisSub =
-                              editingSubSnooze?.catId === c.id && editingSubSnooze.sub === sn;
                             return (
                               <span
                                 key={sn}
                                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200"
                               >
                                 <span>{sn}</span>
-                                {onUpdateSubcategorySnooze && (
-                                  <button
-                                    type="button"
-                                    title="Atur tunda notifikasi subkategori ini"
-                                    onClick={() => {
-                                      if (isEditingSnoozeThisSub) {
-                                        setEditingSubSnooze(null);
-                                      } else {
-                                        setEditingSubSnooze({ catId: c.id, sub: sn });
-                                        setCustomSubSnoozeText(subSnooze ? String(subSnooze) : '');
-                                      }
-                                    }}
-                                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
-                                      subSnooze
-                                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
-                                        : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-indigo-600'
-                                    }`}
-                                  >
-                                    <Clock className="w-2.5 h-2.5" />
-                                    {subSnooze ? formatSnoozeLabel(subSnooze) : 'Tunda'}
-                                  </button>
-                                )}
                                 <button
                                   type="button"
                                   title="Edit subkategori"
@@ -1734,70 +1766,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               </span>
                             );
                           })}
-                        </div>
-                      )}
-                      {onUpdateSubcategorySnooze && editingSubSnooze?.catId === c.id && (
-                        <div className="p-2.5 rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/20 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
-                              Tunda Subkategori: {editingSubSnooze.sub}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setEditingSubSnooze(null)}
-                              className="text-[10.5px] font-semibold text-slate-500 hover:text-slate-700 cursor-pointer"
-                            >
-                              Tutup
-                            </button>
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {[null, 5, 10, 15, 30, 60, 120, 1440].map((val) => {
-                              const currentVal = c.subcategorySnoozeMinutes?.[editingSubSnooze.sub] ?? null;
-                              const active = currentVal === val;
-                              return (
-                                <button
-                                  key={`msub_snz_${val ?? 'def'}`}
-                                  type="button"
-                                  onClick={() => {
-                                    onUpdateSubcategorySnooze(c.id, editingSubSnooze.sub, val);
-                                    setCustomSubSnoozeText(val ? String(val) : '');
-                                  }}
-                                  className={`px-2 py-0.5 rounded border text-[10.5px] font-semibold cursor-pointer ${
-                                    active
-                                      ? 'bg-amber-600 border-amber-600 text-white'
-                                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                                  }`}
-                                >
-                                  {val === null ? 'Ikuti Kategori' : formatSnoozeLabel(val)}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              min={1}
-                              max={10080}
-                              value={customSubSnoozeText}
-                              onChange={(e) => setCustomSubSnoozeText(e.target.value)}
-                              placeholder="Menit kustom..."
-                              className="w-28 h-7 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const n = Math.round(Number(customSubSnoozeText));
-                                onUpdateSubcategorySnooze(
-                                  c.id,
-                                  editingSubSnooze.sub,
-                                  Number.isFinite(n) && n >= 1 ? Math.min(10080, n) : null
-                                );
-                              }}
-                              className="h-7 px-2.5 rounded bg-amber-600 text-white text-[10.5px] font-semibold cursor-pointer"
-                            >
-                              Terapkan
-                            </button>
-                          </div>
                         </div>
                       )}
                       <div className="flex gap-1.5 pt-0.5">
@@ -1830,77 +1798,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </button>
                       </div>
                     </div>
-
-                    {onUpdateCategorySnooze && (
-                      <div className="space-y-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wide inline-flex items-center gap-1">
-                            <Clock className="w-3 h-3" />
-                            Tunda Notifikasi Kategori
-                          </span>
-                          <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                            {c.snoozeMinutes ? formatSnoozeLabel(c.snoozeMinutes) : 'Default Global'}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <select
-                            value={
-                              c.snoozeMinutes == null
-                                ? ''
-                                : [5, 10, 15, 30, 60, 120, 180, 1440].includes(c.snoozeMinutes)
-                                ? String(c.snoozeMinutes)
-                                : 'custom'
-                            }
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              if (val === '') {
-                                onUpdateCategorySnooze(c.id, null);
-                              } else if (val === 'custom') {
-                                setCustomCatSnoozeInputs((p) => ({
-                                  ...p,
-                                  [c.id]: String(c.snoozeMinutes || 45),
-                                }));
-                                if (!c.snoozeMinutes) onUpdateCategorySnooze(c.id, 45);
-                              } else {
-                                onUpdateCategorySnooze(c.id, Number(val));
-                              }
-                            }}
-                            className="flex-1 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
-                          >
-                            <option value="">Default Global</option>
-                            <option value="5">5 Menit</option>
-                            <option value="10">10 Menit</option>
-                            <option value="15">15 Menit</option>
-                            <option value="30">30 Menit</option>
-                            <option value="60">1 Jam</option>
-                            <option value="120">2 Jam</option>
-                            <option value="180">3 Jam</option>
-                            <option value="1440">Besok (24 Jam)</option>
-                            <option value="custom">Kustom Menit...</option>
-                          </select>
-                          {(c.snoozeMinutes != null &&
-                            ![5, 10, 15, 30, 60, 120, 180, 1440].includes(c.snoozeMinutes)) ||
-                          customCatSnoozeInputs[c.id] !== undefined ? (
-                            <input
-                              type="number"
-                              min={1}
-                              max={10080}
-                              value={customCatSnoozeInputs[c.id] ?? String(c.snoozeMinutes || '')}
-                              onChange={(e) => {
-                                const raw = e.target.value;
-                                setCustomCatSnoozeInputs((p) => ({ ...p, [c.id]: raw }));
-                                const num = Math.round(Number(raw));
-                                if (Number.isFinite(num) && num >= 1) {
-                                  onUpdateCategorySnooze(c.id, Math.min(10080, num));
-                                }
-                              }}
-                              placeholder="Menit"
-                              className="w-20 h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                            />
-                          ) : null}
-                        </div>
-                      </div>
-                    )}
 
                     <div className="space-y-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
                       <div className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wide">
@@ -1969,8 +1866,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {catReorderMode && <th className="py-2.5 px-3 text-left w-36">Urutan</th>}
                     <th className="py-2.5 px-3 text-left w-16">Warna</th>
                     <th className="py-2.5 px-3 text-left min-w-[150px]">Nama Kategori</th>
-                    <th className="py-2.5 px-3 text-left min-w-[240px]">Subkategori &amp; Tunda</th>
-                    <th className="py-2.5 px-3 text-left min-w-[150px]">Tunda Notifikasi</th>
+                    <th className="py-2.5 px-3 text-left min-w-[240px]">Subkategori (Urut Abjad)</th>
                     <th className="py-2.5 px-3 text-left min-w-[200px]">Hashtag Default</th>
                     <th className="py-2.5 px-3 text-left w-24">Aktif</th>
                     <th className="py-2.5 px-3 text-right w-24">Aksi</th>
@@ -2205,37 +2101,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     </div>
                                   );
                                 }
-                                const subSnooze = c.subcategorySnoozeMinutes?.[sn] ?? null;
-                                const isEditingSnoozeThisSub =
-                                  editingSubSnooze?.catId === c.id && editingSubSnooze.sub === sn;
                                 return (
                                   <span
                                     key={sn}
                                     className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium"
                                   >
                                     <span>{sn}</span>
-                                    {onUpdateSubcategorySnooze && (
-                                      <button
-                                        type="button"
-                                        title="Atur tunda notifikasi subkategori ini"
-                                        onClick={() => {
-                                          if (isEditingSnoozeThisSub) {
-                                            setEditingSubSnooze(null);
-                                          } else {
-                                            setEditingSubSnooze({ catId: c.id, sub: sn });
-                                            setCustomSubSnoozeText(subSnooze ? String(subSnooze) : '');
-                                          }
-                                        }}
-                                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
-                                          subSnooze
-                                            ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
-                                            : 'bg-white dark:bg-slate-700 text-slate-500 dark:text-slate-300 hover:text-indigo-600'
-                                        }`}
-                                      >
-                                        <Clock className="w-2.5 h-2.5" />
-                                        {subSnooze ? formatSnoozeLabel(subSnooze) : 'Tunda'}
-                                      </button>
-                                    )}
                                     <button
                                       type="button"
                                       title="Edit subkategori"
@@ -2260,70 +2131,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   </span>
                                 );
                               })}
-                            </div>
-                          )}
-                          {onUpdateSubcategorySnooze && editingSubSnooze?.catId === c.id && (
-                            <div className="p-2 rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/20 space-y-1.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[10.5px] font-bold text-amber-900 dark:text-amber-200">
-                                  Tunda Subkategori: {editingSubSnooze.sub}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingSubSnooze(null)}
-                                  className="text-[10px] font-semibold text-slate-500 hover:text-slate-700 cursor-pointer"
-                                >
-                                  Tutup
-                                </button>
-                              </div>
-                              <div className="flex flex-wrap gap-1">
-                                {[null, 5, 10, 15, 30, 60, 120, 1440].map((val) => {
-                                  const currentVal = c.subcategorySnoozeMinutes?.[editingSubSnooze.sub] ?? null;
-                                  const active = currentVal === val;
-                                  return (
-                                    <button
-                                      key={`dsub_snz_${val ?? 'def'}`}
-                                      type="button"
-                                      onClick={() => {
-                                        onUpdateSubcategorySnooze(c.id, editingSubSnooze.sub, val);
-                                        setCustomSubSnoozeText(val ? String(val) : '');
-                                      }}
-                                      className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${
-                                        active
-                                          ? 'bg-amber-600 border-amber-600 text-white'
-                                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                                      }`}
-                                    >
-                                      {val === null ? 'Ikuti Kategori' : formatSnoozeLabel(val)}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              <div className="flex items-center gap-1">
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={10080}
-                                  value={customSubSnoozeText}
-                                  onChange={(e) => setCustomSubSnoozeText(e.target.value)}
-                                  placeholder="Menit..."
-                                  className="w-20 h-6 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10.5px]"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const n = Math.round(Number(customSubSnoozeText));
-                                    onUpdateSubcategorySnooze(
-                                      c.id,
-                                      editingSubSnooze.sub,
-                                      Number.isFinite(n) && n >= 1 ? Math.min(10080, n) : null
-                                    );
-                                  }}
-                                  className="h-6 px-2 rounded bg-amber-600 text-white text-[10px] font-semibold cursor-pointer"
-                                >
-                                  OK
-                                </button>
-                              </div>
                             </div>
                           )}
                           <div className="flex items-center gap-1.5">
@@ -2355,69 +2162,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               + Sub
                             </button>
                           </div>
-                        </td>
-                        <td className="py-3 px-3 space-y-1.5">
-                          {onUpdateCategorySnooze ? (
-                            <>
-                              <select
-                                value={
-                                  c.snoozeMinutes == null
-                                    ? ''
-                                    : [5, 10, 15, 30, 60, 120, 180, 1440].includes(c.snoozeMinutes)
-                                    ? String(c.snoozeMinutes)
-                                    : 'custom'
-                                }
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  if (val === '') {
-                                    onUpdateCategorySnooze(c.id, null);
-                                  } else if (val === 'custom') {
-                                    setCustomCatSnoozeInputs((p) => ({
-                                      ...p,
-                                      [c.id]: String(c.snoozeMinutes || 45),
-                                    }));
-                                    if (!c.snoozeMinutes) onUpdateCategorySnooze(c.id, 45);
-                                  } else {
-                                    onUpdateCategorySnooze(c.id, Number(val));
-                                  }
-                                }}
-                                className="w-full h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-medium text-slate-800 dark:text-slate-100"
-                              >
-                                <option value="">Default Global</option>
-                                <option value="5">5 Menit</option>
-                                <option value="10">10 Menit</option>
-                                <option value="15">15 Menit</option>
-                                <option value="30">30 Menit</option>
-                                <option value="60">1 Jam</option>
-                                <option value="120">2 Jam</option>
-                                <option value="180">3 Jam</option>
-                                <option value="1440">Besok (24 Jam)</option>
-                                <option value="custom">Kustom Menit...</option>
-                              </select>
-                              {((c.snoozeMinutes != null &&
-                                ![5, 10, 15, 30, 60, 120, 180, 1440].includes(c.snoozeMinutes)) ||
-                                customCatSnoozeInputs[c.id] !== undefined) && (
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={10080}
-                                  value={customCatSnoozeInputs[c.id] ?? String(c.snoozeMinutes || '')}
-                                  onChange={(e) => {
-                                    const raw = e.target.value;
-                                    setCustomCatSnoozeInputs((p) => ({ ...p, [c.id]: raw }));
-                                    const num = Math.round(Number(raw));
-                                    if (Number.isFinite(num) && num >= 1) {
-                                      onUpdateCategorySnooze(c.id, Math.min(10080, num));
-                                    }
-                                  }}
-                                  placeholder="Menit..."
-                                  className="w-full h-7 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
-                                />
-                              )}
-                            </>
-                          ) : (
-                            <span className="text-slate-400 text-[11px]">Default</span>
-                          )}
                         </td>
                         <td className="py-3 px-3 space-y-2">
                           {(c.tags || []).length > 0 && (
@@ -2511,15 +2255,374 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </tbody>
               </table>
             </div>
+            </section>
 
+            {/* Section 2: Dedicated Notification Snooze Settings (Global + Custom Category/Subcategory Rules) */}
+            <section className="space-y-3.5 pt-3 border-t-2 border-slate-200/80 dark:border-slate-800">
+              <div className="pb-1">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                  2. Pengaturan Tunda Notifikasi (Snooze)
+                </span>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  Default Global &amp; Aturan Kustom per Kategori / Subkategori
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Pilih hanya kategori atau subkategori tertentu yang memerlukan waktu tunda berbeda dari pengaturan default global.
+                </p>
+              </div>
+
+              {/* Global Snooze Defaults */}
+              {(() => {
+                const dlSnooze = settings.deadlineSnoozeMinutes ?? 15;
+                const remSnooze = settings.reminderSnoozeMinutes ?? 60;
+                const quickSnoozeOpts = [
+                  { mins: 5, label: '5m' },
+                  { mins: 10, label: '10m' },
+                  { mins: 15, label: '15m' },
+                  { mins: 30, label: '30m' },
+                  { mins: 60, label: '1 Jam' },
+                  { mins: 180, label: '3 Jam' },
+                  { mins: 1440, label: 'Besok (24j)' },
+                ];
+                return (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                    <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-900/60 bg-slate-50 dark:bg-slate-800/40 p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                          Default Tunda Deadline
+                        </span>
+                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                          {formatSnoozeLabel(dlSnooze)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {quickSnoozeOpts.map((p) => (
+                          <button
+                            key={`cat_tab_dl_${p.mins}`}
+                            type="button"
+                            onClick={() => onUpdateSettings({ deadlineSnoozeMinutes: p.mins })}
+                            className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                              dlSnooze === p.mins
+                                ? 'bg-indigo-600 border-indigo-600 text-white'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-400'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                          Kustom (menit):
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10080}
+                          value={dlSnooze}
+                          onChange={(e) => {
+                            const v = Math.max(1, Math.min(10080, Math.round(Number(e.target.value) || 15)));
+                            onUpdateSettings({ deadlineSnoozeMinutes: v });
+                          }}
+                          className="w-24 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-teal-200/80 dark:border-teal-900/60 bg-slate-50 dark:bg-slate-800/40 p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-teal-700 dark:text-teal-300">
+                          Default Tunda Reminder
+                        </span>
+                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                          {formatSnoozeLabel(remSnooze)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {quickSnoozeOpts.map((p) => (
+                          <button
+                            key={`cat_tab_rem_${p.mins}`}
+                            type="button"
+                            onClick={() => onUpdateSettings({ reminderSnoozeMinutes: p.mins })}
+                            className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                              remSnooze === p.mins
+                                ? 'bg-teal-600 border-teal-600 text-white'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-teal-400'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                          Kustom (menit):
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10080}
+                          value={remSnooze}
+                          onChange={(e) => {
+                            const v = Math.max(1, Math.min(10080, Math.round(Number(e.target.value) || 60)));
+                            onUpdateSettings({ reminderSnoozeMinutes: v });
+                          }}
+                          className="w-24 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Custom Rule Picker & Active Overrides List */}
+              {(onUpdateCategorySnooze || onUpdateSubcategorySnooze) && (() => {
+                const selectedCat =
+                  settings.categories.find((c) => c.id === snoozeTargetCatId) ||
+                  settings.categories[0] ||
+                  null;
+                const availableSubs = selectedCat
+                  ? sortSubcategoriesAlpha(selectedCat.subcategories || [])
+                  : [];
+
+                const customRules: {
+                  key: string;
+                  catId: string;
+                  catName: string;
+                  catColor: string;
+                  subName: string | null;
+                  minutes: number;
+                }[] = [];
+
+                settings.categories.forEach((cat) => {
+                  if (typeof cat.snoozeMinutes === 'number' && cat.snoozeMinutes > 0) {
+                    customRules.push({
+                      key: `cat_${cat.id}`,
+                      catId: cat.id,
+                      catName: cat.name,
+                      catColor: cat.color || '#64748b',
+                      subName: null,
+                      minutes: cat.snoozeMinutes,
+                    });
+                  }
+                  if (cat.subcategorySnoozeMinutes) {
+                    Object.entries(cat.subcategorySnoozeMinutes).forEach(([sub, mins]) => {
+                      if (typeof mins === 'number' && mins > 0) {
+                        customRules.push({
+                          key: `sub_${cat.id}_${sub}`,
+                          catId: cat.id,
+                          catName: cat.name,
+                          catColor: cat.color || '#64748b',
+                          subName: sub,
+                          minutes: mins,
+                        });
+                      }
+                    });
+                  }
+                });
+
+                const rulePresets = [5, 10, 15, 30, 60, 120, 180, 1440];
+
+                const handleSaveCustomSnoozeRule = () => {
+                  if (!selectedCat) return;
+                  const safeMins = Math.max(1, Math.min(10080, Math.round(snoozeRuleMinutes || 15)));
+                  if (snoozeTargetSub && onUpdateSubcategorySnooze) {
+                    onUpdateSubcategorySnooze(selectedCat.id, snoozeTargetSub, safeMins);
+                  } else if (onUpdateCategorySnooze) {
+                    onUpdateCategorySnooze(selectedCat.id, safeMins);
+                  }
+                };
+
+                return (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 p-3.5 sm:p-4 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                          Atur Tunda Kustom (Pilih Kategori / Subkategori)
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          Hanya kategori/subkategori yang ditambahkan di sini yang memakai durasi khusus; selebihnya otomatis mengikuti default global.
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                        {customRules.length} aturan aktif
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      <label className="flex flex-col gap-1 min-w-0">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          1. Pilih Kategori
+                        </span>
+                        <select
+                          value={selectedCat?.id || ''}
+                          onChange={(e) => {
+                            setSnoozeTargetCatId(e.target.value);
+                            setSnoozeTargetSub('');
+                          }}
+                          className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-100"
+                        >
+                          {settings.categories.map((c) => (
+                            <option key={`snz_pick_${c.id}`} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="flex flex-col gap-1 min-w-0">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          2. Pilih Subkategori (Opsional)
+                        </span>
+                        <select
+                          value={snoozeTargetSub}
+                          onChange={(e) => setSnoozeTargetSub(e.target.value)}
+                          className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-100"
+                        >
+                          <option value="">Seluruh Kategori Ini</option>
+                          {availableSubs.map((s) => (
+                            <option key={`snz_sub_${s}`} value={s}>
+                              Sub: {s}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <div className="flex flex-col gap-1 min-w-0 sm:col-span-2 lg:col-span-1">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          3. Durasi Menit &amp; Simpan
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            max={10080}
+                            value={snoozeRuleMinutes}
+                            onChange={(e) =>
+                              setSnoozeRuleMinutes(
+                                Math.max(1, Math.min(10080, Math.round(Number(e.target.value) || 1)))
+                              )
+                            }
+                            className="w-24 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={!selectedCat}
+                            onClick={handleSaveCustomSnoozeRule}
+                            className="flex-1 h-9 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                          >
+                            Terapkan ({formatSnoozeLabel(snoozeRuleMinutes)})
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+                        Pilih cepat:
+                      </span>
+                      {rulePresets.map((mins) => (
+                        <button
+                          key={`rule_preset_${mins}`}
+                          type="button"
+                          onClick={() => setSnoozeRuleMinutes(mins)}
+                          className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                            snoozeRuleMinutes === mins
+                              ? 'bg-indigo-600 border-indigo-600 text-white'
+                              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                          }`}
+                        >
+                          {formatSnoozeLabel(mins)}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* List of Active Custom Overrides */}
+                    <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Daftar Kategori / Subkategori dengan Tunda Kustom
+                      </div>
+                      {customRules.length === 0 ? (
+                        <div className="px-3 py-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white/60 dark:bg-slate-900/40 text-xs text-slate-500 dark:text-slate-400">
+                          Belum ada aturan tunda kustom. Semua kategori dan subkategori saat ini memakai pengaturan Default Global.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                          {customRules.map((rule) => (
+                            <div
+                              key={rule.key}
+                              className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: rule.catColor }}
+                                />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                                    {rule.catName}
+                                    {rule.subName ? ` · ${rule.subName}` : ''}
+                                  </div>
+                                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                    {rule.subName ? 'Khusus Subkategori' : 'Seluruh Kategori'}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-[11px] font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                                  {formatSnoozeLabel(rule.minutes)}
+                                </span>
+                                <button
+                                  type="button"
+                                  title="Ubah durasi"
+                                  onClick={() => {
+                                    setSnoozeTargetCatId(rule.catId);
+                                    setSnoozeTargetSub(rule.subName || '');
+                                    setSnoozeRuleMinutes(rule.minutes);
+                                  }}
+                                  className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-indigo-400 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Hapus aturan kustom (kembali ke default)"
+                                  onClick={() => {
+                                    if (rule.subName && onUpdateSubcategorySnooze) {
+                                      onUpdateSubcategorySnooze(rule.catId, rule.subName, null);
+                                    } else if (onUpdateCategorySnooze) {
+                                      onUpdateCategorySnooze(rule.catId, null);
+                                    }
+                                  }}
+                                  className="w-7 h-7 rounded-md border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </section>
+
+            {/* Section 3: Hashtag Management */}
             {onAddManagedTag && onRenameManagedTag && onDeleteManagedTag && (
-              <div className="space-y-3 pt-4 border-t-2 border-slate-200/80 dark:border-slate-800">
+              <section className="space-y-3 pt-3 border-t-2 border-slate-200/80 dark:border-slate-800">
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                    3. Daftar Hashtag
+                  </span>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
                     <Hash className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                     Manajemen #Hashtag
                   </h2>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     Tambahkan, ubah nama, atau hapus hashtag secara terpusat. Hashtag di daftar ini otomatis terdeteksi di Catat Cepat tanpa menghapus kata dari judul tugas.
                   </p>
                 </div>
@@ -2535,9 +2638,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onFilterByTagInTasks={onFilterByTagInTasks}
                   variant="embedded"
                 />
-              </div>
+              </section>
             )}
-            </div>
             {detailCategoryName && (() => {
               const catObj = settings.categories.find((x) => x.name === detailCategoryName);
               const catTasks = tasks.filter(

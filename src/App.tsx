@@ -305,7 +305,6 @@ export default function App() {
   const [filterTag, setFilterTag] = useState<string>('all');
   const [groupBy, setGroupBy] = useState<TaskGroupByMode>('category_sub');
   const [myDayFocusScope, setMyDayFocusScope] = useState<MyDayFocusScope>('all');
-  const [myDayShowQuickInbox, setMyDayShowQuickInbox] = useState(false);
   const [calendarCardFilter, setCalendarCardFilter] = useState<CalendarCardFilter>('none');
   const [historyCardFilter, setHistoryCardFilter] = useState<HistoryCardFilter>('all');
   const [collapsedTaskGroups, setCollapsedTaskGroups] = useState<Record<string, boolean>>({});
@@ -426,6 +425,7 @@ export default function App() {
   notificationsClearedAtRef.current = notificationsClearedAt;
   const settingsRef = useRef<WorkspaceSettings>(settings);
   settingsRef.current = settings;
+  const lastCollapseEditAtRef = useRef<number>(0);
 
   // Mobile floating navigation bar drag-and-drop (top <-> bottom)
   const [floatingBarMobilePos, setFloatingBarMobilePos] = useState<'bottom' | 'top'>(() => {
@@ -609,9 +609,30 @@ export default function App() {
       setSentNotifications(payload.sentNotifications);
       setInAppNotifications(payload.inAppNotifications);
       setNotificationsClearedAt(payload.notificationsClearedAt ?? null);
-      setSettings(payload.settings);
+      let mergedSettings = payload.settings;
+      try {
+        const rawCollapse = window.localStorage.getItem('TaskFlowPro_TasksCollapse_v1');
+        if (rawCollapse) {
+          const parsed = JSON.parse(rawCollapse) as {
+            tasksCollapseQuickAdd?: boolean;
+            tasksCollapseControls?: boolean;
+          };
+          mergedSettings = {
+            ...mergedSettings,
+            ...(typeof parsed.tasksCollapseQuickAdd === 'boolean'
+              ? { tasksCollapseQuickAdd: parsed.tasksCollapseQuickAdd }
+              : {}),
+            ...(typeof parsed.tasksCollapseControls === 'boolean'
+              ? { tasksCollapseControls: parsed.tasksCollapseControls }
+              : {}),
+          };
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      setSettings(mergedSettings);
       setTaskDensity('compact');
-      setTaskViewMode(payload.settings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list');
+      setTaskViewMode(mergedSettings.defaultTaskViewMode === 'kanban' ? 'kanban' : 'list');
       setInternalBackups(backups);
       setBackupDirHandle(dirHandle);
       setHydrated(true);
@@ -774,18 +795,43 @@ export default function App() {
       try {
         unsubCloud = subscribeToUserCloudData(user.uid, {
           onWorkspaceUpdate: (partial) => {
-            setSettings((prev) => ({
-              ...prev,
-              ...partial,
-              categories: partial.categories?.length ? partial.categories : prev.categories,
-              notificationTemplates: partial.notificationTemplates?.length
-                ? partial.notificationTemplates
-                : prev.notificationTemplates,
-              quickAddPresets: partial.quickAddPresets?.length
-                ? partial.quickAddPresets
-                : prev.quickAddPresets,
-              pinnedHeaders: partial.pinnedHeaders || prev.pinnedHeaders,
-            }));
+            const recentlyToggledCollapse = Date.now() - lastCollapseEditAtRef.current < 15000;
+            setSettings((prev) => {
+              const nextSettings: WorkspaceSettings = {
+                ...prev,
+                ...partial,
+                tasksCollapseQuickAdd: recentlyToggledCollapse
+                  ? prev.tasksCollapseQuickAdd
+                  : typeof partial.tasksCollapseQuickAdd === 'boolean'
+                  ? partial.tasksCollapseQuickAdd
+                  : prev.tasksCollapseQuickAdd,
+                tasksCollapseControls: recentlyToggledCollapse
+                  ? prev.tasksCollapseControls
+                  : typeof partial.tasksCollapseControls === 'boolean'
+                  ? partial.tasksCollapseControls
+                  : prev.tasksCollapseControls,
+                categories: partial.categories?.length ? partial.categories : prev.categories,
+                notificationTemplates: partial.notificationTemplates?.length
+                  ? partial.notificationTemplates
+                  : prev.notificationTemplates,
+                quickAddPresets: partial.quickAddPresets?.length
+                  ? partial.quickAddPresets
+                  : prev.quickAddPresets,
+                pinnedHeaders: partial.pinnedHeaders || prev.pinnedHeaders,
+              };
+              try {
+                window.localStorage.setItem(
+                  'TaskFlowPro_TasksCollapse_v1',
+                  JSON.stringify({
+                    tasksCollapseQuickAdd: Boolean(nextSettings.tasksCollapseQuickAdd),
+                    tasksCollapseControls: Boolean(nextSettings.tasksCollapseControls),
+                  })
+                );
+              } catch {
+                // Ignore storage errors
+              }
+              return nextSettings;
+            });
             setCloudStatus('synced');
           },
           onNotificationsSync: ({
@@ -1709,10 +1755,35 @@ export default function App() {
   };
 
   const handleUpdateSettings = (partial: Partial<WorkspaceSettings>) => {
-    const next = { ...settings, ...partial };
+    const hasCollapseUpdate =
+      partial.tasksCollapseQuickAdd !== undefined ||
+      partial.tasksCollapseControls !== undefined ||
+      partial.tasksCollapseFilters !== undefined ||
+      partial.tasksCollapsePeriod !== undefined ||
+      partial.tasksCollapseQuickPresets !== undefined;
+    const next = { ...settingsRef.current, ...partial };
+    settingsRef.current = next;
+    if (hasCollapseUpdate) {
+      lastCollapseEditAtRef.current = Date.now();
+      try {
+        window.localStorage.setItem(
+          'TaskFlowPro_TasksCollapse_v1',
+          JSON.stringify({
+            tasksCollapseQuickAdd: Boolean(next.tasksCollapseQuickAdd),
+            tasksCollapseControls: Boolean(next.tasksCollapseControls),
+          })
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    }
     setSettings(next);
     if (user) {
-      trackCloudWrite(syncWorkspaceSettingsToCloud(user.uid, next), 'Sinkronisasi pengaturan');
+      const changedKeys = Object.keys(partial) as (keyof WorkspaceSettings)[];
+      trackCloudWrite(
+        syncWorkspaceSettingsToCloud(user.uid, next, changedKeys),
+        'Sinkronisasi pengaturan'
+      );
     }
   };
 
@@ -5314,22 +5385,6 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setHashtagManagerOpen(true);
-                setSidebarOpen(false);
-              }}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer"
-            >
-              <span className="flex items-center gap-2.5">
-                <Tag className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                <span>Kelola #Hashtag</span>
-              </span>
-              <span className="text-[11px] font-bold tabular-nums text-slate-400">
-                {knownTags.length}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 setDigestModalOpen(true);
                 setSidebarOpen(false);
               }}
@@ -5544,10 +5599,21 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setCurrentView('tasks');
-                  setFilterStatus('active');
-                  setFilterNeedsDetails((v) => !v);
-                  setTaskPage(1);
+                  if (currentView === 'myday') {
+                    setFilterNeedsDetails((v) => !v);
+                  } else if (currentView === 'tasks') {
+                    setFilterNeedsDetails((v) => {
+                      const next = !v;
+                      if (next) setFilterStatus('active');
+                      return next;
+                    });
+                    setTaskPage(1);
+                  } else {
+                    setCurrentView('tasks');
+                    setFilterStatus('active');
+                    setFilterNeedsDetails(true);
+                    setTaskPage(1);
+                  }
                 }}
                 title={
                   stats.inboxCount > 0
@@ -5555,8 +5621,9 @@ export default function App() {
                     : 'Inbox Input Cepat (Semua sudah lengkap)'
                 }
                 aria-label="Inbox Input Cepat"
+                aria-pressed={filterNeedsDetails && (currentView === 'tasks' || currentView === 'myday')}
                 className={`relative p-2 rounded-lg border transition-colors cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center ${
-                  filterNeedsDetails && currentView === 'tasks'
+                  filterNeedsDetails && (currentView === 'tasks' || currentView === 'myday')
                     ? 'bg-amber-600 border-amber-600 text-white'
                     : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
                 }`}
@@ -6058,8 +6125,7 @@ export default function App() {
                 templates={settings.notificationTemplates}
                 quickPresets={settings.quickAddPresets}
                 defaultTimeConfig={quickAddDefaultTimeConfig}
-                showQuickInbox={myDayShowQuickInbox}
-                onToggleQuickInbox={() => setMyDayShowQuickInbox((v) => !v)}
+                showQuickInbox={filterNeedsDetails}
                 pinned={Boolean(settings.pinnedHeaders.myday)}
                 focusScope={myDayFocusScope}
                 onResetFocusScope={() => setMyDayFocusScope('all')}
@@ -6125,697 +6191,643 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Filter & Controls Bar */}
-                <div
-                  ref={tasksControlBarRef}
-                  className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 space-y-2.5 ${
-                    settings.pinnedHeaders.tasks ? 'lg:sticky lg:top-16 z-20 shadow-md' : 'shadow-xs'
-                  }`}
-                >
-                  {/* Row 1: Summary & Collapsible Control Buttons */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
-                        Daftar Tugas
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
-                        {filteredTasks.length} tugas
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateSettings({
-                            tasksCollapseControls: !settings.tasksCollapseControls,
-                          })
-                        }
-                        title={
-                          settings.tasksCollapseControls
-                            ? 'Tampilkan tombol kontrol'
-                            : 'Lipat tombol kontrol'
-                        }
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400 cursor-pointer"
-                      >
-                        <span>Kontrol</span>
-                        {settings.tasksCollapseControls ? (
-                          <ChevronDown className="w-3 h-3" />
-                        ) : (
-                          <ChevronUp className="w-3 h-3" />
-                        )}
-                      </button>
-                    </div>
+                {/* Unified Collapsible Filter & Controls Container */}
+                {(() => {
+                  const isToolbarCollapsed = Boolean(settings.tasksCollapseControls);
+                  const customQuickPresets = (settings.quickCategoryFilters || [])
+                    .filter((q) => q.enabled)
+                    .sort((a, b) => a.order - b.order);
+                  const anyPresetActive = customQuickPresets.some((p) => isQuickFilterActive(p));
+                  const filterOnlyCount =
+                    (filterStatus !== 'active' ? 1 : 0) +
+                    (filterPriority !== 'all' ? 1 : 0) +
+                    (filterCategory !== 'all' ? 1 : 0) +
+                    (filterSubcategory !== 'all' ? 1 : 0) +
+                    (filterTag !== 'all' ? 1 : 0);
+                  const groupSortChangedCount =
+                    (groupBy !== 'category_sub' ? 1 : 0) + (sortBy !== 'dueAsc' ? 1 : 0);
 
-                    {!settings.tasksCollapseControls && (
-                      <div className="flex flex-wrap items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBulkSelectMode((v) => {
-                              if (v) setSelectedTaskIds([]);
-                              return !v;
-                            });
-                          }}
-                          title="Mode Pilih Banyak (Aksi Massal)"
-                          className={`inline-flex items-center justify-center gap-1.5 h-9 px-3 sm:min-w-[88px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                            bulkSelectMode || selectedTaskIds.length > 0
-                              ? 'bg-indigo-600 border-indigo-600 text-white'
-                              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
-                          }`}
-                        >
-                          <CheckSquare className="w-3.5 h-3.5 shrink-0" />
-                          <span className="hidden sm:inline">Pilih</span>
-                          {selectedTaskIds.length > 0 && (
-                            <span className="tabular-nums">({selectedTaskIds.length})</span>
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setTaskDensity((d) => (d === 'normal' ? 'compact' : 'normal'))
-                          }
-                          title={
-                            taskDensity === 'compact'
-                              ? 'Mode Padat Aktif (Klik untuk Normal)'
-                              : 'Ganti ke Mode Padat (Compact)'
-                          }
-                          className={`inline-flex items-center justify-center gap-1.5 h-9 px-3 sm:min-w-[88px] rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                            taskDensity === 'compact'
-                              ? 'bg-sky-600 border-sky-600 text-white'
-                              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-sky-400'
-                          }`}
-                        >
-                          <Rows3 className="w-3.5 h-3.5 shrink-0" />
-                          <span className="hidden md:inline">
-                            {taskDensity === 'compact' ? 'Padat' : 'Normal'}
+                  return (
+                    <div
+                      ref={tasksControlBarRef}
+                      className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${
+                        isToolbarCollapsed ? 'px-3.5 py-2.5' : 'p-3.5 sm:p-4 space-y-3'
+                      } ${
+                        settings.pinnedHeaders.tasks ? 'lg:sticky lg:top-16 z-20 shadow-md' : 'shadow-xs'
+                      }`}
+                    >
+                      {/* Row 1: Summary, Controls (when expanded) & Single Corner Collapse Arrow */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                          <span className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
+                            Daftar Tugas
                           </span>
-                        </button>
-
-                        <div className="hidden md:inline-flex items-stretch h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setTaskViewMode('list')}
-                            title="Tampilan Daftar"
-                            className={`inline-flex items-center justify-center gap-1.5 h-full px-3 min-w-[78px] rounded-md text-xs font-semibold cursor-pointer transition-colors ${
-                              taskViewMode === 'list'
-                                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                                : 'text-slate-600 dark:text-slate-400'
-                            }`}
-                          >
-                            <LayoutList className="w-3.5 h-3.5 shrink-0" />
-                            <span>Daftar</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setTaskViewMode('kanban')}
-                            title="Papan Kanban (Drag & Drop)"
-                            className={`inline-flex items-center justify-center gap-1.5 h-full px-3 min-w-[78px] rounded-md text-xs font-semibold cursor-pointer transition-colors ${
-                              taskViewMode === 'kanban'
-                                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                                : 'text-slate-600 dark:text-slate-400'
-                            }`}
-                          >
-                            <Columns3 className="w-3.5 h-3.5 shrink-0" />
-                            <span>Kanban</span>
-                          </button>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                            {filteredTasks.length} tugas
+                          </span>
+                          {isToolbarCollapsed && activeFilterCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                              {activeFilterCount} filter aktif
+                            </span>
+                          )}
                         </div>
 
-                        {taskViewMode === 'kanban' && (
-                          <select
-                            value={kanbanMode}
-                            onChange={(e) => setKanbanMode(e.target.value as KanbanGroupMode)}
-                            aria-label="Kolom Kanban"
-                            className="hidden md:block h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
-                          >
-                            <option value="schedule">Kolom: Jadwal</option>
-                            <option value="priority">Kolom: Prioritas</option>
-                          </select>
-                        )}
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap shrink-0">
+                          {!isToolbarCollapsed && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBulkSelectMode((v) => {
+                                    if (v) setSelectedTaskIds([]);
+                                    return !v;
+                                  });
+                                }}
+                                title="Mode Pilih Banyak (Aksi Massal)"
+                                className={`inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                  bulkSelectMode || selectedTaskIds.length > 0
+                                    ? 'bg-indigo-600 border-indigo-600 text-white'
+                                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                                }`}
+                              >
+                                <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+                                <span className="hidden sm:inline">Pilih</span>
+                                {selectedTaskIds.length > 0 && (
+                                  <span className="tabular-nums">({selectedTaskIds.length})</span>
+                                )}
+                              </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (settings.tasksCollapseFilters) {
-                              handleUpdateSettings({ tasksCollapseFilters: false });
-                              setFilterSectionOpen(true);
-                              setGroupSortSectionOpen(true);
-                            } else {
-                              const anyOpen = filterSectionOpen || groupSortSectionOpen;
-                              setFilterSectionOpen(!anyOpen);
-                              setGroupSortSectionOpen(!anyOpen);
-                            }
-                          }}
-                          className={`sm:hidden inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                            filterSectionOpen || groupSortSectionOpen || activeFilterCount > 0
-                              ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
-                              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                          <span>Filter</span>
-                          {activeFilterCount > 0 && (
-                            <span className="tabular-nums">({activeFilterCount})</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTaskDensity((d) => (d === 'normal' ? 'compact' : 'normal'))
+                                }
+                                title={
+                                  taskDensity === 'compact'
+                                    ? 'Mode Padat Aktif (Klik untuk Normal)'
+                                    : 'Ganti ke Mode Padat (Compact)'
+                                }
+                                className={`inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                  taskDensity === 'compact'
+                                    ? 'bg-sky-600 border-sky-600 text-white'
+                                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-sky-400'
+                                }`}
+                              >
+                                <Rows3 className="w-3.5 h-3.5 shrink-0" />
+                                <span className="hidden md:inline">
+                                  {taskDensity === 'compact' ? 'Padat' : 'Normal'}
+                                </span>
+                              </button>
+
+                              <div className="hidden md:inline-flex items-stretch h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setTaskViewMode('list')}
+                                  title="Tampilan Daftar"
+                                  className={`inline-flex items-center justify-center gap-1.5 h-full px-2.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                                    taskViewMode === 'list'
+                                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                                      : 'text-slate-600 dark:text-slate-400'
+                                  }`}
+                                >
+                                  <LayoutList className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Daftar</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setTaskViewMode('kanban')}
+                                  title="Papan Kanban (Drag & Drop)"
+                                  className={`inline-flex items-center justify-center gap-1.5 h-full px-2.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                                    taskViewMode === 'kanban'
+                                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                                      : 'text-slate-600 dark:text-slate-400'
+                                  }`}
+                                >
+                                  <Columns3 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Kanban</span>
+                                </button>
+                              </div>
+
+                              {taskViewMode === 'kanban' && (
+                                <select
+                                  value={kanbanMode}
+                                  onChange={(e) => setKanbanMode(e.target.value as KanbanGroupMode)}
+                                  aria-label="Kolom Kanban"
+                                  className="hidden md:block h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                                >
+                                  <option value="schedule">Kolom: Jadwal</option>
+                                  <option value="priority">Kolom: Prioritas</option>
+                                </select>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const anyOpen = filterSectionOpen || groupSortSectionOpen;
+                                  setFilterSectionOpen(!anyOpen);
+                                  setGroupSortSectionOpen(!anyOpen);
+                                }}
+                                className={`sm:hidden inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                  filterSectionOpen || groupSortSectionOpen || activeFilterCount > 0
+                                    ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
+                                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                                <span>Filter</span>
+                                {activeFilterCount > 0 && (
+                                  <span className="tabular-nums">({activeFilterCount})</span>
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={resetFilters}
+                                title="Reset semua filter, pengelompokan, dan urutan"
+                                className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer transition-colors"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                <span className="hidden sm:inline">Reset</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => toggleViewPin('tasks')}
+                                title={
+                                  settings.pinnedHeaders.tasks ? 'Lepas sematan header' : 'Sematkan header'
+                                }
+                                className={`hidden lg:inline-flex h-8 w-8 rounded-lg border cursor-pointer transition-colors items-center justify-center shrink-0 ${
+                                  settings.pinnedHeaders.tasks
+                                    ? 'bg-indigo-600 border-indigo-600 text-white'
+                                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                <Pin className="w-3.5 h-3.5" />
+                              </button>
+                            </>
                           )}
-                        </button>
 
-                        <button
-                          type="button"
-                          onClick={resetFilters}
-                          title="Reset semua filter, pengelompokan, dan urutan"
-                          className="inline-flex items-center justify-center gap-1.5 h-9 px-3 sm:min-w-[88px] rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 cursor-pointer transition-colors"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                          <span>Reset</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => toggleViewPin('tasks')}
-                          title={
-                            settings.pinnedHeaders.tasks ? 'Lepas sematan header' : 'Sematkan header'
-                          }
-                          className={`hidden lg:inline-flex h-9 w-9 rounded-lg border cursor-pointer transition-colors items-center justify-center shrink-0 ${
-                            settings.pinnedHeaders.tasks
-                              ? 'bg-indigo-600 border-indigo-600 text-white'
-                              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          <Pin className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Preset Tombol Filter Cepat Kustom (Collapsible) */}
-                  {(() => {
-                    const customQuickPresets = (settings.quickCategoryFilters || [])
-                      .filter((q) => q.enabled)
-                      .sort((a, b) => a.order - b.order);
-
-                    const anyActive = customQuickPresets.some((p) => isQuickFilterActive(p));
-                    const isCollapsed = Boolean(settings.tasksCollapseQuickPresets);
-
-                    return (
-                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
                           <button
                             type="button"
                             onClick={() =>
-                              handleUpdateSettings({ tasksCollapseQuickPresets: !isCollapsed })
+                              handleUpdateSettings({ tasksCollapseControls: !isToolbarCollapsed })
                             }
-                            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                            title={
+                              isToolbarCollapsed
+                                ? 'Buka kontrol, preset, periode & filter'
+                                : 'Lipat kontrol, preset, periode & filter'
+                            }
+                            aria-label={
+                              isToolbarCollapsed ? 'Buka panel kontrol & filter' : 'Lipat panel kontrol & filter'
+                            }
+                            aria-expanded={!isToolbarCollapsed}
+                            className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer transition-colors shrink-0"
                           >
-                            <SlidersHorizontal className="w-3 h-3 text-indigo-500" />
-                            <span>Preset Cepat</span>
-                            {anyActive && (
-                              <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9.5px] font-bold">
-                                Aktif
-                              </span>
-                            )}
-                            {isCollapsed ? (
-                              <ChevronDown className="w-3.5 h-3.5" />
+                            {isToolbarCollapsed ? (
+                              <ChevronDown className="w-4 h-4" />
                             ) : (
-                              <ChevronUp className="w-3.5 h-3.5" />
+                              <ChevronUp className="w-4 h-4" />
                             )}
                           </button>
                         </div>
+                      </div>
 
-                        {!isCollapsed && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                resetFilters();
-                              }}
-                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                                !anyActive && activeFilterCount === 0
-                                  ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
-                                  : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
-                              }`}
-                            >
-                              Semua
-                            </button>
-                            {customQuickPresets.map((item) => {
-                              const dotColor =
-                                item.color ||
-                                (item.category && item.category !== 'all'
-                                  ? getCategoryColor(settings.categories, item.category)
-                                  : '#6366f1');
-                              const isActive = isQuickFilterActive(item);
-                              return (
-                                <button
-                                  key={item.id}
-                                  type="button"
-                                  onClick={() => handleApplyQuickFilter(item)}
-                                  title={`Preset: ${item.label}`}
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                                    isActive
-                                      ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white shadow-xs ring-1 ring-slate-900/10'
-                                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
-                                  }`}
-                                >
-                                  {item.icon ? (
-                                    <QuickFilterIcon
-                                      name={item.icon}
-                                      className="w-3.5 h-3.5 shrink-0"
-                                      style={{ color: isActive ? '#ffffff' : dotColor }}
-                                    />
-                                  ) : (
-                                    <span
-                                      className="w-2 h-2 rounded-full shrink-0"
-                                      style={{ backgroundColor: dotColor }}
-                                    />
-                                  )}
-                                  <span>{item.label}</span>
-                                </button>
-                              );
-                            })}
+                      {!isToolbarCollapsed && (
+                        <>
+                          {/* Preset Filter Cepat */}
+                          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                <SlidersHorizontal className="w-3 h-3 text-indigo-500" />
+                                Preset Cepat
+                                {anyPresetActive && (
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-semibold normal-case tracking-normal">
+                                    Aktif
+                                  </span>
+                                )}
+                              </span>
+                            </div>
 
-                            {/* Action buttons: Simpan Filter Aktif & Atur Preset */}
-                            <div className="inline-flex items-center gap-1 ml-auto shrink-0">
-                              {activeFilterCount > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  resetFilters();
+                                }}
+                                className={`h-7 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                                  !anyPresetActive && activeFilterCount === 0
+                                    ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
+                                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                                }`}
+                              >
+                                Semua
+                              </button>
+                              {customQuickPresets.map((item) => {
+                                const dotColor =
+                                  item.color ||
+                                  (item.category && item.category !== 'all'
+                                    ? getCategoryColor(settings.categories, item.category)
+                                    : '#6366f1');
+                                const isActive = isQuickFilterActive(item);
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={() => handleApplyQuickFilter(item)}
+                                    title={`Preset: ${item.label}`}
+                                    className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                                      isActive
+                                        ? 'bg-slate-900 dark:bg-indigo-600 border-slate-900 dark:border-indigo-600 text-white shadow-xs ring-1 ring-slate-900/10'
+                                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                                    }`}
+                                  >
+                                    {item.icon ? (
+                                      <QuickFilterIcon
+                                        name={item.icon}
+                                        className="w-3.5 h-3.5 shrink-0"
+                                        style={{ color: isActive ? '#ffffff' : dotColor }}
+                                      />
+                                    ) : (
+                                      <span
+                                        className="w-2 h-2 rounded-full shrink-0"
+                                        style={{ backgroundColor: dotColor }}
+                                      />
+                                    )}
+                                    <span>{item.label}</span>
+                                  </button>
+                                );
+                              })}
+
+                              <div className="inline-flex items-center gap-1 ml-auto shrink-0">
+                                {activeFilterCount > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setQuickCatFilterModalOpen(true)}
+                                    title="Simpan kombinasi filter aktif saat ini sebagai tombol preset baru"
+                                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/50 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer shrink-0 transition-colors"
+                                  >
+                                    <BookmarkCheck className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+                                    <span className="hidden sm:inline">Simpan Filter</span>
+                                    <span className="sm:hidden">Simpan</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setQuickCatFilterModalOpen(true)}
-                                  title="Simpan kombinasi filter aktif saat ini sebagai tombol preset baru"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/50 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer shrink-0 transition-colors"
+                                  title="Atur atau tambahkan tombol preset filter cepat"
+                                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-500 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer shrink-0 transition-colors"
                                 >
-                                  <BookmarkCheck className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
-                                  <span className="hidden sm:inline">Simpan Filter</span>
-                                  <span className="sm:hidden">Simpan</span>
+                                  <Plus className="w-3 h-3" />
+                                  <span className="hidden sm:inline">Atur Preset</span>
+                                  <span className="sm:hidden">Atur</span>
                                 </button>
-                              )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Periode */}
+                          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                <CalendarClock className="w-3 h-3 text-indigo-500" />
+                                Periode
+                                {(recPeriodFilter !== 'all' || recCustomOnly || filterNeedsDetails) && (
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-semibold normal-case tracking-normal">
+                                    Aktif
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {(
+                                [
+                                  { id: 'all', label: 'Semua', mobilePrimary: true },
+                                  { id: 'none', label: 'Sekali', mobilePrimary: false },
+                                  { id: 'daily', label: 'Harian', mobilePrimary: true },
+                                  { id: 'weekly', label: 'Mingguan', mobilePrimary: true },
+                                  { id: 'monthly', label: 'Bulanan', mobilePrimary: false },
+                                  { id: 'yearly', label: 'Tahunan', mobilePrimary: false },
+                                ] as { id: 'all' | RecurrenceType; label: string; mobilePrimary: boolean }[]
+                              ).map((chip) => {
+                                const active =
+                                  chip.id === 'all'
+                                    ? !recCustomOnly && recPeriodFilter === 'all'
+                                    : recPeriodFilter === chip.id;
+                                const visibleOnMobile =
+                                  mobilePeriodExpanded || chip.mobilePrimary || active;
+                                return (
+                                  <button
+                                    key={chip.id}
+                                    type="button"
+                                    onClick={() => {
+                                      if (chip.id === 'all') {
+                                        setRecPeriodFilter('all');
+                                        setRecCustomOnly(false);
+                                      } else if (chip.id === 'none') {
+                                        setRecCustomOnly(false);
+                                        setRecPeriodFilter((p) => (p === 'none' ? 'all' : 'none'));
+                                      } else {
+                                        setRecPeriodFilter((p) => (p === chip.id ? 'all' : chip.id));
+                                      }
+                                      setTaskPage(1);
+                                    }}
+                                    className={`${
+                                      visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
+                                    } items-center h-7 px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                                      active
+                                        ? 'bg-indigo-600 border-indigo-600 text-white'
+                                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                                    }`}
+                                  >
+                                    {chip.label}
+                                  </button>
+                                );
+                              })}
                               <button
                                 type="button"
-                                onClick={() => setQuickCatFilterModalOpen(true)}
-                                title="Atur atau tambahkan tombol preset filter cepat"
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-500 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer shrink-0 transition-colors"
+                                onClick={() => {
+                                  setRecCustomOnly((v) => !v);
+                                  if (recPeriodFilter === 'none') setRecPeriodFilter('all');
+                                  setTaskPage(1);
+                                }}
+                                className={`${
+                                  mobilePeriodExpanded || recCustomOnly
+                                    ? 'inline-flex'
+                                    : 'hidden sm:inline-flex'
+                                } items-center h-7 px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                                  recCustomOnly
+                                    ? 'bg-violet-600 border-violet-600 text-white'
+                                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-violet-400'
+                                }`}
                               >
-                                <Plus className="w-3 h-3" />
-                                <span className="hidden sm:inline">Atur Preset</span>
-                                <span className="sm:hidden">Atur</span>
+                                Kustom
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFilterNeedsDetails((v) => !v);
+                                  setTaskPage(1);
+                                }}
+                                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                                  filterNeedsDetails
+                                    ? 'bg-amber-600 border-amber-600 text-white'
+                                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'
+                                }`}
+                              >
+                                <Sparkles className="w-3 h-3" />
+                                Input Cepat ({stats.inboxCount})
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setMobilePeriodExpanded((v) => !v)}
+                                className="sm:hidden inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                {mobilePeriodExpanded ? (
+                                  <>
+                                    <span>Ringkas</span>
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                  </>
+                                ) : (
+                                  <>
+                                    <span>Lainnya</span>
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  </>
+                                )}
                               </button>
                             </div>
                           </div>
-                        )}
-                      </div>
-                    );
-                  })()}
 
-                  {/* Row 2: Periode Grid-Wrap Chips (Collapsible) */}
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateSettings({
-                            tasksCollapsePeriod: !settings.tasksCollapsePeriod,
-                          })
-                        }
-                        className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
-                      >
-                        <CalendarClock className="w-3 h-3 text-indigo-500" />
-                        <span>Periode</span>
-                        {(recPeriodFilter !== 'all' || recCustomOnly || filterNeedsDetails) && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9.5px] font-bold normal-case">
-                            Aktif
-                          </span>
-                        )}
-                        {settings.tasksCollapsePeriod ? (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-
-                    {!settings.tasksCollapsePeriod && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {(
-                          [
-                            { id: 'all', label: 'Semua', mobilePrimary: true },
-                            { id: 'none', label: 'Sekali', mobilePrimary: false },
-                            { id: 'daily', label: 'Harian', mobilePrimary: true },
-                            { id: 'weekly', label: 'Mingguan', mobilePrimary: true },
-                            { id: 'monthly', label: 'Bulanan', mobilePrimary: false },
-                            { id: 'yearly', label: 'Tahunan', mobilePrimary: false },
-                          ] as { id: 'all' | RecurrenceType; label: string; mobilePrimary: boolean }[]
-                        ).map((chip) => {
-                          const active =
-                            chip.id === 'all'
-                              ? !recCustomOnly && recPeriodFilter === 'all'
-                              : recPeriodFilter === chip.id;
-                          const visibleOnMobile =
-                            mobilePeriodExpanded || chip.mobilePrimary || active;
-                          return (
-                            <button
-                              key={chip.id}
-                              type="button"
-                              onClick={() => {
-                                if (chip.id === 'all') {
-                                  setRecPeriodFilter('all');
-                                  setRecCustomOnly(false);
-                                } else if (chip.id === 'none') {
-                                  setRecCustomOnly(false);
-                                  setRecPeriodFilter((p) => (p === 'none' ? 'all' : 'none'));
-                                } else {
-                                  setRecPeriodFilter((p) => (p === chip.id ? 'all' : chip.id));
-                                }
-                                setTaskPage(1);
-                              }}
-                              className={`${
-                                visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
-                              } items-center px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                                active
-                                  ? 'bg-indigo-600 border-indigo-600 text-white'
-                                  : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
-                              }`}
-                            >
-                              {chip.label}
-                            </button>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRecCustomOnly((v) => !v);
-                            if (recPeriodFilter === 'none') setRecPeriodFilter('all');
-                            setTaskPage(1);
-                          }}
-                          className={`${
-                            mobilePeriodExpanded || recCustomOnly
-                              ? 'inline-flex'
-                              : 'hidden sm:inline-flex'
-                          } items-center px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                            recCustomOnly
-                              ? 'bg-violet-600 border-violet-600 text-white'
-                              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-violet-400'
-                          }`}
-                        >
-                          Kustom
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFilterNeedsDetails((v) => !v);
-                            setTaskPage(1);
-                          }}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                            filterNeedsDetails
-                              ? 'bg-amber-600 border-amber-600 text-white'
-                              : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'
-                          }`}
-                        >
-                          <Sparkles className="w-3 h-3" />
-                          Input Cepat ({stats.inboxCount})
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setMobilePeriodExpanded((v) => !v)}
-                          className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          {mobilePeriodExpanded ? (
-                            <>
-                              <span>Ringkas</span>
-                              <ChevronUp className="w-3.5 h-3.5" />
-                            </>
-                          ) : (
-                            <>
-                              <span>Lainnya</span>
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Row 3: Collapsible Filter Tugas, Pengelompokan, Urutan & #Tag Panels */}
-                  {(() => {
-                    const filterOnlyCount =
-                      (filterStatus !== 'active' ? 1 : 0) +
-                      (filterPriority !== 'all' ? 1 : 0) +
-                      (filterCategory !== 'all' ? 1 : 0) +
-                      (filterSubcategory !== 'all' ? 1 : 0) +
-                      (filterTag !== 'all' ? 1 : 0);
-                    const groupSortChangedCount =
-                      (groupBy !== 'category_sub' ? 1 : 0) + (sortBy !== 'dueAsc' ? 1 : 0);
-                    const isFiltersAreaCollapsed = Boolean(settings.tasksCollapseFilters);
-
-                    return (
-                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleUpdateSettings({
-                                tasksCollapseFilters: !isFiltersAreaCollapsed,
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
-                          >
-                            <Filter className="w-3 h-3 text-indigo-500" />
-                            <span>Fungsi Filter &amp; Tag</span>
-                            {filterOnlyCount + groupSortChangedCount > 0 && (
-                              <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9.5px] font-bold tabular-nums normal-case">
-                                {filterOnlyCount + groupSortChangedCount}
+                          {/* Filter Tugas, Pengelompokan, Urutan & #Tag */}
+                          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                <Filter className="w-3 h-3 text-indigo-500" />
+                                Filter &amp; Pengelompokan
                               </span>
-                            )}
-                            {isFiltersAreaCollapsed ? (
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            ) : (
-                              <ChevronUp className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
+                            </div>
 
-                        {!isFiltersAreaCollapsed && (
-                          <>
-                            {/* Collapsible Trigger Bar */}
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setFilterSectionOpen((v) => !v)}
-                            aria-expanded={filterSectionOpen}
-                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
-                              filterSectionOpen || filterOnlyCount > 0
-                                ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
-                                : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300'
-                            }`}
-                          >
-                            <span className="inline-flex items-center gap-1.5 min-w-0">
-                              <Filter className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                              <span className="uppercase tracking-wide text-[11px]">Filter Tugas</span>
-                              {filterOnlyCount > 0 && (
-                                <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-bold tabular-nums">
-                                  {filterOnlyCount}
+                              <button
+                                type="button"
+                                onClick={() => setFilterSectionOpen((v) => !v)}
+                                aria-expanded={filterSectionOpen}
+                                className={`flex items-center justify-between gap-2 h-9 px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                  filterSectionOpen || filterOnlyCount > 0
+                                    ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
+                                    : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-300'
+                                }`}
+                              >
+                                <span className="inline-flex items-center gap-1.5 min-w-0">
+                                  <Filter className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                                  <span>Filter Tugas</span>
+                                  {filterOnlyCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-semibold tabular-nums">
+                                      {filterOnlyCount}
+                                    </span>
+                                  )}
                                 </span>
-                              )}
-                            </span>
-                            {filterSectionOpen ? (
-                              <ChevronUp className="w-4 h-4 shrink-0" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4 shrink-0" />
-                            )}
-                          </button>
+                                {filterSectionOpen ? (
+                                  <ChevronUp className="w-4 h-4 shrink-0" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4 shrink-0" />
+                                )}
+                              </button>
 
-                          <button
-                            type="button"
-                            onClick={() => setGroupSortSectionOpen((v) => !v)}
-                            aria-expanded={groupSortSectionOpen}
-                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
-                              groupSortSectionOpen || groupSortChangedCount > 0
-                                ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-300'
-                            }`}
-                          >
-                            <span className="inline-flex items-center gap-1.5 min-w-0">
-                              <ArrowUpDown className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                              <span className="uppercase tracking-wide text-[11px]">
-                                Pengelompokan &amp; Urutan
-                              </span>
-                              {groupSortChangedCount > 0 && (
-                                <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold tabular-nums">
-                                  {groupSortChangedCount}
+                              <button
+                                type="button"
+                                onClick={() => setGroupSortSectionOpen((v) => !v)}
+                                aria-expanded={groupSortSectionOpen}
+                                className={`flex items-center justify-between gap-2 h-9 px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                  groupSortSectionOpen || groupSortChangedCount > 0
+                                    ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-300'
+                                }`}
+                              >
+                                <span className="inline-flex items-center gap-1.5 min-w-0">
+                                  <ArrowUpDown className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  <span>Pengelompokan &amp; Urutan</span>
+                                  {groupSortChangedCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-semibold tabular-nums">
+                                      {groupSortChangedCount}
+                                    </span>
+                                  )}
                                 </span>
-                              )}
-                            </span>
-                            {groupSortSectionOpen ? (
-                              <ChevronUp className="w-4 h-4 shrink-0" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4 shrink-0" />
-                            )}
-                          </button>
-                        </div>
-
-                        {/* Group 1: Filter Parameters (Collapsible) */}
-                        {filterSectionOpen && (
-                          <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30">
-                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-                              <label className="flex flex-col gap-1 min-w-0">
-                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  Status
-                                </span>
-                                <select
-                                  value={filterStatus}
-                                  onChange={(e) => {
-                                    setFilterStatus(e.target.value);
-                                    setTaskPage(1);
-                                  }}
-                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                                >
-                                  <option value="active">Aktif</option>
-                                  <option value="all">Semua Status</option>
-                                  <option value="overdue">Terlambat</option>
-                                  <option value="today">Hari Ini</option>
-                                  <option value="tomorrow">Besok</option>
-                                  <option value="day_after_tomorrow">Lusa</option>
-                                  <option value="upcoming">7 Hari Kedepan</option>
-                                  <option value="with_reminder">Pengingat Saja</option>
-                                  <option value="no_deadline">Tanpa Deadline</option>
-                                  <option value="completed">Selesai</option>
-                                </select>
-                              </label>
-
-                              <label className="flex flex-col gap-1 min-w-0">
-                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  Prioritas
-                                </span>
-                                <select
-                                  value={filterPriority}
-                                  onChange={(e) => {
-                                    setFilterPriority(e.target.value);
-                                    setTaskPage(1);
-                                  }}
-                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                                >
-                                  <option value="all">Semua</option>
-                                  <option value="critical">Kritis</option>
-                                  <option value="high">Tinggi</option>
-                                  <option value="medium">Sedang</option>
-                                  <option value="low">Rendah</option>
-                                </select>
-                              </label>
-
-                              <label className="flex flex-col gap-1 min-w-0">
-                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  Kategori
-                                </span>
-                                <select
-                                  value={filterCategory}
-                                  onChange={(e) => {
-                                    setFilterCategory(e.target.value);
-                                    setFilterSubcategory('all');
-                                    setTaskPage(1);
-                                  }}
-                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                                >
-                                  <option value="all">Semua</option>
-                                  {allCategoryNames.map((c) => (
-                                    <option key={c} value={c}>
-                                      {c}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-
-                              <label className="flex flex-col gap-1 min-w-0">
-                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  Subkategori
-                                </span>
-                                <select
-                                  value={filterSubcategory}
-                                  onChange={(e) => {
-                                    setFilterSubcategory(e.target.value);
-                                    setTaskPage(1);
-                                  }}
-                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                                >
-                                  <option value="all">Semua</option>
-                                  {availableFilterSubs.map((s) => (
-                                    <option key={s} value={s}>
-                                      {s}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-
-                              <label className="flex flex-col gap-1 min-w-0 col-span-2 sm:col-span-1">
-                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  Hashtag (#)
-                                </span>
-                                <select
-                                  value={filterTag}
-                                  onChange={(e) => {
-                                    setFilterTag(e.target.value);
-                                    setTaskPage(1);
-                                  }}
-                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                                >
-                                  <option value="all">Semua Tag</option>
-                                  {knownTags.map((tg) => (
-                                    <option key={tg} value={tg}>
-                                      #{tg}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
+                                {groupSortSectionOpen ? (
+                                  <ChevronUp className="w-4 h-4 shrink-0" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4 shrink-0" />
+                                )}
+                              </button>
                             </div>
-                          </div>
-                        )}
 
-                        {/* Group 2: Grouping & Sorting Parameters (Collapsible) */}
-                        {groupSortSectionOpen && (
-                          <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                              <label className="flex flex-col gap-1 min-w-0">
-                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  Kelompokkan (Grouping)
-                                </span>
-                                <select
-                                  value={groupBy}
-                                  onChange={(e) => setGroupBy(e.target.value as TaskGroupByMode)}
-                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                                >
-                                  <option value="category_sub">Kategori &amp; Subkategori (Default)</option>
-                                  <option value="category">Kategori Saja</option>
-                                  <option value="priority">Prioritas</option>
-                                  <option value="deadline">Jadwal / Batas Waktu</option>
-                                  <option value="tag">#Hashtag</option>
-                                  <option value="recurrence">Periode Pengulangan</option>
-                                  <option value="none">Tanpa Grup (Daftar Rata)</option>
-                                </select>
-                              </label>
+                            {filterSectionOpen && (
+                              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30">
+                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                                  <label className="flex flex-col gap-1 min-w-0">
+                                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                      Status
+                                    </span>
+                                    <select
+                                      value={filterStatus}
+                                      onChange={(e) => {
+                                        setFilterStatus(e.target.value);
+                                        setTaskPage(1);
+                                      }}
+                                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                                    >
+                                      <option value="active">Aktif</option>
+                                      <option value="all">Semua Status</option>
+                                      <option value="overdue">Terlambat</option>
+                                      <option value="today">Hari Ini</option>
+                                      <option value="tomorrow">Besok</option>
+                                      <option value="day_after_tomorrow">Lusa</option>
+                                      <option value="upcoming">7 Hari Kedepan</option>
+                                      <option value="with_reminder">Pengingat Saja</option>
+                                      <option value="no_deadline">Tanpa Deadline</option>
+                                      <option value="completed">Selesai</option>
+                                    </select>
+                                  </label>
 
-                              <label className="flex flex-col gap-1 min-w-0">
-                                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  Urutkan (Sorting)
-                                </span>
-                                <select
-                                  value={sortBy}
-                                  onChange={(e) => {
-                                    setSortBy(e.target.value);
-                                    setTaskPage(1);
-                                  }}
-                                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[38px]"
-                                >
-                                  <option value="dueAsc">Jadwal Terdekat</option>
-                                  <option value="dueDesc">Jadwal Terjauh</option>
-                                  <option value="priorityDesc">Prioritas Tertinggi</option>
-                                  <option value="createdDesc">Terbaru Dibuat</option>
-                                  <option value="titleAsc">Judul (A-Z)</option>
-                                </select>
-                              </label>
-                            </div>
-                          </div>
-                        )}
+                                  <label className="flex flex-col gap-1 min-w-0">
+                                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                      Prioritas
+                                    </span>
+                                    <select
+                                      value={filterPriority}
+                                      onChange={(e) => {
+                                        setFilterPriority(e.target.value);
+                                        setTaskPage(1);
+                                      }}
+                                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                                    >
+                                      <option value="all">Semua</option>
+                                      <option value="critical">Kritis</option>
+                                      <option value="high">Tinggi</option>
+                                      <option value="medium">Sedang</option>
+                                      <option value="low">Rendah</option>
+                                    </select>
+                                  </label>
+
+                                  <label className="flex flex-col gap-1 min-w-0">
+                                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                      Kategori
+                                    </span>
+                                    <select
+                                      value={filterCategory}
+                                      onChange={(e) => {
+                                        setFilterCategory(e.target.value);
+                                        setFilterSubcategory('all');
+                                        setTaskPage(1);
+                                      }}
+                                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                                    >
+                                      <option value="all">Semua</option>
+                                      {allCategoryNames.map((c) => (
+                                        <option key={c} value={c}>
+                                          {c}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+
+                                  <label className="flex flex-col gap-1 min-w-0">
+                                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                      Subkategori
+                                    </span>
+                                    <select
+                                      value={filterSubcategory}
+                                      onChange={(e) => {
+                                        setFilterSubcategory(e.target.value);
+                                        setTaskPage(1);
+                                      }}
+                                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                                    >
+                                      <option value="all">Semua</option>
+                                      {availableFilterSubs.map((s) => (
+                                        <option key={s} value={s}>
+                                          {s}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+
+                                  <label className="flex flex-col gap-1 min-w-0 col-span-2 sm:col-span-1">
+                                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                      Hashtag (#)
+                                    </span>
+                                    <select
+                                      value={filterTag}
+                                      onChange={(e) => {
+                                        setFilterTag(e.target.value);
+                                        setTaskPage(1);
+                                      }}
+                                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                                    >
+                                      <option value="all">Semua Tag</option>
+                                      {knownTags.map((tg) => (
+                                        <option key={tg} value={tg}>
+                                          #{tg}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                </div>
+                              </div>
+                            )}
+
+                            {groupSortSectionOpen && (
+                              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  <label className="flex flex-col gap-1 min-w-0">
+                                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                      Kelompokkan (Grouping)
+                                    </span>
+                                    <select
+                                      value={groupBy}
+                                      onChange={(e) => setGroupBy(e.target.value as TaskGroupByMode)}
+                                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                                    >
+                                      <option value="category_sub">Kategori &amp; Subkategori (Default)</option>
+                                      <option value="category">Kategori Saja</option>
+                                      <option value="priority">Prioritas</option>
+                                      <option value="deadline">Jadwal / Batas Waktu</option>
+                                      <option value="tag">#Hashtag</option>
+                                      <option value="recurrence">Periode Pengulangan</option>
+                                      <option value="none">Tanpa Grup (Daftar Rata)</option>
+                                    </select>
+                                  </label>
+
+                                  <label className="flex flex-col gap-1 min-w-0">
+                                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                      Urutkan (Sorting)
+                                    </span>
+                                    <select
+                                      value={sortBy}
+                                      onChange={(e) => {
+                                        setSortBy(e.target.value);
+                                        setTaskPage(1);
+                                      }}
+                                      className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                                    >
+                                      <option value="dueAsc">Jadwal Terdekat</option>
+                                      <option value="dueDesc">Jadwal Terjauh</option>
+                                      <option value="priorityDesc">Prioritas Tertinggi</option>
+                                      <option value="createdDesc">Terbaru Dibuat</option>
+                                      <option value="titleAsc">Judul (A-Z)</option>
+                                    </select>
+                                  </label>
+                                </div>
+                              </div>
+                            )}
 
                             {knownTags.length > 0 && (
                               <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
-                                <span className="text-[11px] font-bold text-slate-400 inline-flex items-center gap-0.5 shrink-0 mr-0.5">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1 shrink-0 mr-0.5">
                                   <Hash className="w-3 h-3" />
-                                  Tag:
+                                  Tag
                                 </span>
                                 <button
                                   type="button"
@@ -6823,7 +6835,7 @@ export default function App() {
                                     setFilterTag('all');
                                     setTaskPage(1);
                                   }}
-                                  className={`px-2 py-1 sm:py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                                  className={`h-7 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                                     filterTag === 'all'
                                       ? 'bg-emerald-600 border-emerald-600 text-white'
                                       : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -6844,7 +6856,7 @@ export default function App() {
                                       }}
                                       className={`${
                                         visibleOnMobile ? 'inline-flex' : 'hidden sm:inline-flex'
-                                      } items-center gap-0.5 px-2 py-1 sm:py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                                      } items-center gap-0.5 h-7 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                                         active
                                           ? 'bg-emerald-600 border-emerald-600 text-white'
                                           : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:border-emerald-400'
@@ -6858,7 +6870,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => setMobileTagExpanded((v) => !v)}
-                                    className="sm:hidden inline-flex items-center gap-0.5 px-2 py-1 rounded-md border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
+                                    className="sm:hidden inline-flex items-center gap-0.5 h-7 px-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0"
                                   >
                                     {mobileTagExpanded ? 'Ringkas' : `+${knownTags.length - 5} Tag`}
                                   </button>
@@ -6866,7 +6878,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => setHashtagManagerOpen(true)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-400 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0 ml-auto"
+                                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-400 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0 ml-auto"
                                   title="Kelola daftar #Hashtag"
                                 >
                                   <Settings className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
@@ -6874,12 +6886,12 @@ export default function App() {
                                 </button>
                               </div>
                             )}
-                          </>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Bulk Action Toolbar */}
                 {(bulkSelectMode || selectedTaskIds.length > 0) && (
