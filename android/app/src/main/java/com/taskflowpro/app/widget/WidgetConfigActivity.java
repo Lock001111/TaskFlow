@@ -361,7 +361,8 @@ public class WidgetConfigActivity extends AppCompatActivity {
             ? providerInfo.provider.getClassName()
             : "";
 
-        if (QuickAddWidgetProvider.class.getName().equals(providerClass)) {
+        if (QuickAddWidgetProvider.class.getName().equals(providerClass)
+                || QuickAddButtonWidgetProvider.class.getName().equals(providerClass)) {
             filterSection.setVisibility(View.GONE);
             groupSortSection.setVisibility(View.GONE);
             extraOptionsSection.setVisibility(View.GONE);
@@ -478,6 +479,8 @@ public class WidgetConfigActivity extends AppCompatActivity {
                     TaskCompactWidgetProvider.updateAppWidget(this, manager, appWidgetId);
                 } else if (QuickAddWidgetProvider.class.getName().equals(cls)) {
                     QuickAddWidgetProvider.updateAppWidget(this, manager, appWidgetId);
+                } else if (QuickAddButtonWidgetProvider.class.getName().equals(cls)) {
+                    QuickAddButtonWidgetProvider.updateAppWidget(this, manager, appWidgetId);
                 } else if (TaskGroupWidgetProvider.class.getName().equals(cls)) {
                     TaskGroupWidgetProvider.updateAppWidget(this, manager, appWidgetId);
                     manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_group_list_view);

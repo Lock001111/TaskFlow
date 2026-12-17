@@ -34,6 +34,7 @@ import {
   type InAppNotification,
   type NotificationTemplate,
   type PersistedAppPayload,
+  type QuickAddDefaultTimeMode,
   type QuickCategoryFilterItem,
   type QuickPresetItem,
   type TaskItem,
@@ -102,6 +103,10 @@ function sanitizeTaskForCreate(task: TaskItem, userId: string) {
       value: Math.max(1, Math.min(3650, Math.round(c.value || 1))),
       unit: c.unit === 'hours' ? 'hours' : 'days',
     })),
+    snoozeMinutes:
+      typeof task.snoozeMinutes === 'number' && !Number.isNaN(task.snoozeMinutes) && task.snoozeMinutes > 0
+        ? Math.max(1, Math.min(10080, Math.round(task.snoozeMinutes)))
+        : null,
     subtasks: (task.subtasks || []).slice(0, MAX_SUBTASKS).map(sanitizeSubtaskForCloud),
     status: task.status === 'completed' ? 'completed' : 'active',
     cycleCount: Math.max(1, Math.min(100000, Math.round(task.cycleCount || 1))),
@@ -116,16 +121,34 @@ function sanitizeTaskForCreate(task: TaskItem, userId: string) {
 }
 
 function sanitizeCategoriesForCloud(categories: CategoryGroup[] | undefined) {
-  return (categories || []).slice(0, MAX_CATEGORIES).map((c) => ({
-    id: sanitizeId(c.id, 'cat'),
-    name: (String(c.name || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum'),
-    color: String(c.color || '#64748b').slice(0, 24),
-    subcategories: (c.subcategories || [])
-      .slice(0, 50)
-      .map((s) => String(s).trim().slice(0, MAX_CATEGORY_LEN))
-      .filter(Boolean),
-    tags: sanitizeTagList(c.tags),
-  }));
+  return (categories || []).slice(0, MAX_CATEGORIES).map((c) => {
+    const subSnoozeOut: Record<string, number> = {};
+    if (c.subcategorySnoozeMinutes && typeof c.subcategorySnoozeMinutes === 'object') {
+      Object.entries(c.subcategorySnoozeMinutes)
+        .slice(0, 50)
+        .forEach(([subName, mins]) => {
+          const cleanSub = String(subName || '').trim().slice(0, MAX_CATEGORY_LEN);
+          if (cleanSub && typeof mins === 'number' && !Number.isNaN(mins) && mins > 0) {
+            subSnoozeOut[cleanSub] = Math.max(1, Math.min(10080, Math.round(mins)));
+          }
+        });
+    }
+    return {
+      id: sanitizeId(c.id, 'cat'),
+      name: (String(c.name || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum'),
+      color: String(c.color || '#64748b').slice(0, 24),
+      subcategories: (c.subcategories || [])
+        .slice(0, 50)
+        .map((s) => String(s).trim().slice(0, MAX_CATEGORY_LEN))
+        .filter(Boolean),
+      tags: sanitizeTagList(c.tags),
+      snoozeMinutes:
+        typeof c.snoozeMinutes === 'number' && !Number.isNaN(c.snoozeMinutes) && c.snoozeMinutes > 0
+          ? Math.max(1, Math.min(10080, Math.round(c.snoozeMinutes)))
+          : null,
+      subcategorySnoozeMinutes: subSnoozeOut,
+    };
+  });
 }
 
 function sanitizeManagedTagsForCloud(list?: string[]): string[] {
@@ -344,6 +367,25 @@ export async function ensureWorkspaceDoc(
           1,
           Math.min(10080, Math.round(Number(settings.reminderSnoozeMinutes) || 60))
         ),
+        quickAddDefaultTimeMode: (
+          ['fixed', 'now', 'plus_1h', 'plus_2h', 'plus_3h', 'custom_offset'].includes(
+            String(settings.quickAddDefaultTimeMode || '')
+          )
+            ? settings.quickAddDefaultTimeMode
+            : 'fixed'
+        ) as QuickAddDefaultTimeMode,
+        quickAddDefaultTimeFixed: isValidTimeStr(settings.quickAddDefaultTimeFixed)
+          ? String(settings.quickAddDefaultTimeFixed).slice(0, 10)
+          : '09:00',
+        quickAddDefaultTimeOffsetMinutes: Math.max(
+          1,
+          Math.min(1440, Math.round(Number(settings.quickAddDefaultTimeOffsetMinutes) || 60))
+        ),
+        tasksCollapseQuickAdd: Boolean(settings.tasksCollapseQuickAdd),
+        tasksCollapseControls: Boolean(settings.tasksCollapseControls),
+        tasksCollapseFilters: Boolean(settings.tasksCollapseFilters),
+        tasksCollapsePeriod: Boolean(settings.tasksCollapsePeriod),
+        tasksCollapseQuickPresets: Boolean(settings.tasksCollapseQuickPresets),
         autoCheckApkUpdate: settings.autoCheckApkUpdate !== false,
         githubUpdateRepo: (settings.githubUpdateRepo || '').trim().slice(0, 160),
         fcmEnabled: Boolean(settings.fcmEnabled),
@@ -411,6 +453,25 @@ export async function syncWorkspaceSettingsToCloud(
         1,
         Math.min(10080, Math.round(Number(settings.reminderSnoozeMinutes) || 60))
       ),
+      quickAddDefaultTimeMode: (
+        ['fixed', 'now', 'plus_1h', 'plus_2h', 'plus_3h', 'custom_offset'].includes(
+          String(settings.quickAddDefaultTimeMode || '')
+        )
+          ? settings.quickAddDefaultTimeMode
+          : 'fixed'
+      ) as QuickAddDefaultTimeMode,
+      quickAddDefaultTimeFixed: isValidTimeStr(settings.quickAddDefaultTimeFixed)
+        ? String(settings.quickAddDefaultTimeFixed).slice(0, 10)
+        : '09:00',
+      quickAddDefaultTimeOffsetMinutes: Math.max(
+        1,
+        Math.min(1440, Math.round(Number(settings.quickAddDefaultTimeOffsetMinutes) || 60))
+      ),
+      tasksCollapseQuickAdd: Boolean(settings.tasksCollapseQuickAdd),
+      tasksCollapseControls: Boolean(settings.tasksCollapseControls),
+      tasksCollapseFilters: Boolean(settings.tasksCollapseFilters),
+      tasksCollapsePeriod: Boolean(settings.tasksCollapsePeriod),
+      tasksCollapseQuickPresets: Boolean(settings.tasksCollapseQuickPresets),
       autoCheckApkUpdate: settings.autoCheckApkUpdate !== false,
       githubUpdateRepo: (settings.githubUpdateRepo || '').trim().slice(0, 160),
       fcmEnabled: Boolean(settings.fcmEnabled),
@@ -522,6 +583,10 @@ export async function updateTaskDetailsInCloud(userId: string, task: TaskItem): 
         value: Math.max(1, Math.min(3650, Math.round(c.value || 1))),
         unit: c.unit === 'hours' ? 'hours' : 'days',
       })),
+      snoozeMinutes:
+        typeof task.snoozeMinutes === 'number' && !Number.isNaN(task.snoozeMinutes) && task.snoozeMinutes > 0
+          ? Math.max(1, Math.min(10080, Math.round(task.snoozeMinutes)))
+          : null,
       subtasks: (task.subtasks || []).slice(0, MAX_SUBTASKS).map(sanitizeSubtaskForCloud),
       needsDetails: Boolean(task.needsDetails),
       updatedAt: serverTimestamp(),
@@ -946,6 +1011,10 @@ function mapDocToTaskItem(id: string, d: Record<string, unknown>, nowIso: string
     resetSubtasksOnRepeat: d.resetSubtasksOnRepeat !== false,
     notifyOffsets: Array.isArray(d.notifyOffsets) ? (d.notifyOffsets as string[]) : [],
     customNotifs: Array.isArray(d.customNotifs) ? (d.customNotifs as TaskItem['customNotifs']) : [],
+    snoozeMinutes:
+      typeof d.snoozeMinutes === 'number' && !Number.isNaN(d.snoozeMinutes) && d.snoozeMinutes > 0
+        ? Math.max(1, Math.min(10080, Math.round(d.snoozeMinutes)))
+        : null,
     subtasks: Array.isArray(d.subtasks) ? (d.subtasks as TaskItem['subtasks']) : [],
     status: d.status === 'completed' ? 'completed' : 'active',
     cycleCount: typeof d.cycleCount === 'number' ? d.cycleCount : 1,
@@ -1003,6 +1072,29 @@ function mapWorkspaceDocToPartial(d: Record<string, unknown>): Partial<Workspace
       typeof d.deadlineSnoozeMinutes === 'number' ? d.deadlineSnoozeMinutes : undefined,
     reminderSnoozeMinutes:
       typeof d.reminderSnoozeMinutes === 'number' ? d.reminderSnoozeMinutes : undefined,
+    quickAddDefaultTimeMode:
+      typeof d.quickAddDefaultTimeMode === 'string' &&
+      ['fixed', 'now', 'plus_1h', 'plus_2h', 'plus_3h', 'custom_offset'].includes(
+        d.quickAddDefaultTimeMode
+      )
+        ? (d.quickAddDefaultTimeMode as QuickAddDefaultTimeMode)
+        : undefined,
+    quickAddDefaultTimeFixed:
+      typeof d.quickAddDefaultTimeFixed === 'string' ? d.quickAddDefaultTimeFixed : undefined,
+    quickAddDefaultTimeOffsetMinutes:
+      typeof d.quickAddDefaultTimeOffsetMinutes === 'number'
+        ? d.quickAddDefaultTimeOffsetMinutes
+        : undefined,
+    tasksCollapseQuickAdd:
+      typeof d.tasksCollapseQuickAdd === 'boolean' ? d.tasksCollapseQuickAdd : undefined,
+    tasksCollapseControls:
+      typeof d.tasksCollapseControls === 'boolean' ? d.tasksCollapseControls : undefined,
+    tasksCollapseFilters:
+      typeof d.tasksCollapseFilters === 'boolean' ? d.tasksCollapseFilters : undefined,
+    tasksCollapsePeriod:
+      typeof d.tasksCollapsePeriod === 'boolean' ? d.tasksCollapsePeriod : undefined,
+    tasksCollapseQuickPresets:
+      typeof d.tasksCollapseQuickPresets === 'boolean' ? d.tasksCollapseQuickPresets : undefined,
     autoCheckApkUpdate:
       typeof d.autoCheckApkUpdate === 'boolean' ? d.autoCheckApkUpdate : undefined,
     githubUpdateRepo:

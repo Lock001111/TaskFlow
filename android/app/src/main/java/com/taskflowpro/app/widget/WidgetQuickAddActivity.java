@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.SpannableStringBuilder;
@@ -21,6 +22,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import com.taskflowpro.app.R;
 import org.json.JSONArray;
@@ -84,41 +86,54 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         java.util.List<String> tags;
     }
 
+    private String[] resolveDefaultDateTime() {
+        if (snapshot != null) {
+            return snapshot.resolveDefaultDateTime();
+        }
+        return new String[]{ todayStr(), "09:00" };
+    }
+
+    private String resolveDefaultTimeHHmm() {
+        return resolveDefaultDateTime()[1];
+    }
+
     private ResolvedQuickTask resolveCurrentInput(String rawInput, boolean syncChipsWithParsed) {
         QuickTaskParser.ParsedResult parsed = QuickTaskParser.parse(rawInput, snapshot);
+        String[] defDT = resolveDefaultDateTime();
+        String defTime = defDT[1];
 
         if (syncChipsWithParsed) {
             if ("none".equals(parsed.explicitSchedule)) {
                 if (!userOverrodeKind) isReminderMode = false;
                 if (!userOverrodeDate) selectedDate = "";
-                if (!userOverrodeTime) selectedTime = "09:00";
+                if (!userOverrodeTime) selectedTime = defTime;
             } else if ("reminder".equals(parsed.explicitSchedule)) {
                 if (!userOverrodeKind) isReminderMode = true;
                 if (!userOverrodeDate) {
-                    selectedDate = parsed.reminderDate != null ? parsed.reminderDate : todayStr();
+                    selectedDate = parsed.reminderDate != null ? parsed.reminderDate : defDT[0];
                 }
                 if (!userOverrodeTime) {
-                    selectedTime = parsed.reminderTime != null ? parsed.reminderTime : "09:00";
+                    selectedTime = parsed.reminderTime != null ? parsed.reminderTime : defTime;
                 }
             } else if ("deadline".equals(parsed.explicitSchedule)) {
                 if (!userOverrodeKind) isReminderMode = false;
                 if (!userOverrodeDate) {
-                    selectedDate = parsed.dueDate != null ? parsed.dueDate : todayStr();
+                    selectedDate = parsed.dueDate != null ? parsed.dueDate : defDT[0];
                 }
                 if (!userOverrodeTime) {
-                    selectedTime = parsed.dueTime != null ? parsed.dueTime : "09:00";
+                    selectedTime = parsed.dueTime != null ? parsed.dueTime : defTime;
                 }
             } else {
                 if (!userOverrodeKind) isReminderMode = false;
                 if (!userOverrodeDate) selectedDate = defaultFocusDate;
-                if (!userOverrodeTime) selectedTime = "09:00";
+                if (!userOverrodeTime) selectedTime = defTime;
             }
         }
 
         boolean hasSchedule = selectedDate != null && !selectedDate.trim().isEmpty();
         boolean hasDl = hasSchedule && !isReminderMode;
         boolean hasRem = hasSchedule && isReminderMode;
-        String safeTime = (selectedTime != null && !selectedTime.trim().isEmpty()) ? selectedTime.trim() : "09:00";
+        String safeTime = (selectedTime != null && !selectedTime.trim().isEmpty()) ? selectedTime.trim() : defTime;
 
         ResolvedQuickTask out = new ResolvedQuickTask();
         out.title = (parsed.title != null && !parsed.title.isEmpty()) ? parsed.title : rawInput.trim();
@@ -289,6 +304,7 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         }
 
         snapshot = WidgetPrefs.loadSnapshot(this);
+        selectedTime = resolveDefaultTimeHHmm();
         if (snapshot != null && !snapshot.categories.isEmpty()) {
             defaultCategory = snapshot.categories.get(0);
         }
@@ -524,16 +540,23 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
             finishAndStayHome();
         });
 
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                finishAndStayHome();
+            }
+        });
+
         editTitle.requestFocus();
     }
 
+    @SuppressWarnings("deprecation")
     private void finishAndStayHome() {
         finish();
-        overridePendingTransition(0, 0);
-    }
-
-    @Override
-    public void onBackPressed() {
-        finishAndStayHome();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
+        } else {
+            overridePendingTransition(0, 0);
+        }
     }
 }

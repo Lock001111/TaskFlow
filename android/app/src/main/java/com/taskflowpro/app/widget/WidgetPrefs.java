@@ -959,5 +959,12 @@ public final class WidgetPrefs {
                 QuickAddWidgetProvider.updateAppWidget(context, manager, id);
             }
         }
+
+        int[] qabIds = manager.getAppWidgetIds(new ComponentName(context, QuickAddButtonWidgetProvider.class));
+        if (qabIds != null && qabIds.length > 0) {
+            for (int id : qabIds) {
+                QuickAddButtonWidgetProvider.updateAppWidget(context, manager, id);
+            }
+        }
     }
 }

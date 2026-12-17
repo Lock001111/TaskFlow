@@ -1,6 +1,12 @@
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
-import type { CategoryGroup, Priority, RecurrenceType, TaskItem } from '../types/taskflow';
+import type {
+  CategoryGroup,
+  Priority,
+  QuickAddDefaultTimeMode,
+  RecurrenceType,
+  TaskItem,
+} from '../types/taskflow';
 import {
   getCategoryColor,
   hasValidDeadline,
@@ -40,6 +46,9 @@ export interface WidgetFocusSnapshot {
   categoryColors?: Record<string, string>;
   categorySubcategories?: Record<string, string[]>;
   knownTags?: string[];
+  quickAddDefaultTimeMode?: QuickAddDefaultTimeMode;
+  quickAddDefaultTimeFixed?: string;
+  quickAddDefaultTimeOffsetMinutes?: number;
   topTasks: WidgetFocusTaskItem[];
   activeTasks: WidgetFocusTaskItem[];
 }
@@ -102,7 +111,12 @@ export function buildWidgetFocusSnapshot(
   tasks: TaskItem[],
   todayStr: string = toDateStr(new Date()),
   categories?: CategoryGroup[],
-  knownTags?: string[]
+  knownTags?: string[],
+  defaultTimeConfig?: {
+    quickAddDefaultTimeMode?: QuickAddDefaultTimeMode;
+    quickAddDefaultTimeFixed?: string;
+    quickAddDefaultTimeOffsetMinutes?: number;
+  }
 ): WidgetFocusSnapshot {
   const nowMs = Date.now();
   const active = tasks.filter((t) => t.status === 'active');
@@ -211,6 +225,9 @@ export function buildWidgetFocusSnapshot(
           knownTags: knownTags.slice(0, 100),
         }
       : {}),
+    quickAddDefaultTimeMode: defaultTimeConfig?.quickAddDefaultTimeMode || 'fixed',
+    quickAddDefaultTimeFixed: defaultTimeConfig?.quickAddDefaultTimeFixed || '09:00',
+    quickAddDefaultTimeOffsetMinutes: defaultTimeConfig?.quickAddDefaultTimeOffsetMinutes || 60,
     topTasks,
     activeTasks,
   };
@@ -222,9 +239,20 @@ export function publishWidgetFocusSnapshot(
   tasks: TaskItem[],
   todayStr: string = toDateStr(new Date()),
   categories?: CategoryGroup[],
-  knownTags?: string[]
+  knownTags?: string[],
+  defaultTimeConfig?: {
+    quickAddDefaultTimeMode?: QuickAddDefaultTimeMode;
+    quickAddDefaultTimeFixed?: string;
+    quickAddDefaultTimeOffsetMinutes?: number;
+  }
 ): WidgetFocusSnapshot {
-  const snapshot = buildWidgetFocusSnapshot(tasks, todayStr, categories, knownTags);
+  const snapshot = buildWidgetFocusSnapshot(
+    tasks,
+    todayStr,
+    categories,
+    knownTags,
+    defaultTimeConfig
+  );
   if (typeof window === 'undefined') return snapshot;
   const contentOnly = JSON.stringify({ ...snapshot, generatedAt: '' });
   if (contentOnly === lastPublishedSnapshotContent) {

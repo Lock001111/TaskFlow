@@ -8,6 +8,13 @@ export type SettingsTab = 'general' | 'sync' | 'calendar' | 'categories' | 'noti
 export type TaskDensity = 'normal' | 'compact';
 export type TaskViewMode = 'list' | 'kanban';
 export type KanbanGroupMode = 'schedule' | 'priority';
+export type QuickAddDefaultTimeMode =
+  | 'fixed'
+  | 'now'
+  | 'plus_1h'
+  | 'plus_2h'
+  | 'plus_3h'
+  | 'custom_offset';
 
 export type QuickPresetKind =
   | 'deadline'
@@ -27,7 +34,7 @@ export interface QuickPresetItem {
   system?: boolean;
 }
 
-export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.12';
+export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.13';
 
 export type FloatingBarActionId =
   | 'bulk'
@@ -146,6 +153,7 @@ export interface TaskItem {
   resetSubtasksOnRepeat: boolean;
   notifyOffsets: string[];
   customNotifs: CustomNotifItem[];
+  snoozeMinutes?: number | null;
   subtasks: SubtaskItem[];
   status: TaskStatus;
   cycleCount: number;
@@ -186,6 +194,8 @@ export interface CategoryGroup {
   color: string;
   subcategories: string[];
   tags?: string[];
+  snoozeMinutes?: number | null;
+  subcategorySnoozeMinutes?: Record<string, number>;
 }
 
 export interface NotificationTemplate {
@@ -255,6 +265,14 @@ export interface WorkspaceSettings {
   pushEnabled: boolean;
   deadlineSnoozeMinutes?: number;
   reminderSnoozeMinutes?: number;
+  quickAddDefaultTimeMode?: QuickAddDefaultTimeMode;
+  quickAddDefaultTimeFixed?: string;
+  quickAddDefaultTimeOffsetMinutes?: number;
+  tasksCollapseQuickAdd?: boolean;
+  tasksCollapseControls?: boolean;
+  tasksCollapseFilters?: boolean;
+  tasksCollapsePeriod?: boolean;
+  tasksCollapseQuickPresets?: boolean;
   autoCheckApkUpdate?: boolean;
   githubUpdateRepo?: string;
   fcmEnabled: boolean;

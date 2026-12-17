@@ -34,6 +34,8 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'theme', 'soundEnabled', 'categories', 'notificationTemplates', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'ownerId', 'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
+          'quickAddDefaultTimeMode', 'quickAddDefaultTimeFixed', 'quickAddDefaultTimeOffsetMinutes',
+          'tasksCollapseQuickAdd', 'tasksCollapseControls', 'tasksCollapseFilters', 'tasksCollapsePeriod', 'tasksCollapseQuickPresets',
           'fcmEnabled', 'fcmVapidKey',
           'categories', 'managedTags', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
@@ -53,6 +55,14 @@ service cloud.firestore {
         (!('pushEnabled' in data) || data.pushEnabled is bool) &&
         (!('deadlineSnoozeMinutes' in data) || (data.deadlineSnoozeMinutes is int && data.deadlineSnoozeMinutes >= 1 && data.deadlineSnoozeMinutes <= 10080)) &&
         (!('reminderSnoozeMinutes' in data) || (data.reminderSnoozeMinutes is int && data.reminderSnoozeMinutes >= 1 && data.reminderSnoozeMinutes <= 10080)) &&
+        (!('quickAddDefaultTimeMode' in data) || (data.quickAddDefaultTimeMode is string && data.quickAddDefaultTimeMode in ['fixed', 'now', 'plus_1h', 'plus_2h', 'plus_3h', 'custom_offset'])) &&
+        (!('quickAddDefaultTimeFixed' in data) || (data.quickAddDefaultTimeFixed is string && data.quickAddDefaultTimeFixed.size() <= 10)) &&
+        (!('quickAddDefaultTimeOffsetMinutes' in data) || (data.quickAddDefaultTimeOffsetMinutes is int && data.quickAddDefaultTimeOffsetMinutes >= 1 && data.quickAddDefaultTimeOffsetMinutes <= 1440)) &&
+        (!('tasksCollapseQuickAdd' in data) || data.tasksCollapseQuickAdd is bool) &&
+        (!('tasksCollapseControls' in data) || data.tasksCollapseControls is bool) &&
+        (!('tasksCollapseFilters' in data) || data.tasksCollapseFilters is bool) &&
+        (!('tasksCollapsePeriod' in data) || data.tasksCollapsePeriod is bool) &&
+        (!('tasksCollapseQuickPresets' in data) || data.tasksCollapseQuickPresets is bool) &&
         (!('fcmEnabled' in data) || data.fcmEnabled is bool) &&
         (!('fcmVapidKey' in data) || (data.fcmVapidKey is string && data.fcmVapidKey.size() <= 256)) &&
         data.categories is list && data.categories.size() <= 50 &&
@@ -95,7 +105,7 @@ service cloud.firestore {
           'id', 'ownerId', 'title', 'description', 'category', 'subcategory', 'priority',
           'hasDeadline', 'dueDate', 'dueTime', 'hasReminder', 'reminderDate', 'reminderTime',
           'tags', 'recurrence', 'customIntervalValue', 'customIntervalUnit',
-          'autoRegenerate', 'resetSubtasksOnRepeat', 'notifyOffsets', 'customNotifs',
+          'autoRegenerate', 'resetSubtasksOnRepeat', 'notifyOffsets', 'customNotifs', 'snoozeMinutes',
           'subtasks', 'status', 'cycleCount', 'googleCalendarEventId', 'googleCalendarId',
           'googleCalendarUpdatedAt', 'completedAt', 'needsDetails', 'createdAt', 'updatedAt'
         ]) &&
@@ -120,6 +130,7 @@ service cloud.firestore {
         (!('resetSubtasksOnRepeat' in data) || data.resetSubtasksOnRepeat is bool) &&
         (!('notifyOffsets' in data) || (data.notifyOffsets is list && data.notifyOffsets.size() <= 20 && (data.notifyOffsets.size() == 0 || data.notifyOffsets[0] is string))) &&
         (!('customNotifs' in data) || (data.customNotifs is list && data.customNotifs.size() <= 15 && (data.customNotifs.size() == 0 || data.customNotifs[0] is map))) &&
+        (!('snoozeMinutes' in data) || data.snoozeMinutes == null || (data.snoozeMinutes is int && data.snoozeMinutes >= 1 && data.snoozeMinutes <= 10080)) &&
         (!('subtasks' in data) || (data.subtasks is list && data.subtasks.size() <= 100 && (data.subtasks.size() == 0 || data.subtasks[0] is map))) &&
         data.status is string && data.status in ['active', 'completed'] &&
         data.cycleCount is int && data.cycleCount >= 1 && data.cycleCount <= 100000 &&
@@ -141,7 +152,7 @@ service cloud.firestore {
           'id', 'ownerId', 'title', 'description', 'category', 'subcategory', 'priority',
           'hasDeadline', 'dueDate', 'dueTime', 'hasReminder', 'reminderDate', 'reminderTime',
           'tags', 'recurrence', 'customIntervalValue', 'customIntervalUnit',
-          'autoRegenerate', 'resetSubtasksOnRepeat', 'notifyOffsets', 'customNotifs',
+          'autoRegenerate', 'resetSubtasksOnRepeat', 'notifyOffsets', 'customNotifs', 'snoozeMinutes',
           'subtasks', 'status', 'cycleCount', 'googleCalendarEventId', 'googleCalendarId',
           'googleCalendarUpdatedAt', 'completedAt', 'needsDetails', 'deletedAt', 'createdAt', 'updatedAt'
         ]) &&
@@ -166,6 +177,7 @@ service cloud.firestore {
         (!('resetSubtasksOnRepeat' in data) || data.resetSubtasksOnRepeat is bool) &&
         (!('notifyOffsets' in data) || (data.notifyOffsets is list && data.notifyOffsets.size() <= 20 && (data.notifyOffsets.size() == 0 || data.notifyOffsets[0] is string))) &&
         (!('customNotifs' in data) || (data.customNotifs is list && data.customNotifs.size() <= 15 && (data.customNotifs.size() == 0 || data.customNotifs[0] is map))) &&
+        (!('snoozeMinutes' in data) || data.snoozeMinutes == null || (data.snoozeMinutes is int && data.snoozeMinutes >= 1 && data.snoozeMinutes <= 10080)) &&
         (!('subtasks' in data) || (data.subtasks is list && data.subtasks.size() <= 100 && (data.subtasks.size() == 0 || data.subtasks[0] is map))) &&
         data.status is string && data.status in ['active', 'completed'] &&
         data.cycleCount is int && data.cycleCount >= 1 && data.cycleCount <= 100000 &&
@@ -249,6 +261,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
+            'quickAddDefaultTimeMode', 'quickAddDefaultTimeFixed', 'quickAddDefaultTimeOffsetMinutes',
+            'tasksCollapseQuickAdd', 'tasksCollapseControls', 'tasksCollapseFilters', 'tasksCollapsePeriod', 'tasksCollapseQuickPresets',
             'fcmEnabled', 'fcmVapidKey',
             'categories', 'managedTags', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
             'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
@@ -287,7 +301,7 @@ service cloud.firestore {
               'hasDeadline', 'dueDate', 'dueTime', 'hasReminder', 'reminderDate', 'reminderTime',
               'tags', 'recurrence', 'customIntervalValue',
               'customIntervalUnit', 'autoRegenerate', 'resetSubtasksOnRepeat',
-              'notifyOffsets', 'customNotifs', 'subtasks', 'needsDetails', 'updatedAt'
+              'notifyOffsets', 'customNotifs', 'snoozeMinutes', 'subtasks', 'needsDetails', 'updatedAt'
             ])) ||
             // Action 2: Complete or regenerate active task cycle
             (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([

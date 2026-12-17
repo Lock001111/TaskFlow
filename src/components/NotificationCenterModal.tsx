@@ -1,11 +1,13 @@
 import React from 'react';
 import { Bell, BellRing, BrushCleaning, CalendarClock, Check, Clock, X } from 'lucide-react';
-import type { InAppNotification } from '../types/taskflow';
-import { formatSnoozeLabel } from '../lib/utils';
+import type { CategoryGroup, InAppNotification, TaskItem } from '../types/taskflow';
+import { formatSnoozeLabel, resolveTaskSnoozeMinutes } from '../lib/utils';
 
 interface NotificationCenterModalProps {
   open: boolean;
   notifications: InAppNotification[];
+  tasks?: TaskItem[];
+  categories?: CategoryGroup[];
   permissionStatus: NotificationPermission | 'unsupported';
   deadlineSnoozeMinutes?: number;
   reminderSnoozeMinutes?: number;
@@ -23,6 +25,8 @@ interface NotificationCenterModalProps {
 export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = ({
   open,
   notifications,
+  tasks = [],
+  categories = [],
   permissionStatus,
   deadlineSnoozeMinutes = 15,
   reminderSnoozeMinutes = 60,
@@ -134,8 +138,16 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 const notifKind: 'deadline' | 'reminder' | 'app_update' = isAppUpdate
                   ? 'app_update'
                   : n.kind || (n.title.startsWith('Pengingat') ? 'reminder' : 'deadline');
+                const matchedTask = n.taskId ? tasks.find((t) => t.id === n.taskId) : undefined;
                 const snoozeMins =
-                  notifKind === 'reminder' ? reminderSnoozeMinutes : deadlineSnoozeMinutes;
+                  notifKind === 'app_update'
+                    ? deadlineSnoozeMinutes
+                    : resolveTaskSnoozeMinutes(
+                        matchedTask,
+                        categories,
+                        { deadlineSnoozeMinutes, reminderSnoozeMinutes },
+                        notifKind === 'reminder' ? 'reminder' : 'deadline'
+                      );
                 const snoozeLabel = formatSnoozeLabel(snoozeMins);
 
                 return (

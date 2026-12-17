@@ -4,7 +4,16 @@ import type {
   QuickPresetKind,
   RecurrenceType,
 } from '../types/taskflow';
-import { addDays, normalizeTag, sanitizeTagList, smartTitleCase, toDateStr } from './utils';
+import {
+  addDays,
+  isValidDateStr,
+  normalizeTag,
+  resolveQuickAddDefaultDateTime,
+  sanitizeTagList,
+  smartTitleCase,
+  toDateStr,
+  type QuickAddDefaultTimeConfig,
+} from './utils';
 
 export interface ParsedQuickTask {
   title: string;
@@ -42,6 +51,60 @@ const WEEKDAY_MAP: Record<string, number> = {
   saturday: 6,
 };
 
+const MONTH_NAME_MAP: Record<string, number> = {
+  jan: 1,
+  januari: 1,
+  january: 1,
+  feb: 2,
+  februari: 2,
+  february: 2,
+  mar: 3,
+  maret: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  mei: 5,
+  may: 5,
+  jun: 6,
+  juni: 6,
+  june: 6,
+  jul: 7,
+  juli: 7,
+  july: 7,
+  agu: 8,
+  agt: 8,
+  agustus: 8,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  okt: 10,
+  oktober: 10,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  nop: 11,
+  november: 11,
+  des: 12,
+  desember: 12,
+  dec: 12,
+  december: 12,
+};
+
+const MONTH_NAME_PATTERN =
+  'januari|january|jan|februari|february|feb|maret|march|mar|april|apr|mei|may|juni|june|jun|juli|july|jul|agustus|august|agu|agt|aug|september|sept|sep|oktober|october|okt|oct|november|nov|nop|desember|december|des|dec';
+
+function formatValidYmd(yearNum: number, monthNum: number, dayNum: number): string | null {
+  let y = yearNum;
+  if (y >= 0 && y < 100) y += 2000;
+  if (y < 1970 || y > 2100 || monthNum < 1 || monthNum > 12 || dayNum < 1 || dayNum > 31) {
+    return null;
+  }
+  const candidate = `${String(y).padStart(4, '0')}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+  return isValidDateStr(candidate) ? candidate : null;
+}
+
 function nextWeekdayDate(targetDay: number): Date {
   const now = new Date();
   const current = now.getDay();
@@ -53,7 +116,8 @@ function nextWeekdayDate(targetDay: number): Date {
 export function parseQuickTaskInput(
   rawInput: string,
   categories: CategoryGroup[],
-  knownTags: string[] = []
+  knownTags: string[] = [],
+  defaultTimeConfig?: QuickAddDefaultTimeConfig | null
 ): ParsedQuickTask {
   let working = ` ${rawInput} `;
   const tokensDetected: string[] = [];
@@ -254,9 +318,22 @@ export function parseQuickTaskInput(
   let parsedTime: string | null = null;
   const today = new Date();
 
+  const nextWeekRegex = /(?:^|\s)(minggu depan|pekan depan|next week)(?=\s|$)/i;
+  const nextWeekMatch = working.match(nextWeekRegex);
+  const sundayTomorrowRegex = /(?:^|\s)(minggu besok|besok minggu|hari minggu)(?=\s|$)/i;
+  const sundayTomorrowMatch = working.match(sundayTomorrowRegex);
   const relDateRegex = /(?:^|\s)(hari ini|today|besok|tomorrow|lusa|akhir pekan|weekend)(?=\s|$)/i;
   const relMatch = working.match(relDateRegex);
-  if (relMatch) {
+
+  if (nextWeekMatch) {
+    parsedDate = toDateStr(addDays(today, 7));
+    tokensDetected.push(nextWeekMatch[1]);
+    working = working.replace(nextWeekMatch[0], ' ');
+  } else if (sundayTomorrowMatch) {
+    parsedDate = toDateStr(nextWeekdayDate(0));
+    tokensDetected.push(sundayTomorrowMatch[1]);
+    working = working.replace(sundayTomorrowMatch[0], ' ');
+  } else if (relMatch) {
     const kw = relMatch[1].toLowerCase();
     if (kw === 'hari ini' || kw === 'today') parsedDate = toDateStr(today);
     else if (kw === 'besok' || kw === 'tomorrow') parsedDate = toDateStr(addDays(today, 1));
@@ -284,17 +361,64 @@ export function parseQuickTaskInput(
           working = working.replace(wdMatch[0], ' ');
         }
       } else {
-        const dmyRegex = /(?:^|\s)(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?(?=\s|$)/;
-        const dmyMatch = working.match(dmyRegex);
-        if (dmyMatch) {
-          const d = Number(dmyMatch[1]);
-          const m = Number(dmyMatch[2]);
-          let y = dmyMatch[3] ? Number(dmyMatch[3]) : today.getFullYear();
-          if (y < 100) y += 2000;
-          if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-            parsedDate = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-            tokensDetected.push(dmyMatch[0].trim());
-            working = working.replace(dmyMatch[0], ' ');
+        const isoDateRegex = /(?:^|\s)(\d{4})-(\d{1,2})-(\d{1,2})(?=\s|$)/;
+        const isoMatch = working.match(isoDateRegex);
+        if (isoMatch) {
+          const valid = formatValidYmd(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]));
+          if (valid) {
+            parsedDate = valid;
+            tokensDetected.push(isoMatch[0].trim());
+            working = working.replace(isoMatch[0], ' ');
+          }
+        }
+
+        if (!parsedDate) {
+          const dMonthYRegex = new RegExp(
+            `(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(\\d{1,2})\\s+(${MONTH_NAME_PATTERN})(?:\\s*,?\\s*(\\d{2,4}))?(?=\\s|$)`,
+            'i'
+          );
+          const dmMatch = working.match(dMonthYRegex);
+          if (dmMatch) {
+            const mNum = MONTH_NAME_MAP[dmMatch[2].toLowerCase()];
+            const yNum = dmMatch[3] ? Number(dmMatch[3]) : today.getFullYear();
+            const valid = mNum ? formatValidYmd(yNum, mNum, Number(dmMatch[1])) : null;
+            if (valid) {
+              parsedDate = valid;
+              tokensDetected.push(dmMatch[0].trim());
+              working = working.replace(dmMatch[0], ' ');
+            }
+          }
+        }
+
+        if (!parsedDate) {
+          const monthDYRegex = new RegExp(
+            `(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(${MONTH_NAME_PATTERN})\\s+(\\d{1,2})(?:\\s*,?\\s*(\\d{2,4}))?(?=\\s|$)`,
+            'i'
+          );
+          const mdMatch = working.match(monthDYRegex);
+          if (mdMatch) {
+            const mNum = MONTH_NAME_MAP[mdMatch[1].toLowerCase()];
+            const yNum = mdMatch[3] ? Number(mdMatch[3]) : today.getFullYear();
+            const valid = mNum ? formatValidYmd(yNum, mNum, Number(mdMatch[2])) : null;
+            if (valid) {
+              parsedDate = valid;
+              tokensDetected.push(mdMatch[0].trim());
+              working = working.replace(mdMatch[0], ' ');
+            }
+          }
+        }
+
+        if (!parsedDate) {
+          const dmyRegex = /(?:^|\s)(?:tanggal\s+|tgl\s+)?(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?(?=\s|$)/i;
+          const dmyMatch = working.match(dmyRegex);
+          if (dmyMatch) {
+            const yNum = dmyMatch[3] ? Number(dmyMatch[3]) : today.getFullYear();
+            const valid = formatValidYmd(yNum, Number(dmyMatch[2]), Number(dmyMatch[1]));
+            if (valid) {
+              parsedDate = valid;
+              tokensDetected.push(dmyMatch[0].trim());
+              working = working.replace(dmyMatch[0], ' ');
+            }
           }
         }
       }
@@ -346,17 +470,19 @@ export function parseQuickTaskInput(
   let reminderTime: string | null = null;
   let explicitSchedule: ParsedQuickTask['explicitSchedule'] = 'unspecified';
 
+  const defDateTime = resolveQuickAddDefaultDateTime(defaultTimeConfig, today);
+
   if (explicitNoDeadline) {
     explicitSchedule = 'none';
   } else if (explicitReminder && !explicitDeadlineWord) {
     hasReminder = true;
-    reminderDate = parsedDate || toDateStr(today);
-    reminderTime = parsedTime || '09:00';
+    reminderDate = parsedDate || (parsedTime ? toDateStr(today) : defDateTime.date);
+    reminderTime = parsedTime || defDateTime.time;
     explicitSchedule = 'reminder';
   } else if (explicitDeadlineWord || parsedDate || parsedTime) {
     hasDeadline = true;
-    dueDate = parsedDate || toDateStr(today);
-    dueTime = parsedTime || '09:00';
+    dueDate = parsedDate || (parsedTime ? toDateStr(today) : defDateTime.date);
+    dueTime = parsedTime || defDateTime.time;
     explicitSchedule = 'deadline';
   }
 
@@ -634,10 +760,14 @@ export function validateQuickPresetTrigger(
     .replace(/(?:^|\s)#([^\s#]+)(?=\s|$)/g, ' ')
     .replace(/(?:^|\s)(?:setiap hari|tiap hari|harian|daily|setiap minggu|tiap minggu|mingguan|weekly|setiap bulan|tiap bulan|bulanan|monthly|setiap tahun|tiap tahun|tahunan|yearly)(?=\s|$)/gi, ' ')
     .replace(/(?:^|\s)(tanpa deadline|tanpa batas waktu|tanpa batas|fleksibel|ingatkan|ingatin|reminder|pengingat|remind|deadline|batas waktu|jatuh tempo)(?=\s|$)/gi, ' ')
+    .replace(/(?:^|\s)(minggu depan|pekan depan|next week|minggu besok|besok minggu|hari minggu)(?=\s|$)/gi, ' ')
     .replace(/(?:^|\s)(hari ini|today|besok|tomorrow|lusa|akhir pekan|weekend)(?=\s|$)/gi, ' ')
     .replace(/(?:^|\s)\d{1,3}\s*hari(?:\s+lagi)?(?=\s|$)/gi, ' ')
     .replace(/(?:^|\s)(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:depan|ini|besok))?(?=\s|$)/gi, ' ')
-    .replace(/(?:^|\s)\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?(?=\s|$)/g, ' ')
+    .replace(/(?:^|\s)\d{4}-\d{1,2}-\d{1,2}(?=\s|$)/g, ' ')
+    .replace(new RegExp(`(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?\\d{1,2}\\s+(?:${MONTH_NAME_PATTERN})(?:\\s*,?\\s*\\d{2,4})?(?=\\s|$)`, 'gi'), ' ')
+    .replace(new RegExp(`(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(?:${MONTH_NAME_PATTERN})\\s+\\d{1,2}(?:\\s*,?\\s*\\d{2,4})?(?=\\s|$)`, 'gi'), ' ')
+    .replace(/(?:^|\s)(?:tanggal\s+|tgl\s+)?\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?(?=\s|$)/gi, ' ')
     .replace(/(?:^|\s)(?:(?:jam|pukul)\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?=\s|$)/gi, ' ')
     .replace(/(?:^|\s)(?:jam|pukul)\s+([01]?\d|2[0-3])(?=\s|$)/gi, ' ')
     .replace(/(?:^|\s)(pagi|siang|sore|malam)(?=\s|$)/gi, ' ')

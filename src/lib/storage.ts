@@ -25,6 +25,7 @@ import {
   type NotificationTemplate,
   type PersistedAppPayload,
   type Priority,
+  type QuickAddDefaultTimeMode,
   type QuickCategoryFilterItem,
   type QuickPresetItem,
   type RecurrenceType,
@@ -208,6 +209,10 @@ function sanitizeTaskRecord(
       ? r.notifyOffsets.slice(0, 20).map((x) => String(x).slice(0, 40)).filter(Boolean)
       : [],
     customNotifs,
+    snoozeMinutes:
+      typeof r.snoozeMinutes === 'number' && !Number.isNaN(r.snoozeMinutes) && r.snoozeMinutes > 0
+        ? Math.max(1, Math.min(10080, Math.round(r.snoozeMinutes)))
+        : null,
     subtasks,
     status: r.status === 'completed' ? 'completed' : 'active',
     cycleCount: Math.max(1, Math.min(100000, Math.round(Number(r.cycleCount) || 1))),
@@ -286,17 +291,43 @@ export function sanitizeWorkspaceSettings(
     Array.isArray(s.categories) && s.categories.length > 0
       ? s.categories
           .slice(0, MAX_CATEGORIES)
-          .map((c) => ({
-            id: sanitizeId(c.id, 'cat'),
-            name: (String(c.name || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum'),
-            color: /^#[0-9a-fA-F]{3,8}$/.test(String(c.color || ''))
-              ? String(c.color)
-              : '#64748b',
-            subcategories: Array.isArray(c.subcategories)
+          .map((c) => {
+            const subList = Array.isArray(c.subcategories)
               ? c.subcategories.slice(0, 50).map((sub) => String(sub).trim().slice(0, MAX_CATEGORY_LEN)).filter(Boolean)
-              : [],
-            tags: sanitizeTagList(c.tags),
-          }))
+              : [];
+            const rawSubSnooze =
+              c.subcategorySnoozeMinutes && typeof c.subcategorySnoozeMinutes === 'object'
+                ? c.subcategorySnoozeMinutes
+                : {};
+            const subcategorySnoozeMinutes: Record<string, number> = {};
+            Object.entries(rawSubSnooze)
+              .slice(0, 50)
+              .forEach(([subName, mins]) => {
+                const cleanSub = String(subName || '').trim().slice(0, MAX_CATEGORY_LEN);
+                if (
+                  cleanSub &&
+                  typeof mins === 'number' &&
+                  !Number.isNaN(mins) &&
+                  mins > 0
+                ) {
+                  subcategorySnoozeMinutes[cleanSub] = Math.max(1, Math.min(10080, Math.round(mins)));
+                }
+              });
+            return {
+              id: sanitizeId(c.id, 'cat'),
+              name: (String(c.name || 'Umum').trim().slice(0, MAX_CATEGORY_LEN) || 'Umum'),
+              color: /^#[0-9a-fA-F]{3,8}$/.test(String(c.color || ''))
+                ? String(c.color)
+                : '#64748b',
+              subcategories: subList,
+              tags: sanitizeTagList(c.tags),
+              snoozeMinutes:
+                typeof c.snoozeMinutes === 'number' && !Number.isNaN(c.snoozeMinutes) && c.snoozeMinutes > 0
+                  ? Math.max(1, Math.min(10080, Math.round(c.snoozeMinutes)))
+                  : null,
+              subcategorySnoozeMinutes,
+            };
+          })
       : defSettings.categories;
 
   const safeNotifs: NotificationTemplate[] =
@@ -383,6 +414,26 @@ export function sanitizeWorkspaceSettings(
       typeof s.reminderSnoozeMinutes === 'number' && !Number.isNaN(s.reminderSnoozeMinutes)
         ? Math.max(1, Math.min(10080, Math.round(s.reminderSnoozeMinutes)))
         : 60,
+    quickAddDefaultTimeMode: (
+      ['fixed', 'now', 'plus_1h', 'plus_2h', 'plus_3h', 'custom_offset'].includes(
+        String(s.quickAddDefaultTimeMode || '')
+      )
+        ? s.quickAddDefaultTimeMode
+        : 'fixed'
+    ) as QuickAddDefaultTimeMode,
+    quickAddDefaultTimeFixed: isValidTimeStr(s.quickAddDefaultTimeFixed)
+      ? String(s.quickAddDefaultTimeFixed)
+      : '09:00',
+    quickAddDefaultTimeOffsetMinutes:
+      typeof s.quickAddDefaultTimeOffsetMinutes === 'number' &&
+      !Number.isNaN(s.quickAddDefaultTimeOffsetMinutes)
+        ? Math.max(1, Math.min(1440, Math.round(s.quickAddDefaultTimeOffsetMinutes)))
+        : 60,
+    tasksCollapseQuickAdd: Boolean(s.tasksCollapseQuickAdd),
+    tasksCollapseControls: Boolean(s.tasksCollapseControls),
+    tasksCollapseFilters: Boolean(s.tasksCollapseFilters),
+    tasksCollapsePeriod: Boolean(s.tasksCollapsePeriod),
+    tasksCollapseQuickPresets: Boolean(s.tasksCollapseQuickPresets),
     autoCheckApkUpdate: s.autoCheckApkUpdate !== false,
     githubUpdateRepo:
       typeof s.githubUpdateRepo === 'string' ? s.githubUpdateRepo.trim().slice(0, 160) : '',
@@ -659,6 +710,14 @@ export function createDefaultSettings(): WorkspaceSettings {
     pushEnabled: true,
     deadlineSnoozeMinutes: 15,
     reminderSnoozeMinutes: 60,
+    quickAddDefaultTimeMode: 'fixed',
+    quickAddDefaultTimeFixed: '09:00',
+    quickAddDefaultTimeOffsetMinutes: 60,
+    tasksCollapseQuickAdd: false,
+    tasksCollapseControls: false,
+    tasksCollapseFilters: false,
+    tasksCollapsePeriod: false,
+    tasksCollapseQuickPresets: false,
     autoCheckApkUpdate: true,
     githubUpdateRepo: '',
     fcmEnabled: false,

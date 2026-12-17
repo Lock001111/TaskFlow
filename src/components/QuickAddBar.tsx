@@ -26,8 +26,10 @@ import {
   formatDisplayDate,
   getPriorityMeta,
   getRecurrenceLabel,
+  resolveQuickAddDefaultDateTime,
   sanitizeTagList,
   toDateStr,
+  type QuickAddDefaultTimeConfig,
 } from '../lib/utils';
 import {
   KIND_GROUP_ORDER,
@@ -64,6 +66,7 @@ interface QuickAddBarProps {
   categories: CategoryGroup[];
   knownTags?: string[];
   quickPresets?: QuickPresetItem[];
+  defaultTimeConfig?: QuickAddDefaultTimeConfig | null;
   onQuickCreate: (payload: QuickAddSubmitPayload) => void;
   onOpenFullModal: (prefill: QuickAddSubmitPayload) => void;
   onOpenPresetModal?: () => void;
@@ -81,6 +84,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   categories,
   knownTags = [],
   quickPresets,
+  defaultTimeConfig,
   onQuickCreate,
   onOpenFullModal,
   onOpenPresetModal,
@@ -115,19 +119,39 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   }, [registerInlineCancel, variant, showQuickPanel]);
 
   useEffect(() => {
+    if (variant !== 'inline') return;
     if (initialText) setRawInput(initialText);
-  }, [initialText]);
+  }, [variant, initialText]);
 
   useEffect(() => {
+    if (variant !== 'inline') return;
     if (initialDescription) setExtraDesc(initialDescription);
-  }, [initialDescription]);
+  }, [variant, initialDescription]);
 
   useEffect(() => {
-    if (variant === 'sheet' && open) {
+    if (variant !== 'sheet') return;
+    if (open) {
+      setRawInput(initialText || '');
+      setExtraDesc(initialDescription || '');
+      setSelectedPresetIds([]);
+      setManualTime(null);
+      setManualCategory(null);
+      setShowAllPresets(false);
+      setShowAllQuickCats(false);
+      setPanelDismissed(false);
       setExpanded(true);
       setTimeout(() => inputRef.current?.focus(), 60);
+    } else {
+      setRawInput('');
+      setExtraDesc('');
+      setSelectedPresetIds([]);
+      setManualTime(null);
+      setManualCategory(null);
+      setShowAllPresets(false);
+      setShowAllQuickCats(false);
+      setIsInputFocused(false);
     }
-  }, [variant, open]);
+  }, [variant, open, initialText, initialDescription]);
 
   const activePresets = useMemo(() => {
     const base = quickPresets && quickPresets.length > 0 ? quickPresets : DEFAULT_QUICK_PRESETS;
@@ -145,8 +169,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   );
 
   const parsed = useMemo(
-    () => parseQuickTaskInput(rawInput, categories, knownTags),
-    [rawInput, categories, knownTags]
+    () => parseQuickTaskInput(rawInput, categories, knownTags, defaultTimeConfig),
+    [rawInput, categories, knownTags, defaultTimeConfig]
   );
 
   const selectedPresets = useMemo(
@@ -155,7 +179,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   );
 
   const resolved = useMemo<QuickAddSubmitPayload>(() => {
-    const todayStr = toDateStr(new Date());
+    const defaultResolvedDt = resolveQuickAddDefaultDateTime(defaultTimeConfig);
+    const todayStr = defaultResolvedDt.date || toDateStr(new Date());
     const tomorrowStr = toDateStr(addDays(new Date(), 1));
 
     let hasDeadline = parsed.hasDeadline;
@@ -172,7 +197,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
     let hasExplicitScheduleFromPreset = false;
 
     for (const preset of selectedPresets) {
-      const p = parseQuickTaskInput(preset.trigger, categories, knownTags);
+      const p = parseQuickTaskInput(preset.trigger, categories, knownTags, defaultTimeConfig);
       if (preset.kind === 'reminder' || p.explicitSchedule === 'reminder') {
         hasExplicitScheduleFromPreset = true;
         hasDeadline = false;
@@ -180,7 +205,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
         dueTime = null;
         hasReminder = true;
         reminderDate = p.reminderDate || todayStr;
-        reminderTime = p.reminderTime || '09:00';
+        reminderTime = p.reminderTime || defaultResolvedDt.time;
       } else if (preset.kind === 'deadline' || p.explicitSchedule === 'deadline' || p.explicitSchedule === 'none') {
         hasExplicitScheduleFromPreset = true;
         if (p.explicitSchedule === 'none') {
@@ -196,7 +221,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
           reminderTime = null;
           hasDeadline = true;
           dueDate = p.dueDate || todayStr;
-          dueTime = p.dueTime || dueTime || '09:00';
+          dueTime = p.dueTime || dueTime || defaultResolvedDt.time;
         }
       }
       if (p.priority) priority = p.priority;
@@ -213,11 +238,11 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
       if (defaultDatePreset === 'today') {
         hasDeadline = true;
         dueDate = todayStr;
-        dueTime = manualTime || '09:00';
+        dueTime = manualTime || defaultResolvedDt.time;
       } else if (defaultDatePreset === 'tomorrow') {
         hasDeadline = true;
         dueDate = tomorrowStr;
-        dueTime = manualTime || '09:00';
+        dueTime = manualTime || defaultResolvedDt.time;
       } else {
         hasDeadline = false;
         dueDate = null;
@@ -251,15 +276,15 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
       priority,
       hasDeadline,
       dueDate: hasDeadline ? dueDate : null,
-      dueTime: hasDeadline ? dueTime || '09:00' : null,
+      dueTime: hasDeadline ? dueTime || defaultResolvedDt.time : null,
       hasReminder: !hasDeadline && hasReminder,
       reminderDate: !hasDeadline && hasReminder ? reminderDate : null,
-      reminderTime: !hasDeadline && hasReminder ? reminderTime || '09:00' : null,
+      reminderTime: !hasDeadline && hasReminder ? reminderTime || defaultResolvedDt.time : null,
       recurrence: hasDeadline || hasReminder ? recurrence : 'none',
       tags: sanitizeTagList(tagBag),
       needsDetails: !extraDesc.trim(),
     };
-  }, [parsed, selectedPresets, manualTime, manualCategory, extraDesc, categories, knownTags, defaultDatePreset]);
+  }, [parsed, selectedPresets, manualTime, manualCategory, extraDesc, categories, knownTags, defaultDatePreset, defaultTimeConfig]);
 
   const togglePreset = (preset: QuickPresetItem) => {
     setSelectedPresetIds((prev) => {

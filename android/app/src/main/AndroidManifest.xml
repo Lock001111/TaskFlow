@@ -112,6 +112,18 @@
         </receiver>
 
         <receiver
+            android:name=".widget.QuickAddButtonWidgetProvider"
+            android:label="@string/widget_quick_add_button_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_add_button_info" />
+        </receiver>
+
+        <receiver
             android:name=".widget.TaskGroupWidgetProvider"
             android:label="@string/widget_group_name"
             android:exported="true">

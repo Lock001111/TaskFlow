@@ -5,9 +5,11 @@ import {
   type CustomIntervalUnit,
   type NotificationTemplate,
   type Priority,
+  type QuickAddDefaultTimeMode,
   type RecurrenceType,
   type TaskGroupByMode,
   type TaskItem,
+  type WorkspaceSettings,
 } from '../types/taskflow';
 
 export function uid(prefix = 'id'): string {
@@ -560,6 +562,82 @@ export function formatSnoozeLabel(minutesRaw: number | undefined): string {
     return `${h}j ${rem}m`;
   }
   return `${mins}m`;
+}
+
+export function resolveTaskSnoozeMinutes(
+  task: Pick<TaskItem, 'category' | 'subcategory' | 'snoozeMinutes'> | null | undefined,
+  categories: CategoryGroup[] = [],
+  settings?: Pick<WorkspaceSettings, 'deadlineSnoozeMinutes' | 'reminderSnoozeMinutes'> | null,
+  kind: 'deadline' | 'reminder' = 'deadline'
+): number {
+  const clamp = (val: unknown): number | null => {
+    if (typeof val !== 'number' || Number.isNaN(val) || val <= 0) return null;
+    return Math.max(1, Math.min(10080, Math.round(val)));
+  };
+
+  const taskSnooze = clamp(task?.snoozeMinutes);
+  if (taskSnooze !== null) return taskSnooze;
+
+  const catName = (task?.category || '').trim().toLowerCase();
+  const subName = (task?.subcategory || '').trim();
+  if (catName) {
+    const matchedCat = categories.find((c) => c.name.trim().toLowerCase() === catName);
+    if (matchedCat) {
+      if (subName && matchedCat.subcategorySnoozeMinutes) {
+        const subLower = subName.toLowerCase();
+        const directSub = clamp(matchedCat.subcategorySnoozeMinutes[subName]);
+        if (directSub !== null) return directSub;
+        for (const [k, v] of Object.entries(matchedCat.subcategorySnoozeMinutes)) {
+          if (k.trim().toLowerCase() === subLower) {
+            const matchedSub = clamp(v);
+            if (matchedSub !== null) return matchedSub;
+          }
+        }
+      }
+      const catSnooze = clamp(matchedCat.snoozeMinutes);
+      if (catSnooze !== null) return catSnooze;
+    }
+  }
+
+  const globalFallback =
+    kind === 'reminder'
+      ? settings?.reminderSnoozeMinutes ?? 60
+      : settings?.deadlineSnoozeMinutes ?? 15;
+  return clamp(globalFallback) ?? (kind === 'reminder' ? 60 : 15);
+}
+
+export interface QuickAddDefaultTimeConfig {
+  quickAddDefaultTimeMode?: QuickAddDefaultTimeMode;
+  quickAddDefaultTimeFixed?: string;
+  quickAddDefaultTimeOffsetMinutes?: number;
+}
+
+export function resolveQuickAddDefaultDateTime(
+  config?: QuickAddDefaultTimeConfig | null,
+  now: Date = new Date()
+): { date: string; time: string } {
+  const mode: QuickAddDefaultTimeMode = config?.quickAddDefaultTimeMode || 'fixed';
+  if (mode === 'fixed') {
+    const fixed = isValidTimeStr(config?.quickAddDefaultTimeFixed)
+      ? config!.quickAddDefaultTimeFixed!
+      : '09:00';
+    return { date: toDateStr(now), time: fixed };
+  }
+  let offsetMinutes = 0;
+  if (mode === 'plus_1h') offsetMinutes = 60;
+  else if (mode === 'plus_2h') offsetMinutes = 120;
+  else if (mode === 'plus_3h') offsetMinutes = 180;
+  else if (mode === 'custom_offset') {
+    const raw = Number(config?.quickAddDefaultTimeOffsetMinutes);
+    offsetMinutes = Number.isNaN(raw) ? 60 : Math.max(1, Math.min(1440, Math.round(raw)));
+  }
+  const target = new Date(now.getTime() + offsetMinutes * 60000);
+  const hh = String(target.getHours()).padStart(2, '0');
+  const mm = String(target.getMinutes()).padStart(2, '0');
+  return {
+    date: toDateStr(target),
+    time: `${hh}:${mm}`,
+  };
 }
 
 export function playChime(

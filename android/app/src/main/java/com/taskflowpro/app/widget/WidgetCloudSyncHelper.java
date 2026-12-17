@@ -300,16 +300,33 @@ public final class WidgetCloudSyncHelper {
                 return false;
             }
 
-            // Parse categories
+            // Parse categories, managedTags & quick-add default time settings
             List<String> categories = new ArrayList<>();
             Map<String, String> categoryColors = new LinkedHashMap<>();
             Map<String, List<String>> categorySubcategories = new LinkedHashMap<>();
+            List<String> knownTags = new ArrayList<>();
+            String defTimeMode = "fixed";
+            String defTimeFixed = "09:00";
+            int defTimeOffset = 60;
 
+            WidgetSnapshotData prev = WidgetPrefs.loadSnapshot(context);
             if (wsRes.code >= 200 && wsRes.code < 300 && wsRes.body != null) {
                 parseWorkspaceCategories(wsRes.body, categories, categoryColors, categorySubcategories);
+                String[] timeSettings = parseWorkspaceQuickAddMeta(wsRes.body, knownTags);
+                defTimeMode = timeSettings[0];
+                defTimeFixed = timeSettings[1];
+                try {
+                    defTimeOffset = Integer.parseInt(timeSettings[2]);
+                } catch (Exception ignored) {
+                    defTimeOffset = 60;
+                }
+            } else if (prev != null) {
+                if (!prev.knownTags.isEmpty()) knownTags.addAll(prev.knownTags);
+                defTimeMode = prev.quickAddDefaultTimeMode;
+                defTimeFixed = prev.quickAddDefaultTimeFixed;
+                defTimeOffset = prev.quickAddDefaultTimeOffsetMinutes;
             }
             if (categories.isEmpty()) {
-                WidgetSnapshotData prev = WidgetPrefs.loadSnapshot(context);
                 if (prev != null && !prev.categories.isEmpty()) {
                     categories.addAll(prev.categories);
                     categoryColors.putAll(prev.categoryColors);
@@ -449,6 +466,12 @@ public final class WidgetCloudSyncHelper {
             snap.put("categories", new JSONArray(categories));
             snap.put("categoryColors", catColorsJson);
             snap.put("categorySubcategories", catSubsJson);
+            if (!knownTags.isEmpty()) {
+                snap.put("knownTags", new JSONArray(knownTags));
+            }
+            snap.put("quickAddDefaultTimeMode", defTimeMode);
+            snap.put("quickAddDefaultTimeFixed", defTimeFixed);
+            snap.put("quickAddDefaultTimeOffsetMinutes", defTimeOffset);
             snap.put("topTasks", topArr);
             snap.put("activeTasks", activeArr);
 
@@ -608,6 +631,57 @@ public final class WidgetCloudSyncHelper {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    private static String[] parseWorkspaceQuickAddMeta(String docJson, List<String> outKnownTags) {
+        String mode = "fixed";
+        String fixed = "09:00";
+        int offset = 60;
+        try {
+            JSONObject doc = new JSONObject(docJson);
+            JSONObject fields = doc.optJSONObject("fields");
+            if (fields != null) {
+                String m = readString(fields, "quickAddDefaultTimeMode", "fixed").trim();
+                if (!m.isEmpty()) mode = m;
+                String f = readString(fields, "quickAddDefaultTimeFixed", "09:00").trim();
+                if (f.matches("^\\d{2}:\\d{2}$")) fixed = f;
+                int off = readInt(fields, "quickAddDefaultTimeOffsetMinutes", 60);
+                if (off >= 1 && off <= 1440) offset = off;
+
+                JSONObject tagsWrap = fields.optJSONObject("managedTags");
+                if (tagsWrap != null) {
+                    JSONObject arrVal = tagsWrap.optJSONObject("arrayValue");
+                    JSONArray vals = arrVal != null ? arrVal.optJSONArray("values") : null;
+                    if (vals != null) {
+                        for (int i = 0; i < vals.length(); i++) {
+                            JSONObject tv = vals.optJSONObject(i);
+                            if (tv != null) {
+                                String tg = tv.optString("stringValue", "").trim().toLowerCase(Locale.ROOT);
+                                if (!tg.isEmpty() && !outKnownTags.contains(tg)) {
+                                    outKnownTags.add(tg);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return new String[]{ mode, fixed, String.valueOf(offset) };
+    }
+
+    private static int readInt(JSONObject fields, String key, int fallback) {
+        if (fields == null) return fallback;
+        JSONObject val = fields.optJSONObject(key);
+        if (val == null || val.has("nullValue")) return fallback;
+        try {
+            if (val.has("integerValue")) {
+                return Integer.parseInt(val.optString("integerValue", String.valueOf(fallback)));
+            }
+            if (val.has("doubleValue")) {
+                return (int) Math.round(val.optDouble("doubleValue", fallback));
+            }
+        } catch (Exception ignored) {}
+        return fallback;
     }
 
     private static String readString(JSONObject fields, String key, String fallback) {

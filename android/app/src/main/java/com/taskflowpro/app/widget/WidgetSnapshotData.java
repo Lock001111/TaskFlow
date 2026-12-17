@@ -18,6 +18,9 @@ public class WidgetSnapshotData {
     public final Map<String, String> categoryColors;
     public final Map<String, List<String>> categorySubcategories;
     public final List<String> knownTags;
+    public final String quickAddDefaultTimeMode;
+    public final String quickAddDefaultTimeFixed;
+    public final int quickAddDefaultTimeOffsetMinutes;
     public final List<WidgetTaskRow> topTasks;
     public final List<WidgetTaskRow> activeTasks;
 
@@ -86,6 +89,40 @@ public class WidgetSnapshotData {
         List<WidgetTaskRow> topTasks,
         List<WidgetTaskRow> activeTasks
     ) {
+        this(
+            todayStr,
+            todayActiveCount,
+            overdueCount,
+            inboxPendingCount,
+            activeCount,
+            categories,
+            categoryColors,
+            categorySubcategories,
+            knownTags,
+            "fixed",
+            "09:00",
+            60,
+            topTasks,
+            activeTasks
+        );
+    }
+
+    public WidgetSnapshotData(
+        String todayStr,
+        int todayActiveCount,
+        int overdueCount,
+        int inboxPendingCount,
+        int activeCount,
+        List<String> categories,
+        Map<String, String> categoryColors,
+        Map<String, List<String>> categorySubcategories,
+        List<String> knownTags,
+        String quickAddDefaultTimeMode,
+        String quickAddDefaultTimeFixed,
+        int quickAddDefaultTimeOffsetMinutes,
+        List<WidgetTaskRow> topTasks,
+        List<WidgetTaskRow> activeTasks
+    ) {
         this.todayStr = todayStr != null ? todayStr : "";
         this.todayActiveCount = todayActiveCount;
         this.overdueCount = overdueCount;
@@ -95,8 +132,43 @@ public class WidgetSnapshotData {
         this.categoryColors = categoryColors != null ? categoryColors : new LinkedHashMap<>();
         this.categorySubcategories = categorySubcategories != null ? categorySubcategories : new LinkedHashMap<>();
         this.knownTags = knownTags != null ? knownTags : new ArrayList<>();
+        this.quickAddDefaultTimeMode = (quickAddDefaultTimeMode != null && !quickAddDefaultTimeMode.trim().isEmpty())
+            ? quickAddDefaultTimeMode.trim()
+            : "fixed";
+        this.quickAddDefaultTimeFixed = (quickAddDefaultTimeFixed != null && quickAddDefaultTimeFixed.matches("^\\d{2}:\\d{2}$"))
+            ? quickAddDefaultTimeFixed
+            : "09:00";
+        this.quickAddDefaultTimeOffsetMinutes = quickAddDefaultTimeOffsetMinutes > 0
+            ? Math.min(1440, quickAddDefaultTimeOffsetMinutes)
+            : 60;
         this.topTasks = topTasks;
         this.activeTasks = activeTasks;
+    }
+
+    public String[] resolveDefaultDateTime() {
+        java.text.SimpleDateFormat dateFmt = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        if ("fixed".equals(quickAddDefaultTimeMode)) {
+            String fixed = (quickAddDefaultTimeFixed != null && quickAddDefaultTimeFixed.matches("^\\d{2}:\\d{2}$"))
+                ? quickAddDefaultTimeFixed
+                : "09:00";
+            return new String[]{ dateFmt.format(now.getTime()), fixed };
+        }
+        int offsetMinutes = 0;
+        if ("plus_1h".equals(quickAddDefaultTimeMode)) offsetMinutes = 60;
+        else if ("plus_2h".equals(quickAddDefaultTimeMode)) offsetMinutes = 120;
+        else if ("plus_3h".equals(quickAddDefaultTimeMode)) offsetMinutes = 180;
+        else if ("custom_offset".equals(quickAddDefaultTimeMode)) {
+            offsetMinutes = Math.max(1, Math.min(1440, quickAddDefaultTimeOffsetMinutes));
+        }
+        now.add(java.util.Calendar.MINUTE, offsetMinutes);
+        String timeStr = String.format(
+            java.util.Locale.US,
+            "%02d:%02d",
+            now.get(java.util.Calendar.HOUR_OF_DAY),
+            now.get(java.util.Calendar.MINUTE)
+        );
+        return new String[]{ dateFmt.format(now.getTime()), timeStr };
     }
 
     public List<String> getSubcategories(String catName) {
@@ -206,6 +278,13 @@ public class WidgetSnapshotData {
                 }
             }
 
+            String defTimeMode = obj.optString("quickAddDefaultTimeMode", "fixed").trim();
+            if (defTimeMode.isEmpty()) defTimeMode = "fixed";
+            String defTimeFixed = obj.optString("quickAddDefaultTimeFixed", "09:00").trim();
+            if (!defTimeFixed.matches("^\\d{2}:\\d{2}$")) defTimeFixed = "09:00";
+            int defTimeOffset = obj.optInt("quickAddDefaultTimeOffsetMinutes", 60);
+            if (defTimeOffset < 1 || defTimeOffset > 1440) defTimeOffset = 60;
+
             List<WidgetTaskRow> top = parseRows(obj.optJSONArray("topTasks"), catColors);
             List<WidgetTaskRow> active = parseRows(obj.optJSONArray("activeTasks"), catColors);
             if (active.isEmpty() && !top.isEmpty()) {
@@ -222,6 +301,9 @@ public class WidgetSnapshotData {
                 catColors,
                 catSubs,
                 tags,
+                defTimeMode,
+                defTimeFixed,
+                defTimeOffset,
                 top,
                 active
             );

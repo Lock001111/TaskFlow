@@ -25,12 +25,16 @@ import {
 } from '../types/taskflow';
 import {
   formatShortDateTime,
+  formatSnoozeLabel,
   normalizeTag,
+  resolveQuickAddDefaultDateTime,
+  resolveTaskSnoozeMinutes,
   sanitizeTagList,
   smartTitleCase,
   sortSubcategoriesAlpha,
   toDateStr,
   uid,
+  type QuickAddDefaultTimeConfig,
 } from '../lib/utils';
 
 const INLINE_CAT_COLORS = [
@@ -52,6 +56,9 @@ interface TaskModalProps {
   categories: CategoryGroup[];
   templates: NotificationTemplate[];
   knownTags?: string[];
+  defaultTimeConfig?: QuickAddDefaultTimeConfig | null;
+  deadlineSnoozeMinutes?: number;
+  reminderSnoozeMinutes?: number;
   onQuickCreateCategory?: (name: string, color?: string) => boolean;
   onQuickCreateSubcategory?: (categoryName: string, subName: string) => boolean;
   onClose: () => void;
@@ -74,6 +81,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   categories,
   templates,
   knownTags = [],
+  defaultTimeConfig,
+  deadlineSnoozeMinutes = 15,
+  reminderSnoozeMinutes = 60,
   onQuickCreateCategory,
   onQuickCreateSubcategory,
   onClose,
@@ -92,6 +102,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [hasReminder, setHasReminder] = useState(false);
   const [reminderDate, setReminderDate] = useState(toDateStr(new Date()));
   const [reminderTime, setReminderTime] = useState('09:00');
+  const [snoozeMinutes, setSnoozeMinutes] = useState<number | null>(null);
+  const [customSnoozeInput, setCustomSnoozeInput] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
   const [recurrence, setRecurrence] = useState<RecurrenceType>('none');
@@ -170,8 +182,35 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   };
 
   useEffect(() => {
+    const defaultDt = resolveQuickAddDefaultDateTime(defaultTimeConfig);
     if (!open) {
       lastInitSessionRef.current = '';
+      setTitle('');
+      setDescription('');
+      setCategory(categories[0]?.name || 'Umum');
+      setSubcategory('');
+      setPriority('medium');
+      setHasDeadline(false);
+      setDueDate(defaultDt.date);
+      setDueTime(defaultDt.time);
+      setHasReminder(false);
+      setReminderDate(defaultDt.date);
+      setReminderTime(defaultDt.time);
+      setSnoozeMinutes(null);
+      setCustomSnoozeInput('');
+      setTags([]);
+      setTagInput('');
+      setRecurrence('none');
+      setCustomVal(2);
+      setCustomUnit('weeks');
+      setAutoRegenerate(true);
+      setResetSubtasksOnRepeat(true);
+      setNotifyOffsets([]);
+      setCustomNotifs([]);
+      setCustomNotifVal('');
+      setSubtasks([]);
+      setSubInput('');
+      setErrorMsg('');
       setAddingCatOpen(false);
       setAddingSubOpen(false);
       setNewCatName('');
@@ -213,11 +252,17 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       const hasDl = editingTask.hasDeadline !== false && Boolean(editingTask.dueDate);
       const hasRem = !hasDl && Boolean(editingTask.hasReminder && editingTask.reminderDate);
       setHasDeadline(hasDl);
-      setDueDate(editingTask.dueDate || toDateStr(new Date()));
-      setDueTime(editingTask.dueTime || '09:00');
+      setDueDate(editingTask.dueDate || defaultDt.date);
+      setDueTime(editingTask.dueTime || defaultDt.time);
       setHasReminder(hasRem);
-      setReminderDate(editingTask.reminderDate || toDateStr(new Date()));
-      setReminderTime(editingTask.reminderTime || '09:00');
+      setReminderDate(editingTask.reminderDate || defaultDt.date);
+      setReminderTime(editingTask.reminderTime || defaultDt.time);
+      const taskSnooze =
+        typeof editingTask.snoozeMinutes === 'number' && Number.isFinite(editingTask.snoozeMinutes) && editingTask.snoozeMinutes > 0
+          ? Math.round(editingTask.snoozeMinutes)
+          : null;
+      setSnoozeMinutes(taskSnooze);
+      setCustomSnoozeInput(taskSnooze ? String(taskSnooze) : '');
       setTags(sanitizeTagList(editingTask.tags));
       setRecurrence(editingTask.recurrence || 'none');
       setCustomVal(editingTask.customIntervalValue || 2);
@@ -238,11 +283,17 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       const hasDl = Boolean(prefillDraft.hasDeadline);
       const hasRem = !hasDl && Boolean(prefillDraft.hasReminder);
       setHasDeadline(hasDl);
-      setDueDate(prefillDraft.dueDate || prefillDate || toDateStr(new Date()));
-      setDueTime(prefillDraft.dueTime || '09:00');
+      setDueDate(prefillDraft.dueDate || prefillDate || defaultDt.date);
+      setDueTime(prefillDraft.dueTime || defaultDt.time);
       setHasReminder(hasRem);
-      setReminderDate(prefillDraft.reminderDate || toDateStr(new Date()));
-      setReminderTime(prefillDraft.reminderTime || '09:00');
+      setReminderDate(prefillDraft.reminderDate || defaultDt.date);
+      setReminderTime(prefillDraft.reminderTime || defaultDt.time);
+      const draftSnooze =
+        typeof prefillDraft.snoozeMinutes === 'number' && Number.isFinite(prefillDraft.snoozeMinutes) && prefillDraft.snoozeMinutes > 0
+          ? Math.round(prefillDraft.snoozeMinutes)
+          : null;
+      setSnoozeMinutes(draftSnooze);
+      setCustomSnoozeInput(draftSnooze ? String(draftSnooze) : '');
       setTags(sanitizeTagList(prefillDraft.tags));
       setRecurrence(prefillDraft.recurrence || 'none');
       setCustomVal(prefillDraft.customIntervalValue || 2);
@@ -252,7 +303,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setNotifyOffsets(
         prefillDraft.notifyOffsets && prefillDraft.notifyOffsets.length > 0
           ? [...prefillDraft.notifyOffsets]
-          : hasDl
+          : hasDl || hasRem
           ? templates.filter((t) => t.enabled && t.defaultChecked).map((t) => t.key)
           : []
       );
@@ -274,11 +325,13 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       // Req #1: Default batas waktu adalah OFF! (Except if clicked directly on a specific Calendar date)
       const initHasDl = Boolean(prefillDate);
       setHasDeadline(initHasDl);
-      setDueDate(prefillDate || toDateStr(new Date()));
-      setDueTime('09:00');
+      setDueDate(prefillDate || defaultDt.date);
+      setDueTime(defaultDt.time);
       setHasReminder(false);
-      setReminderDate(toDateStr(new Date()));
-      setReminderTime('09:00');
+      setReminderDate(defaultDt.date);
+      setReminderTime(defaultDt.time);
+      setSnoozeMinutes(null);
+      setCustomSnoozeInput('');
       const initCatObj = categories.find((c) => c.name === initialCat);
       setTags(sanitizeTagList(initCatObj?.tags));
       setRecurrence('none');
@@ -294,7 +347,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setCustomNotifs([]);
       setSubtasks([]);
     }
-  }, [open, editingTask, prefillDate, prefillDraft, categories, templates]);
+  }, [open, editingTask, prefillDate, prefillDraft, categories, templates, defaultTimeConfig]);
 
   useEffect(() => {
     if (open && !editingTask) {
@@ -454,6 +507,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       return;
     }
 
+    const fallbackTime = resolveQuickAddDefaultDateTime(defaultTimeConfig).time;
     onSave(
       {
         title: cleanTitle,
@@ -463,10 +517,11 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         priority,
         hasDeadline,
         dueDate: hasDeadline ? dueDate : null,
-        dueTime: hasDeadline ? dueTime || '09:00' : null,
+        dueTime: hasDeadline ? dueTime || fallbackTime : null,
         hasReminder: !hasDeadline && hasReminder,
         reminderDate: !hasDeadline && hasReminder ? reminderDate : null,
-        reminderTime: !hasDeadline && hasReminder ? reminderTime || '09:00' : null,
+        reminderTime: !hasDeadline && hasReminder ? reminderTime || fallbackTime : null,
+        snoozeMinutes: snoozeMinutes && snoozeMinutes > 0 ? Math.round(snoozeMinutes) : null,
         tags: sanitizeTagList(tags),
         recurrence: hasAnySchedule ? recurrence : 'none',
         customIntervalValue: Math.max(1, Math.min(3650, Math.round(customVal || 1))),
@@ -1197,6 +1252,90 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                       ))}
                     </div>
                   )}
+
+                  {/* Per-Task Snooze Override */}
+                  {(() => {
+                    const inheritedMins = resolveTaskSnoozeMinutes(
+                      { category, subcategory, snoozeMinutes: null },
+                      categories,
+                      { deadlineSnoozeMinutes, reminderSnoozeMinutes },
+                      hasReminder && !hasDeadline ? 'reminder' : 'deadline'
+                    );
+                    const snoozeOptions = [5, 10, 15, 30, 60, 120, 1440];
+                    return (
+                      <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                            Waktu Tunda Notifikasi (Snooze)
+                          </span>
+                          <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                            {snoozeMinutes
+                              ? `Kustom Tugas: ${formatSnoozeLabel(snoozeMinutes)}`
+                              : `Otomatis (${formatSnoozeLabel(inheritedMins)})`}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              stopEnterFlow();
+                              setSnoozeMinutes(null);
+                              setCustomSnoozeInput('');
+                            }}
+                            className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                              snoozeMinutes === null
+                                ? 'bg-indigo-600 border-indigo-600 text-white'
+                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-400'
+                            }`}
+                          >
+                            Ikuti Kategori/Default ({formatSnoozeLabel(inheritedMins)})
+                          </button>
+                          {snoozeOptions.map((mins) => (
+                            <button
+                              key={`tsk_snz_${mins}`}
+                              type="button"
+                              onClick={() => {
+                                stopEnterFlow();
+                                setSnoozeMinutes(mins);
+                                setCustomSnoozeInput(String(mins));
+                              }}
+                              className={`px-2 py-1 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                                snoozeMinutes === mins
+                                  ? 'bg-indigo-600 border-indigo-600 text-white'
+                                  : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-400'
+                              }`}
+                            >
+                              {formatSnoozeLabel(mins)}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                            Kustom (menit):
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={10080}
+                            value={customSnoozeInput}
+                            onChange={(e) => {
+                              stopEnterFlow();
+                              const val = e.target.value;
+                              setCustomSnoozeInput(val);
+                              const num = Math.round(Number(val));
+                              if (Number.isFinite(num) && num >= 1) {
+                                setSnoozeMinutes(Math.min(10080, num));
+                              } else if (!val.trim()) {
+                                setSnoozeMinutes(null);
+                              }
+                            }}
+                            placeholder={`Default ${inheritedMins}m`}
+                            className="w-28 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </>
             )}

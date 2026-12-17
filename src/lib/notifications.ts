@@ -4,7 +4,7 @@ import {
   type LocalNotificationSchema,
 } from '@capacitor/local-notifications';
 import { getMessaging, getToken, isSupported as isMessagingSupported, onMessage } from 'firebase/messaging';
-import type { InAppNotification, NotificationTemplate, TaskItem } from '../types/taskflow';
+import type { CategoryGroup, InAppNotification, NotificationTemplate, TaskItem } from '../types/taskflow';
 import { app } from './firebase';
 import {
   formatDisplayDate,
@@ -13,6 +13,7 @@ import {
   getTaskTriggerList,
   parseDueTimestamp,
   playChime,
+  resolveTaskSnoozeMinutes,
   uid,
 } from './utils';
 
@@ -24,9 +25,13 @@ const REMINDER_ACTION_TYPE_ID = 'TASKFLOW_REMINDER_ACTIONS';
 const MAX_NATIVE_SCHEDULED_ALARMS = 60;
 
 let nativeChannelsInitialized = false;
-let registeredDeadlineSnoozeMins = -1;
-let registeredReminderSnoozeMins = -1;
+let registeredActionSignature = '';
 let lastScheduledSignature = '';
+
+function getActionTypeIdForSnooze(kind: 'deadline' | 'reminder', snoozeMinutes: number): string {
+  const safe = Math.max(1, Math.min(10080, Math.round(Number(snoozeMinutes) || 15)));
+  return kind === 'reminder' ? `TASKFLOW_REM_${safe}` : `TASKFLOW_DL_${safe}`;
+}
 
 async function scheduleNativeNotificationsWithFallback(
   notifications: LocalNotificationSchema[]
@@ -59,38 +64,59 @@ export function hashTagToNotificationId(tag: string): number {
 
 export async function refreshNativeNotificationActionTypes(
   deadlineSnoozeMinutes = 15,
-  reminderSnoozeMinutes = 60
+  reminderSnoozeMinutes = 60,
+  extraSpecs: { kind: 'deadline' | 'reminder'; minutes: number }[] = []
 ): Promise<void> {
   if (!isCapacitorNativeRuntime()) return;
   const safeDeadline = Math.max(1, Math.min(10080, Math.round(Number(deadlineSnoozeMinutes) || 15)));
   const safeReminder = Math.max(1, Math.min(10080, Math.round(Number(reminderSnoozeMinutes) || 60)));
-  if (
-    registeredDeadlineSnoozeMins === safeDeadline &&
-    registeredReminderSnoozeMins === safeReminder
-  ) {
+
+  const typesMap = new Map<
+    string,
+    { id: string; actions: { id: string; title: string }[] }
+  >();
+  typesMap.set(DEADLINE_ACTION_TYPE_ID, {
+    id: DEADLINE_ACTION_TYPE_ID,
+    actions: [
+      { id: 'complete', title: 'Tandai Selesai' },
+      { id: 'snooze', title: `Tunda ${formatSnoozeLabel(safeDeadline)}` },
+    ],
+  });
+  typesMap.set(REMINDER_ACTION_TYPE_ID, {
+    id: REMINDER_ACTION_TYPE_ID,
+    actions: [
+      { id: 'complete', title: 'Tandai Selesai' },
+      { id: 'snooze', title: `Tunda ${formatSnoozeLabel(safeReminder)}` },
+    ],
+  });
+
+  const addDynamic = (kind: 'deadline' | 'reminder', mins: number) => {
+    const safe = Math.max(1, Math.min(10080, Math.round(Number(mins) || 15)));
+    const id = getActionTypeIdForSnooze(kind, safe);
+    if (!typesMap.has(id)) {
+      typesMap.set(id, {
+        id,
+        actions: [
+          { id: 'complete', title: 'Tandai Selesai' },
+          { id: 'snooze', title: `Tunda ${formatSnoozeLabel(safe)}` },
+        ],
+      });
+    }
+  };
+
+  addDynamic('deadline', safeDeadline);
+  addDynamic('reminder', safeReminder);
+  extraSpecs.forEach((s) => addDynamic(s.kind, s.minutes));
+
+  const nextSignature = Array.from(typesMap.keys()).sort().join('|') + `@${safeDeadline}:${safeReminder}`;
+  if (registeredActionSignature === nextSignature) {
     return;
   }
   try {
     await LocalNotifications.registerActionTypes({
-      types: [
-        {
-          id: DEADLINE_ACTION_TYPE_ID,
-          actions: [
-            { id: 'complete', title: 'Tandai Selesai' },
-            { id: 'snooze', title: `Tunda ${formatSnoozeLabel(safeDeadline)}` },
-          ],
-        },
-        {
-          id: REMINDER_ACTION_TYPE_ID,
-          actions: [
-            { id: 'complete', title: 'Tandai Selesai' },
-            { id: 'snooze', title: `Tunda ${formatSnoozeLabel(safeReminder)}` },
-          ],
-        },
-      ],
+      types: Array.from(typesMap.values()),
     });
-    registeredDeadlineSnoozeMins = safeDeadline;
-    registeredReminderSnoozeMins = safeReminder;
+    registeredActionSignature = nextSignature;
   } catch {
     // Ignore registration errors
   }
@@ -98,7 +124,8 @@ export async function refreshNativeNotificationActionTypes(
 
 export async function initNativeNotificationChannelsAndActions(
   deadlineSnoozeMinutes = 15,
-  reminderSnoozeMinutes = 60
+  reminderSnoozeMinutes = 60,
+  extraSpecs: { kind: 'deadline' | 'reminder'; minutes: number }[] = []
 ): Promise<void> {
   if (!isCapacitorNativeRuntime()) return;
   if (!nativeChannelsInitialized) {
@@ -135,7 +162,7 @@ export async function initNativeNotificationChannelsAndActions(
       nativeChannelsInitialized = false;
     }
   }
-  await refreshNativeNotificationActionTypes(deadlineSnoozeMinutes, reminderSnoozeMinutes);
+  await refreshNativeNotificationActionTypes(deadlineSnoozeMinutes, reminderSnoozeMinutes, extraSpecs);
 }
 
 export async function checkNativeNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
@@ -191,8 +218,9 @@ export async function dispatchSystemPushNotification(
   if (isCapacitorNativeRuntime()) {
     try {
       await initNativeNotificationChannelsAndActions(
-        kind === 'deadline' ? effectiveSnooze : registeredDeadlineSnoozeMins > 0 ? registeredDeadlineSnoozeMins : 15,
-        kind === 'reminder' ? effectiveSnooze : registeredReminderSnoozeMins > 0 ? registeredReminderSnoozeMins : 60
+        kind === 'deadline' ? effectiveSnooze : 15,
+        kind === 'reminder' ? effectiveSnooze : 60,
+        [{ kind, minutes: effectiveSnooze }]
       );
       const perm = await LocalNotifications.checkPermissions();
       if (perm.display !== 'granted') return false;
@@ -204,9 +232,7 @@ export async function dispatchSystemPushNotification(
           ? DEADLINE_URGENT_CHANNEL_ID
           : DEADLINE_CHANNEL_ID;
       const actionTypeId = taskId
-        ? kind === 'reminder'
-          ? REMINDER_ACTION_TYPE_ID
-          : DEADLINE_ACTION_TYPE_ID
+        ? getActionTypeIdForSnooze(kind, effectiveSnooze)
         : undefined;
 
       await scheduleNativeNotificationsWithFallback([
@@ -281,6 +307,7 @@ export async function dispatchSystemPushNotification(
 export async function syncNativeScheduledNotifications(params: {
   tasks: TaskItem[];
   templates: NotificationTemplate[];
+  categories?: CategoryGroup[];
   pushEnabled: boolean;
   sentNotifications?: Record<string, string>;
   deadlineSnoozeMinutes?: number;
@@ -290,9 +317,22 @@ export async function syncNativeScheduledNotifications(params: {
 
   const dlSnooze = Math.max(1, Math.min(10080, Math.round(Number(params.deadlineSnoozeMinutes) || 15)));
   const remSnooze = Math.max(1, Math.min(10080, Math.round(Number(params.reminderSnoozeMinutes) || 60)));
+  const categories = params.categories || [];
+  const settingsLike = { deadlineSnoozeMinutes: dlSnooze, reminderSnoozeMinutes: remSnooze };
 
   try {
-    await initNativeNotificationChannelsAndActions(dlSnooze, remSnooze);
+    const extraSpecs: { kind: 'deadline' | 'reminder'; minutes: number }[] = [];
+    for (const t of params.tasks) {
+      if (t.status !== 'active') continue;
+      const sc = getTaskScheduleInfo(t);
+      if (!sc) continue;
+      const kd: 'deadline' | 'reminder' = sc.mode === 'deadline' ? 'deadline' : 'reminder';
+      extraSpecs.push({
+        kind: kd,
+        minutes: resolveTaskSnoozeMinutes(t, categories, settingsLike, kd),
+      });
+    }
+    await initNativeNotificationChannelsAndActions(dlSnooze, remSnooze, extraSpecs);
     const pendingRes = await LocalNotifications.getPending();
     const pendingList = pendingRes.notifications || [];
 
@@ -328,7 +368,7 @@ export async function syncNativeScheduledNotifications(params: {
       const isCriticalOrHigh = task.priority === 'critical' || task.priority === 'high';
       const isDeadlineMode = sched.mode === 'deadline';
       const kind: 'deadline' | 'reminder' = isDeadlineMode ? 'deadline' : 'reminder';
-      const snoozeMins = isDeadlineMode ? dlSnooze : remSnooze;
+      const snoozeMins = resolveTaskSnoozeMinutes(task, categories, settingsLike, kind);
       const dueMs = parseDueTimestamp(task);
       const effectiveMs = dueMs ?? targetMs;
       const triggers = getTaskTriggerList(task, params.templates);
@@ -372,8 +412,7 @@ export async function syncNativeScheduledNotifications(params: {
             : isUrgent
             ? DEADLINE_URGENT_CHANNEL_ID
             : DEADLINE_CHANNEL_ID;
-        const actionTypeId =
-          kind === 'reminder' ? REMINDER_ACTION_TYPE_ID : DEADLINE_ACTION_TYPE_ID;
+        const actionTypeId = getActionTypeIdForSnooze(kind, snoozeMins);
 
         desired.push({
           id: hashTagToNotificationId(key),
@@ -416,7 +455,7 @@ export async function syncNativeScheduledNotifications(params: {
       .map((n) => ({ id: n.id }));
 
     const nextSig = `${dlSnooze}|${remSnooze}|${capped
-      .map((d) => `${d.id}:${d.trigMs}:${d.schema.title}:${d.schema.channelId}`)
+      .map((d) => `${d.id}:${d.trigMs}:${d.schema.title}:${d.schema.channelId}:${d.schema.actionTypeId}`)
       .join(';')}`;
 
     if (staleCancel.length > 0) {
@@ -638,6 +677,7 @@ export interface EvaluatedNotificationResult {
 export async function evaluateDueAndUrgentNotifications(params: {
   tasks: TaskItem[];
   templates: NotificationTemplate[];
+  categories?: CategoryGroup[];
   sentNotifications: Record<string, string>;
   soundEnabled: boolean;
   pushEnabled: boolean;
@@ -647,12 +687,14 @@ export async function evaluateDueAndUrgentNotifications(params: {
   const {
     tasks,
     templates,
+    categories = [],
     sentNotifications,
     soundEnabled,
     pushEnabled,
     deadlineSnoozeMinutes = 15,
     reminderSnoozeMinutes = 60,
   } = params;
+  const settingsLike = { deadlineSnoozeMinutes, reminderSnoozeMinutes };
   const nowMs = Date.now();
   const newInApp: InAppNotification[] = [];
   const newSentKeys: Record<string, string> = {};
@@ -670,7 +712,7 @@ export async function evaluateDueAndUrgentNotifications(params: {
     const isCriticalOrHigh = task.priority === 'critical' || task.priority === 'high';
     const isDeadlineMode = sched.mode === 'deadline';
     const kind: 'deadline' | 'reminder' = isDeadlineMode ? 'deadline' : 'reminder';
-    const snoozeMins = isDeadlineMode ? deadlineSnoozeMinutes : reminderSnoozeMinutes;
+    const snoozeMins = resolveTaskSnoozeMinutes(task, categories, settingsLike, kind);
 
     // 1. Check overdue urgent alert ONLY for tasks with actual deadline (fires once per day)
     if (isDeadlineMode && nowMs > targetMs) {
@@ -701,7 +743,7 @@ export async function evaluateDueAndUrgentNotifications(params: {
             task.id,
             undefined,
             'deadline',
-            deadlineSnoozeMinutes
+            snoozeMins
           );
         }
       }

@@ -37,6 +37,7 @@ import {
   hasValidReminder,
   parseDueTimestamp,
   toDateStr,
+  type QuickAddDefaultTimeConfig,
 } from '../lib/utils';
 import { QuickAddBar, type QuickAddSubmitPayload } from './QuickAddBar';
 
@@ -50,6 +51,9 @@ interface MyDayViewProps {
   todayKey?: string;
   templates: NotificationTemplate[];
   quickPresets?: QuickPresetItem[];
+  defaultTimeConfig?: QuickAddDefaultTimeConfig | null;
+  showQuickInbox?: boolean;
+  onToggleQuickInbox?: () => void;
   pinned: boolean;
   density?: TaskDensity;
   onToggleDensity?: () => void;
@@ -74,6 +78,9 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
   todayKey,
   templates,
   quickPresets,
+  defaultTimeConfig,
+  showQuickInbox = false,
+  onToggleQuickInbox,
   pinned,
   density = 'compact',
   onToggleDensity,
@@ -741,6 +748,37 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
             </div>
           </div>
 
+          {onToggleQuickInbox && (
+            <button
+              type="button"
+              onClick={onToggleQuickInbox}
+              title={
+                showQuickInbox
+                  ? 'Sembunyikan Inbox Input Cepat'
+                  : 'Tampilkan Inbox Input Cepat'
+              }
+              className={`inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                showQuickInbox
+                  ? 'bg-amber-600 border-amber-600 text-white'
+                  : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-400'
+              }`}
+            >
+              <Inbox className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Inbox</span>
+              {inboxNeedsDetails.length > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                    showQuickInbox
+                      ? 'bg-white/20 text-white'
+                      : 'bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {inboxNeedsDetails.length}
+                </span>
+              )}
+            </button>
+          )}
+
           {onToggleDensity && (
             <button
               type="button"
@@ -783,6 +821,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
         categories={categories}
         knownTags={knownTags}
         quickPresets={quickPresets}
+        defaultTimeConfig={defaultTimeConfig}
         onQuickCreate={onQuickCreate}
         onOpenFullModal={onOpenFullModal}
         onOpenPresetModal={onOpenPresetModal}
@@ -866,14 +905,20 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
             )}
           </section>
 
-          {/* Section 3: Inbox Input Cepat (Grouped by Category -> Subcategory) */}
-          {inboxNeedsDetails.length > 0 && (
+          {/* Section 3: Inbox Input Cepat (Only shown when Inbox quick toggle is active) */}
+          {showQuickInbox && (
             <section className="space-y-2.5">
               <h3 className="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1.5 px-1">
                 <Inbox className="w-3.5 h-3.5" />
                 Inbox Input Cepat — Perlu Dilengkapi ({inboxNeedsDetails.length})
               </h3>
-              {renderGroupedTaskList(inboxNeedsDetails, 'inbox', 'inbox')}
+              {inboxNeedsDetails.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-amber-200 dark:border-amber-900/60 bg-amber-50/30 dark:bg-amber-950/15 py-6 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Tidak ada item Inbox Cepat yang menunggu dilengkapi.
+                </div>
+              ) : (
+                renderGroupedTaskList(inboxNeedsDetails, 'inbox', 'inbox')
+              )}
             </section>
           )}
 

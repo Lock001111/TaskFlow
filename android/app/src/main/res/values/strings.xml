@@ -10,6 +10,8 @@
     <string name="widget_compact_desc">Ringkasan 3 tugas prioritas dan tombol catat cepat</string>
     <string name="widget_quick_add_name">TaskFlow · Catat Cepat</string>
     <string name="widget_quick_add_desc">Tombol catat cepat tugas dan ringkasan harian</string>
+    <string name="widget_quick_add_button_name">TaskFlow · Tombol Catat</string>
+    <string name="widget_quick_add_button_desc">Tombol pintas ringkas untuk mencatat tugas baru dengan cepat</string>
     <string name="widget_group_name">TaskFlow · Grup &amp; Kategori</string>
     <string name="widget_group_desc">Pilih kategori atau mode pengelompokan langsung dari dropdown widget</string>
 </resources>

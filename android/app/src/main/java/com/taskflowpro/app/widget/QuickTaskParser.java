@@ -31,6 +31,11 @@ public final class QuickTaskParser {
     }
 
     private static final Map<String, Integer> WEEKDAY_MAP = new LinkedHashMap<>();
+    private static final Map<String, Integer> MONTH_NAME_MAP = new LinkedHashMap<>();
+    private static final String MONTH_NAME_PATTERN =
+        "januari|january|jan|februari|february|feb|maret|march|mar|april|apr|mei|may|"
+        + "juni|june|jun|juli|july|jul|agustus|august|agu|agt|aug|september|sept|sep|"
+        + "oktober|october|okt|oct|november|nov|nop|desember|december|des|dec";
 
     static {
         WEEKDAY_MAP.put("minggu", Calendar.SUNDAY);
@@ -49,12 +54,69 @@ public final class QuickTaskParser {
         WEEKDAY_MAP.put("friday", Calendar.FRIDAY);
         WEEKDAY_MAP.put("sabtu", Calendar.SATURDAY);
         WEEKDAY_MAP.put("saturday", Calendar.SATURDAY);
+
+        MONTH_NAME_MAP.put("jan", 1);
+        MONTH_NAME_MAP.put("januari", 1);
+        MONTH_NAME_MAP.put("january", 1);
+        MONTH_NAME_MAP.put("feb", 2);
+        MONTH_NAME_MAP.put("februari", 2);
+        MONTH_NAME_MAP.put("february", 2);
+        MONTH_NAME_MAP.put("mar", 3);
+        MONTH_NAME_MAP.put("maret", 3);
+        MONTH_NAME_MAP.put("march", 3);
+        MONTH_NAME_MAP.put("apr", 4);
+        MONTH_NAME_MAP.put("april", 4);
+        MONTH_NAME_MAP.put("mei", 5);
+        MONTH_NAME_MAP.put("may", 5);
+        MONTH_NAME_MAP.put("jun", 6);
+        MONTH_NAME_MAP.put("juni", 6);
+        MONTH_NAME_MAP.put("june", 6);
+        MONTH_NAME_MAP.put("jul", 7);
+        MONTH_NAME_MAP.put("juli", 7);
+        MONTH_NAME_MAP.put("july", 7);
+        MONTH_NAME_MAP.put("agu", 8);
+        MONTH_NAME_MAP.put("agt", 8);
+        MONTH_NAME_MAP.put("agustus", 8);
+        MONTH_NAME_MAP.put("aug", 8);
+        MONTH_NAME_MAP.put("august", 8);
+        MONTH_NAME_MAP.put("sep", 9);
+        MONTH_NAME_MAP.put("sept", 9);
+        MONTH_NAME_MAP.put("september", 9);
+        MONTH_NAME_MAP.put("okt", 10);
+        MONTH_NAME_MAP.put("oktober", 10);
+        MONTH_NAME_MAP.put("oct", 10);
+        MONTH_NAME_MAP.put("october", 10);
+        MONTH_NAME_MAP.put("nov", 11);
+        MONTH_NAME_MAP.put("nop", 11);
+        MONTH_NAME_MAP.put("november", 11);
+        MONTH_NAME_MAP.put("des", 12);
+        MONTH_NAME_MAP.put("desember", 12);
+        MONTH_NAME_MAP.put("dec", 12);
+        MONTH_NAME_MAP.put("december", 12);
     }
 
     private QuickTaskParser() {}
 
     private static String toDateStr(Calendar cal) {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.getTime());
+    }
+
+    private static String formatValidYmd(int yearNum, int monthNum, int dayNum) {
+        int y = (yearNum >= 0 && yearNum < 100) ? (yearNum + 2000) : yearNum;
+        if (y < 1970 || y > 2100 || monthNum < 1 || monthNum > 12 || dayNum < 1 || dayNum > 31) {
+            return null;
+        }
+        Calendar cal = Calendar.getInstance();
+        cal.setLenient(false);
+        cal.set(Calendar.YEAR, y);
+        cal.set(Calendar.MONTH, monthNum - 1);
+        cal.set(Calendar.DAY_OF_MONTH, dayNum);
+        try {
+            cal.getTime();
+            return String.format(Locale.US, "%04d-%02d-%02d", y, monthNum, dayNum);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static Calendar nextWeekday(int targetCalendarDay) {
@@ -403,11 +465,28 @@ public final class QuickTaskParser {
         Calendar todayCal = Calendar.getInstance();
         String todayStr = toDateStr(todayCal);
 
+        Matcher nextWeekM = Pattern.compile(
+            "(?:^|\\s)(minggu depan|pekan depan|next week)(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(working);
+        Matcher sundayTomorrowM = Pattern.compile(
+            "(?:^|\\s)(minggu besok|besok minggu|hari minggu)(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(working);
         Matcher relM = Pattern.compile(
             "(?:^|\\s)(hari ini|today|besok|tomorrow|lusa|akhir pekan|weekend)(?=\\s|$)",
             Pattern.CASE_INSENSITIVE
         ).matcher(working);
-        if (relM.find()) {
+
+        if (nextWeekM.find()) {
+            Calendar c = Calendar.getInstance();
+            c.add(Calendar.DAY_OF_MONTH, 7);
+            parsedDate = toDateStr(c);
+            working = working.substring(0, nextWeekM.start()) + " " + working.substring(nextWeekM.end());
+        } else if (sundayTomorrowM.find()) {
+            parsedDate = toDateStr(nextWeekday(Calendar.SUNDAY));
+            working = working.substring(0, sundayTomorrowM.start()) + " " + working.substring(sundayTomorrowM.end());
+        } else if (relM.find()) {
             String kw = relM.group(1).toLowerCase(Locale.ROOT);
             if ("hari ini".equals(kw) || "today".equals(kw)) {
                 parsedDate = todayStr;
@@ -446,17 +525,73 @@ public final class QuickTaskParser {
                         working = working.substring(0, wdM.start()) + " " + working.substring(wdM.end());
                     }
                 } else {
-                    Matcher dmyM = Pattern.compile(
-                        "(?:^|\\s)(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?(?=\\s|$)"
+                    Matcher isoM = Pattern.compile(
+                        "(?:^|\\s)(\\d{4})-(\\d{1,2})-(\\d{1,2})(?=\\s|$)"
                     ).matcher(working);
-                    if (dmyM.find()) {
-                        int d = Integer.parseInt(dmyM.group(1));
-                        int m = Integer.parseInt(dmyM.group(2));
-                        int y = dmyM.group(3) != null ? Integer.parseInt(dmyM.group(3)) : todayCal.get(Calendar.YEAR);
-                        if (y < 100) y += 2000;
-                        if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-                            parsedDate = String.format(Locale.US, "%04d-%02d-%02d", y, m, d);
-                            working = working.substring(0, dmyM.start()) + " " + working.substring(dmyM.end());
+                    if (isoM.find()) {
+                        String valid = formatValidYmd(
+                            Integer.parseInt(isoM.group(1)),
+                            Integer.parseInt(isoM.group(2)),
+                            Integer.parseInt(isoM.group(3))
+                        );
+                        if (valid != null) {
+                            parsedDate = valid;
+                            working = working.substring(0, isoM.start()) + " " + working.substring(isoM.end());
+                        }
+                    }
+
+                    if (parsedDate == null) {
+                        Matcher dmM = Pattern.compile(
+                            "(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(\\d{1,2})\\s+(" + MONTH_NAME_PATTERN + ")(?:\\s*,?\\s*(\\d{2,4}))?(?=\\s|$)",
+                            Pattern.CASE_INSENSITIVE
+                        ).matcher(working);
+                        if (dmM.find()) {
+                            Integer mNum = MONTH_NAME_MAP.get(dmM.group(2).toLowerCase(Locale.ROOT));
+                            int yNum = dmM.group(3) != null ? Integer.parseInt(dmM.group(3)) : todayCal.get(Calendar.YEAR);
+                            String valid = mNum != null
+                                ? formatValidYmd(yNum, mNum, Integer.parseInt(dmM.group(1)))
+                                : null;
+                            if (valid != null) {
+                                parsedDate = valid;
+                                working = working.substring(0, dmM.start()) + " " + working.substring(dmM.end());
+                            }
+                        }
+                    }
+
+                    if (parsedDate == null) {
+                        Matcher mdM = Pattern.compile(
+                            "(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(" + MONTH_NAME_PATTERN + ")\\s+(\\d{1,2})(?:\\s*,?\\s*(\\d{2,4}))?(?=\\s|$)",
+                            Pattern.CASE_INSENSITIVE
+                        ).matcher(working);
+                        if (mdM.find()) {
+                            Integer mNum = MONTH_NAME_MAP.get(mdM.group(1).toLowerCase(Locale.ROOT));
+                            int yNum = mdM.group(3) != null ? Integer.parseInt(mdM.group(3)) : todayCal.get(Calendar.YEAR);
+                            String valid = mNum != null
+                                ? formatValidYmd(yNum, mNum, Integer.parseInt(mdM.group(2)))
+                                : null;
+                            if (valid != null) {
+                                parsedDate = valid;
+                                working = working.substring(0, mdM.start()) + " " + working.substring(mdM.end());
+                            }
+                        }
+                    }
+
+                    if (parsedDate == null) {
+                        Matcher dmyM = Pattern.compile(
+                            "(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?(?=\\s|$)",
+                            Pattern.CASE_INSENSITIVE
+                        ).matcher(working);
+                        if (dmyM.find()) {
+                            int yNum = dmyM.group(3) != null ? Integer.parseInt(dmyM.group(3)) : todayCal.get(Calendar.YEAR);
+                            String valid = formatValidYmd(
+                                yNum,
+                                Integer.parseInt(dmyM.group(2)),
+                                Integer.parseInt(dmyM.group(1))
+                            );
+                            if (valid != null) {
+                                parsedDate = valid;
+                                working = working.substring(0, dmyM.start()) + " " + working.substring(dmyM.end());
+                            }
                         }
                     }
                 }
@@ -499,18 +634,24 @@ public final class QuickTaskParser {
             }
         }
 
-        // 7. Resolve schedule
+        // 7. Resolve schedule using configurable default date/time
+        String[] defDateTime = snapshot != null
+            ? snapshot.resolveDefaultDateTime()
+            : new String[]{ todayStr, "09:00" };
+        String defDate = defDateTime[0];
+        String defTime = defDateTime[1];
+
         if (explicitNoDeadline) {
             out.explicitSchedule = "none";
         } else if (explicitReminder && !explicitDeadlineWord) {
             out.hasReminder = true;
-            out.reminderDate = parsedDate != null ? parsedDate : todayStr;
-            out.reminderTime = parsedTime != null ? parsedTime : "09:00";
+            out.reminderDate = parsedDate != null ? parsedDate : (parsedTime != null ? todayStr : defDate);
+            out.reminderTime = parsedTime != null ? parsedTime : defTime;
             out.explicitSchedule = "reminder";
         } else if (explicitDeadlineWord || parsedDate != null || parsedTime != null) {
             out.hasDeadline = true;
-            out.dueDate = parsedDate != null ? parsedDate : todayStr;
-            out.dueTime = parsedTime != null ? parsedTime : "09:00";
+            out.dueDate = parsedDate != null ? parsedDate : (parsedTime != null ? todayStr : defDate);
+            out.dueTime = parsedTime != null ? parsedTime : defTime;
             out.explicitSchedule = "deadline";
         }
 
@@ -545,7 +686,7 @@ public final class QuickTaskParser {
             SimpleDateFormat inFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
             Date dt = inFmt.parse(dateStr.trim());
             if (dt == null) return dateStr;
-            Locale idLocale = new Locale("id", "ID");
+            Locale idLocale = Locale.forLanguageTag("id-ID");
             SimpleDateFormat outFmt = new SimpleDateFormat("EEE, d MMM yyyy", idLocale);
             String base = outFmt.format(dt);
             if (timeStr != null && !timeStr.trim().isEmpty()) {

@@ -4,13 +4,18 @@ import {
   Archive,
   BarChart3,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Eye,
+  Filter,
   Flame,
   Hash,
   Layers,
   Pin,
   RotateCcw,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import type {
   ActivityLogItem,
@@ -75,6 +80,22 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [pageSize, setPageSize] = useState(25);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
 
+  // History Filters & Detail Modal
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filterTimeliness, setFilterTimeliness] = useState<'all' | 'ontime' | 'late' | 'nodl'>('all');
+  const [filterCategory, setFilterCategory] = useState<string>('all');
+  const [filterSubcategory, setFilterSubcategory] = useState<string>('all');
+  const [filterPriority, setFilterPriority] = useState<string>('all');
+  const [filterTag, setFilterTag] = useState<string>('all');
+  const [filterPeriod, setFilterPeriod] = useState<'all' | 'today' | '7d' | '30d' | 'month' | 'custom'>('all');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
+  const [sortOrder, setSortOrder] = useState<'newest' | 'oldest' | 'title'>('newest');
+  const [selectedDetail, setSelectedDetail] = useState<{
+    item: CompletedHistoryItem;
+    isArchived: boolean;
+  } | null>(null);
+
   React.useEffect(() => {
     setPageHist(1);
     if (cardFilter !== 'all') {
@@ -82,26 +103,177 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     }
   }, [cardFilter]);
 
+  const historyCategoryNames = useMemo(() => {
+    const map = new Map<string, string>();
+    categories.forEach((c) => {
+      const t = (c.name || '').trim();
+      if (t) map.set(t.toLowerCase(), t);
+    });
+    [...completedHistory, ...archivedHistory].forEach((h) => {
+      const t = (h.category || '').trim();
+      if (t && !map.has(t.toLowerCase())) map.set(t.toLowerCase(), t);
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [categories, completedHistory, archivedHistory]);
+
+  const historySubcategoryNames = useMemo(() => {
+    const map = new Map<string, string>();
+    const add = (raw?: string) => {
+      const t = (raw || '').trim();
+      if (t && !map.has(t.toLowerCase())) map.set(t.toLowerCase(), t);
+    };
+    if (filterCategory === 'all') {
+      categories.forEach((c) => (c.subcategories || []).forEach(add));
+      [...completedHistory, ...archivedHistory].forEach((h) => add(h.subcategory));
+    } else {
+      const fc = filterCategory.trim().toLowerCase();
+      categories
+        .filter((c) => c.name.trim().toLowerCase() === fc)
+        .forEach((c) => (c.subcategories || []).forEach(add));
+      [...completedHistory, ...archivedHistory]
+        .filter((h) => (h.category || '').trim().toLowerCase() === fc)
+        .forEach((h) => add(h.subcategory));
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [categories, completedHistory, archivedHistory, filterCategory]);
+
+  const historyTagNames = useMemo(() => {
+    const set = new Set<string>();
+    [...completedHistory, ...archivedHistory].forEach((h) => {
+      (h.tags || []).forEach((tg) => {
+        const clean = tg.trim().toLowerCase();
+        if (clean) set.add(clean);
+      });
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [completedHistory, archivedHistory]);
+
+  const activeCustomFilterCount =
+    (filterTimeliness !== 'all' ? 1 : 0) +
+    (filterCategory !== 'all' ? 1 : 0) +
+    (filterSubcategory !== 'all' ? 1 : 0) +
+    (filterPriority !== 'all' ? 1 : 0) +
+    (filterTag !== 'all' ? 1 : 0) +
+    (filterPeriod !== 'all' ? 1 : 0) +
+    (sortOrder !== 'newest' ? 1 : 0);
+
+  const resetHistoryFilters = () => {
+    setFilterTimeliness('all');
+    setFilterCategory('all');
+    setFilterSubcategory('all');
+    setFilterPriority('all');
+    setFilterTag('all');
+    setFilterPeriod('all');
+    setDateFrom('');
+    setDateTo('');
+    setSortOrder('newest');
+    setPageHist(1);
+    onResetCardFilter?.();
+  };
+
   const q = searchQuery.trim().toLowerCase();
   const qTag = q.replace(/^#+/, '');
 
-  const filteredHistory = useMemo(() => {
-    const sevenDaysAgoMs = Date.now() - 7 * 86400000;
-    return completedHistory.filter((h) => {
-      if (cardFilter === 'ontime' && (!h.dueDate || !h.wasOnTime)) return false;
-      if (cardFilter === 'late' && (!h.dueDate || h.wasOnTime)) return false;
-      if (cardFilter === 'last7') {
-        const ms = h.completedAt ? new Date(h.completedAt).getTime() : 0;
-        if (!ms || ms < sevenDaysAgoMs) return false;
-      }
-      if (!q) return true;
-      return (
-        h.title.toLowerCase().includes(q) ||
-        (h.category || '').toLowerCase().includes(q) ||
-        Boolean(qTag && (h.tags || []).some((tg) => tg.toLowerCase().includes(qTag)))
-      );
-    });
-  }, [completedHistory, cardFilter, q, qTag]);
+  const applyHistoryCriteria = useMemo(() => {
+    const todayStr = toDateStr(new Date());
+    const monthPrefix = todayStr.slice(0, 7);
+    const nowMs = Date.now();
+    const sevenDaysAgoMs = nowMs - 7 * 86400000;
+    const thirtyDaysAgoMs = nowMs - 30 * 86400000;
+
+    return (items: CompletedHistoryItem[], includeCardFilter: boolean) => {
+      const filtered = items.filter((h) => {
+        if (includeCardFilter) {
+          if (cardFilter === 'ontime' && (!h.dueDate || !h.wasOnTime)) return false;
+          if (cardFilter === 'late' && (!h.dueDate || h.wasOnTime)) return false;
+          if (cardFilter === 'last7') {
+            const ms = h.completedAt ? new Date(h.completedAt).getTime() : 0;
+            if (!ms || ms < sevenDaysAgoMs) return false;
+          }
+        }
+        if (filterTimeliness === 'ontime' && (!h.dueDate || !h.wasOnTime)) return false;
+        if (filterTimeliness === 'late' && (!h.dueDate || h.wasOnTime)) return false;
+        if (filterTimeliness === 'nodl' && Boolean(h.dueDate)) return false;
+
+        if (
+          filterCategory !== 'all' &&
+          (h.category || '').trim().toLowerCase() !== filterCategory.trim().toLowerCase()
+        ) {
+          return false;
+        }
+        if (
+          filterSubcategory !== 'all' &&
+          (h.subcategory || '').trim().toLowerCase() !== filterSubcategory.trim().toLowerCase()
+        ) {
+          return false;
+        }
+        if (filterPriority !== 'all' && h.priority !== filterPriority) return false;
+        if (
+          filterTag !== 'all' &&
+          !(h.tags || []).some((tg) => tg.trim().toLowerCase() === filterTag)
+        ) {
+          return false;
+        }
+
+        if (filterPeriod !== 'all') {
+          const completedDate = h.completedAt ? toDateStr(new Date(h.completedAt)) : '';
+          const completedMs = h.completedAt ? new Date(h.completedAt).getTime() : 0;
+          if (filterPeriod === 'today' && completedDate !== todayStr) return false;
+          if (filterPeriod === '7d' && (!completedMs || completedMs < sevenDaysAgoMs)) return false;
+          if (filterPeriod === '30d' && (!completedMs || completedMs < thirtyDaysAgoMs)) return false;
+          if (filterPeriod === 'month' && !completedDate.startsWith(monthPrefix)) return false;
+          if (filterPeriod === 'custom') {
+            if (dateFrom && completedDate < dateFrom) return false;
+            if (dateTo && completedDate > dateTo) return false;
+          }
+        }
+
+        if (!q) return true;
+        return (
+          h.title.toLowerCase().includes(q) ||
+          (h.category || '').toLowerCase().includes(q) ||
+          (h.subcategory || '').toLowerCase().includes(q) ||
+          Boolean(qTag && (h.tags || []).some((tg) => tg.toLowerCase().includes(qTag)))
+        );
+      });
+
+      filtered.sort((a, b) => {
+        if (sortOrder === 'oldest') {
+          return new Date(a.completedAt).getTime() - new Date(b.completedAt).getTime();
+        }
+        if (sortOrder === 'title') {
+          return a.title.localeCompare(b.title, 'id');
+        }
+        return new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime();
+      });
+
+      return filtered;
+    };
+  }, [
+    cardFilter,
+    filterTimeliness,
+    filterCategory,
+    filterSubcategory,
+    filterPriority,
+    filterTag,
+    filterPeriod,
+    dateFrom,
+    dateTo,
+    sortOrder,
+    q,
+    qTag,
+  ]);
+
+  const filteredHistory = useMemo(
+    () => applyHistoryCriteria(completedHistory, true),
+    [applyHistoryCriteria, completedHistory]
+  );
+
+  const filteredArchivedHistory = useMemo(
+    () => applyHistoryCriteria(archivedHistory, false),
+    [applyHistoryCriteria, archivedHistory]
+  );
+
   const filteredLogs = activityLogs.filter(
     (l) =>
       !q ||
@@ -414,6 +586,230 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         </button>
       </div>
 
+      {(activeTab === 'completed' || activeTab === 'archive') && (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 sm:p-3 space-y-2.5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((v) => !v)}
+              aria-expanded={filtersOpen}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                filtersOpen || activeCustomFilterCount > 0
+                  ? 'bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
+                  : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-300'
+              }`}
+            >
+              <Filter className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+              <span>Filter &amp; Urutan Riwayat</span>
+              {activeCustomFilterCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-bold tabular-nums">
+                  {activeCustomFilterCount}
+                </span>
+              )}
+              {filtersOpen ? (
+                <ChevronUp className="w-3.5 h-3.5 ml-0.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 ml-0.5" />
+              )}
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              {(activeCustomFilterCount > 0 || cardFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={resetHistoryFilters}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-[11px] font-semibold cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reset Filter
+                </button>
+              )}
+            </div>
+          </div>
+
+          {filtersOpen && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Ketepatan Waktu
+                </span>
+                <select
+                  value={filterTimeliness}
+                  onChange={(e) => {
+                    setFilterTimeliness(e.target.value as 'all' | 'ontime' | 'late' | 'nodl');
+                    setPageHist(1);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
+                >
+                  <option value="all">Semua</option>
+                  <option value="ontime">Tepat Waktu</option>
+                  <option value="late">Terlambat</option>
+                  <option value="nodl">Tanpa Deadline</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Kategori
+                </span>
+                <select
+                  value={filterCategory}
+                  onChange={(e) => {
+                    setFilterCategory(e.target.value);
+                    setFilterSubcategory('all');
+                    setPageHist(1);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
+                >
+                  <option value="all">Semua Kategori</option>
+                  {historyCategoryNames.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Subkategori
+                </span>
+                <select
+                  value={filterSubcategory}
+                  onChange={(e) => {
+                    setFilterSubcategory(e.target.value);
+                    setPageHist(1);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
+                >
+                  <option value="all">Semua Subkategori</option>
+                  {historySubcategoryNames.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Prioritas
+                </span>
+                <select
+                  value={filterPriority}
+                  onChange={(e) => {
+                    setFilterPriority(e.target.value);
+                    setPageHist(1);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
+                >
+                  <option value="all">Semua Prioritas</option>
+                  <option value="critical">Kritis</option>
+                  <option value="high">Tinggi</option>
+                  <option value="medium">Sedang</option>
+                  <option value="low">Rendah</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Hashtag (#)
+                </span>
+                <select
+                  value={filterTag}
+                  onChange={(e) => {
+                    setFilterTag(e.target.value);
+                    setPageHist(1);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
+                >
+                  <option value="all">Semua Hashtag</option>
+                  {historyTagNames.map((tg) => (
+                    <option key={tg} value={tg}>
+                      #{tg}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Periode Selesai
+                </span>
+                <select
+                  value={filterPeriod}
+                  onChange={(e) => {
+                    setFilterPeriod(
+                      e.target.value as 'all' | 'today' | '7d' | '30d' | 'month' | 'custom'
+                    );
+                    setPageHist(1);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
+                >
+                  <option value="all">Semua Waktu</option>
+                  <option value="today">Hari Ini</option>
+                  <option value="7d">7 Hari Terakhir</option>
+                  <option value="30d">30 Hari Terakhir</option>
+                  <option value="month">Bulan Ini</option>
+                  <option value="custom">Rentang Tanggal Kustom</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Urutkan
+                </span>
+                <select
+                  value={sortOrder}
+                  onChange={(e) => {
+                    setSortOrder(e.target.value as 'newest' | 'oldest' | 'title');
+                    setPageHist(1);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
+                >
+                  <option value="newest">Selesai Terbaru</option>
+                  <option value="oldest">Selesai Terlama</option>
+                  <option value="title">Judul (A–Z)</option>
+                </select>
+              </label>
+
+              {filterPeriod === 'custom' && (
+                <div className="col-span-2 sm:col-span-3 lg:col-span-4 grid grid-cols-2 gap-2.5 pt-1">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Dari Tanggal
+                    </span>
+                    <input
+                      type="date"
+                      value={dateFrom}
+                      onChange={(e) => {
+                        setDateFrom(e.target.value);
+                        setPageHist(1);
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Sampai Tanggal
+                    </span>
+                    <input
+                      type="date"
+                      value={dateTo}
+                      onChange={(e) => {
+                        setDateTo(e.target.value);
+                        setPageHist(1);
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-xs text-slate-800 dark:text-slate-100 min-h-[36px]"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {activeTab === 'completed' ? (
         <div className="space-y-3">
           {cardFilter !== 'all' && (
@@ -442,7 +838,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           <div className="lg:hidden space-y-2.5">
             {pagedHistory.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                Belum ada riwayat tugas selesai.
+                Tidak ada riwayat tugas selesai yang cocok dengan filter.
               </div>
             ) : (
               pagedHistory.map((h) => {
@@ -453,22 +849,37 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-slate-900 dark:text-slate-100 break-words">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDetail({ item: h, isArchived: false })}
+                        className="min-w-0 text-left cursor-pointer group"
+                      >
+                        <div className="text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 break-words">
                           {h.title}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
                           Selesai {formatShortDateTime(h.completedAt)}
                         </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onDuplicateFromHistory(h)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 shrink-0 cursor-pointer min-h-[34px]"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        Ulang
                       </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDetail({ item: h, isArchived: false })}
+                          title="Lihat detail tugas"
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer min-h-[34px]"
+                        >
+                          <Eye className="w-3 h-3" />
+                          Detail
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDuplicateFromHistory(h)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[34px]"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Ulang
+                        </button>
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                       <span className="font-medium text-slate-700 dark:text-slate-300">
@@ -546,7 +957,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           {new Date(h.completedAt).toLocaleString('id-ID')}
                         </td>
                         <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-slate-100">
-                          <div>{h.title}</div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDetail({ item: h, isArchived: false })}
+                            className="text-left hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                          >
+                            {h.title}
+                          </button>
                           {(h.tags || []).length > 0 && (
                             <div className="mt-1 flex flex-wrap gap-1 font-semibold">
                               {(h.tags || []).map((tg) => (
@@ -629,14 +1046,24 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           </span>
                         </td>
                         <td className="py-2.5 px-3">
-                          <button
-                            type="button"
-                            onClick={() => onDuplicateFromHistory(h)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            Ulang
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDetail({ item: h, isArchived: false })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 cursor-pointer whitespace-nowrap"
+                            >
+                              <Eye className="w-3 h-3" />
+                              Detail
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDuplicateFromHistory(h)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Ulang
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1035,55 +1462,62 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             )}
           </div>
 
-          {archivedHistory.length === 0 ? (
+          {filteredArchivedHistory.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-              Belum ada riwayat tugas di arsip.
+              {archivedHistory.length === 0
+                ? 'Belum ada riwayat tugas di arsip.'
+                : 'Tidak ada data arsip yang cocok dengan filter.'}
             </div>
           ) : (
             <div className="space-y-2">
-              {archivedHistory
-                .filter(
-                  (h) =>
-                    !q ||
-                    h.title.toLowerCase().includes(q) ||
-                    (h.category || '').toLowerCase().includes(q)
-                )
-                .map((h) => (
-                  <div
-                    key={h.id}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              {filteredArchivedHistory.map((h) => (
+                <div
+                  key={h.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDetail({ item: h, isArchived: true })}
+                    className="min-w-0 flex-1 text-left cursor-pointer group"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 break-words sm:truncate">
-                        {h.title}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                        {h.category || 'Umum'}
-                        {h.subcategory ? ` / ${h.subcategory}` : ''} · Selesai{' '}
-                        {formatShortDateTime(h.completedAt)}
-                      </div>
+                    <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 break-words sm:truncate">
+                      {h.title}
                     </div>
-                    <div className="flex items-center justify-end gap-1.5 shrink-0 w-full sm:w-auto pt-2 sm:pt-0 border-t border-slate-100 dark:border-slate-800 sm:border-t-0">
-                      {onUnarchiveItem && (
-                        <button
-                          type="button"
-                          onClick={() => onUnarchiveItem(h.id)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[34px]"
-                        >
-                          Kembalikan ke Riwayat
-                        </button>
-                      )}
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                      {h.category || 'Umum'}
+                      {h.subcategory ? ` / ${h.subcategory}` : ''} · Selesai{' '}
+                      {formatShortDateTime(h.completedAt)}
+                    </div>
+                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0 w-full sm:w-auto pt-2 sm:pt-0 border-t border-slate-100 dark:border-slate-800 sm:border-t-0">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDetail({ item: h, isArchived: true })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer min-h-[34px]"
+                    >
+                      <Eye className="w-3 h-3" />
+                      Detail
+                    </button>
+                    {onUnarchiveItem && (
                       <button
                         type="button"
-                        onClick={() => onDuplicateFromHistory(h)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer min-h-[34px]"
+                        onClick={() => onUnarchiveItem(h.id)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[34px]"
                       >
-                        <RotateCcw className="w-3 h-3" />
-                        Ulang
+                        Kembalikan ke Riwayat
                       </button>
-                    </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDuplicateFromHistory(h)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer min-h-[34px]"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Ulang
+                    </button>
                   </div>
-                ))}
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -1171,6 +1605,208 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           )}
         </div>
       )}
+
+      {/* Detail Modal for Completed / Archived History Item */}
+      {selectedDetail && (() => {
+        const { item: detail, isArchived } = selectedDetail;
+        const prio = getPriorityMeta(detail.priority);
+        const catColor = getCategoryColor(categories, detail.category || 'Umum');
+        const subs = detail.subtasksSnapshot || [];
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setSelectedDetail(null)}
+          >
+            <div
+              className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/40">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                    <span
+                      className={`px-2 py-0.5 rounded border text-[10.5px] font-semibold ${
+                        !detail.dueDate
+                          ? 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                          : detail.wasOnTime
+                          ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                          : 'border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
+                      }`}
+                    >
+                      {!detail.dueDate
+                        ? 'Tanpa Deadline'
+                        : detail.wasOnTime
+                        ? 'Selesai Tepat Waktu'
+                        : 'Terlambat Selesai'}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded border text-[10.5px] font-semibold ${prio.badgeClass}`}>
+                      {prio.label}
+                    </span>
+                    {isArchived && (
+                      <span className="px-2 py-0.5 rounded border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300">
+                        Arsip
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white break-words">
+                    {detail.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDetail(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  aria-label="Tutup detail"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                    <div className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 uppercase">
+                      Kategori &amp; Subkategori
+                    </div>
+                    <div className="mt-1 font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: catColor }}
+                      />
+                      <span>
+                        {detail.category || 'Umum'}
+                        {detail.subcategory ? ` / ${detail.subcategory}` : ''}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                    <div className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 uppercase">
+                      Waktu Selesai
+                    </div>
+                    <div className="mt-1 font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {new Date(detail.completedAt).toLocaleString('id-ID')}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                    <div className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 uppercase">
+                      Deadline Asal
+                    </div>
+                    <div className="mt-1 font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {detail.dueDate
+                        ? formatDisplayDate(detail.dueDate, detail.dueTime)
+                        : 'Tanpa Deadline'}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3">
+                    <div className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 uppercase">
+                      Pengulangan / Siklus
+                    </div>
+                    <div className="mt-1 font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {detail.dueDate
+                        ? `${getRecurrenceLabel(
+                            detail.recurrence,
+                            detail.customIntervalValue || 1,
+                            detail.customIntervalUnit
+                          )} (Siklus #${detail.cycleCount || 1})`
+                        : 'Sekali Saja'}
+                    </div>
+                  </div>
+                </div>
+
+                {(detail.tags || []).length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                      Hashtag
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(detail.tags || []).map((tg) => (
+                        <span
+                          key={tg}
+                          className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                        >
+                          <Hash className="w-3 h-3" />
+                          {tg}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                      Rincian Subtask
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 tabular-nums">
+                      {detail.subtasksSummary || `${subs.filter((s) => s.done).length}/${subs.length}`}
+                    </span>
+                  </div>
+                  {subs.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-3 text-center text-slate-400">
+                      Tidak ada subtask pada tugas ini.
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800">
+                      {subs.map((s) => (
+                        <div
+                          key={s.id}
+                          className="px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <span
+                            className={
+                              s.done
+                                ? 'text-slate-700 dark:text-slate-200 font-medium'
+                                : 'text-rose-600 dark:text-rose-400 font-semibold'
+                            }
+                          >
+                            {s.done ? '✓' : '✗'} {s.title}
+                          </span>
+                          {s.done && s.completedAt ? (
+                            <span className="text-[10.5px] text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                              {formatShortDateTime(s.completedAt)}
+                            </span>
+                          ) : !s.done ? (
+                            <span className="text-[10.5px] text-rose-500 shrink-0">Belum selesai</span>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-end gap-2">
+                {isArchived && onUnarchiveItem && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUnarchiveItem(detail.id);
+                      setSelectedDetail(null);
+                    }}
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    Kembalikan ke Riwayat
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDuplicateFromHistory(detail);
+                    setSelectedDetail(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Buat Ulang Tugas
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

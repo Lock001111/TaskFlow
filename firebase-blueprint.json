@@ -26,6 +26,32 @@
         "reminderSnoozeMinutes": {
           "type": "integer"
         },
+        "quickAddDefaultTimeMode": {
+          "type": "string",
+          "enum": ["fixed", "now", "plus_1h", "plus_2h", "plus_3h", "custom_offset"]
+        },
+        "quickAddDefaultTimeFixed": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "quickAddDefaultTimeOffsetMinutes": {
+          "type": "integer"
+        },
+        "tasksCollapseQuickAdd": {
+          "type": "boolean"
+        },
+        "tasksCollapseControls": {
+          "type": "boolean"
+        },
+        "tasksCollapseFilters": {
+          "type": "boolean"
+        },
+        "tasksCollapsePeriod": {
+          "type": "boolean"
+        },
+        "tasksCollapseQuickPresets": {
+          "type": "boolean"
+        },
         "categories": {
           "type": "array"
         },
@@ -207,6 +233,9 @@
         },
         "customNotifs": {
           "type": "array"
+        },
+        "snoozeMinutes": {
+          "type": "integer"
         },
         "subtasks": {
           "type": "array"
@@ -488,6 +517,9 @@
         },
         "customNotifs": {
           "type": "array"
+        },
+        "snoozeMinutes": {
+          "type": "integer"
         },
         "subtasks": {
           "type": "array"
