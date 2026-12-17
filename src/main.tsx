@@ -6,6 +6,12 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App.tsx';
 import './index.css';
 
+import {
+  notifySwNeedRefresh,
+  setSwRegistrationRef,
+  setSwUpdateExecutor,
+} from './lib/appUpdater';
+
 if (Capacitor.isNativePlatform()) {
   const hadController =
     typeof navigator !== 'undefined' &&
@@ -37,7 +43,19 @@ if (Capacitor.isNativePlatform()) {
     });
   }
 } else {
-  registerSW({ immediate: true });
+  const updateSW = registerSW({
+    immediate: true,
+    onNeedRefresh() {
+      notifySwNeedRefresh();
+    },
+    onRegisteredSW(_swUrl, registration) {
+      setSwRegistrationRef(registration);
+      if (registration?.waiting) {
+        notifySwNeedRefresh();
+      }
+    },
+  });
+  setSwUpdateExecutor(updateSW);
 }
 
 createRoot(document.getElementById('root')!).render(

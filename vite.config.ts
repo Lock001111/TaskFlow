@@ -10,18 +10,19 @@ export default defineConfig(() => {
   const pkg = JSON.parse(
     fs.readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8')
   ) as {version?: string};
-  const appVersion = process.env.VITE_APP_VERSION?.trim() || pkg.version || '1.2.14';
+  const appVersion = process.env.VITE_APP_VERSION?.trim() || pkg.version || '1.2.15';
+  const githubRepo = process.env.VITE_GITHUB_REPO?.trim() || '';
   return {
     base: basePath,
     define: {
       'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
-      'import.meta.env.VITE_GITHUB_REPO': JSON.stringify(process.env.VITE_GITHUB_REPO?.trim() || ''),
+      'import.meta.env.VITE_GITHUB_REPO': JSON.stringify(githubRepo),
     },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
@@ -149,6 +150,42 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.join(distDir, 'version.json'),
+              JSON.stringify(
+                {
+                  version: appVersion,
+                  builtAt: new Date().toISOString(),
+                  githubRepo,
+                },
+                null,
+                2
+              ),
+              'utf8'
+            );
+          }
+        },
+      },
+      {
+        name: 'serve-live-version-manifest',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const urlPath = (req.url || '').split('?')[0];
+            if (urlPath === `${basePath}version.json` || urlPath === '/version.json') {
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+              res.end(
+                JSON.stringify({
+                  version: appVersion,
+                  builtAt: new Date().toISOString(),
+                  githubRepo,
+                })
+              );
+              return;
+            }
+            next();
+          });
         },
       },
     ],

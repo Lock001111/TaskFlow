@@ -67,11 +67,15 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
+define(['./workbox-7b16fee0'], (function (workbox) { 'use strict';
 
   importScripts("/sw-push.js");
-  self.skipWaiting();
-  workbox.clientsClaim();
+  self.addEventListener('message', event => {
+    if (event.data && event.data.type === 'SKIP_WAITING') {
+      self.skipWaiting();
+    }
+  });
+
   /**
    * The precacheAndRoute() method efficiently caches and responds to
    * requests for URLs in the manifest.
@@ -91,7 +95,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "1472fa1be7042b797aa0c9993e5e5aff"
   }, {
     "url": "index.html",
-    "revision": "cf836abb84e29702362182e07e7ac1b7"
+    "revision": "f1abe6feaeaec7ae910f9be250c76ac7"
   }, {
     "url": "icon.svg",
     "revision": "692fdbf275e131055c68a0558e88e06b"
@@ -102,19 +106,19 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/web-CyuWgxTW.js",
+    "url": "assets/web-xXOQTp40.js",
     "revision": null
   }, {
-    "url": "assets/web-CILtinMC.js",
+    "url": "assets/web-uOQkmlIe.js",
     "revision": null
   }, {
-    "url": "assets/web-CAfwrczZ.js",
+    "url": "assets/web-CfND6Hy8.js",
     "revision": null
   }, {
-    "url": "assets/web-B_7m3_Kz.js",
+    "url": "assets/web-CJTYkBII.js",
     "revision": null
   }, {
-    "url": "assets/web-B-SGmgjy.js",
+    "url": "assets/web-1cgHr2sC.js",
     "revision": null
   }, {
     "url": "assets/rolldown-runtime-C_36Fl_j.js",
@@ -129,10 +133,10 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/index.es-BDJmbXEk.js",
     "revision": null
   }, {
-    "url": "assets/index-DhAW9OA-.js",
+    "url": "assets/index-D6wRwgWN.css",
     "revision": null
   }, {
-    "url": "assets/index-Bp1l18o4.css",
+    "url": "assets/index-Cifnd95-.js",
     "revision": null
   }, {
     "url": "assets/html2canvas-NuVdCEVr.js",

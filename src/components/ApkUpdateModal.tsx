@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Globe,
   RefreshCw,
   ShieldAlert,
   Smartphone,
@@ -11,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  compareSemver,
   formatApkSize,
   getEffectiveInstalledVersion,
   getNativeApkUpdateStatus,
@@ -20,15 +22,20 @@ import {
   type AppUpdateInfo,
   type NativeApkUpdateStatus,
 } from '../lib/appUpdater';
+import { isCapacitorNativeRuntime } from '../lib/notifications';
 
 interface ApkUpdateModalProps {
   open: boolean;
   updateInfo: AppUpdateInfo | null;
   checking: boolean;
   errorMsg: string | null;
+  webSwUpdateAvailable?: boolean;
+  dismissedWebVersion?: string;
   zIndex?: number;
   onClose: () => void;
   onRecheck: () => void;
+  onApplyWebUpdate?: () => void;
+  onDismissWebVersion?: (version: string) => void;
 }
 
 export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
@@ -36,14 +43,20 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   updateInfo,
   checking,
   errorMsg,
+  webSwUpdateAvailable = false,
+  dismissedWebVersion = '',
   zIndex,
   onClose,
   onRecheck,
+  onApplyWebUpdate,
+  onDismissWebVersion,
 }) => {
   const [nativeStatus, setNativeStatus] = useState<NativeApkUpdateStatus | null>(() =>
     getNativeApkUpdateStatus()
   );
+  const [applyingWebUpdate, setApplyingWebUpdate] = useState(false);
 
+  const isNativeAndroid = isCapacitorNativeRuntime();
   const canDirectInstall = hasNativeApkInstaller();
   const isDownloading = nativeStatus?.status === 'downloading';
 
@@ -56,12 +69,36 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
     return () => window.clearInterval(interval);
   }, [open, canDirectInstall]);
 
+  useEffect(() => {
+    if (!open) {
+      setApplyingWebUpdate(false);
+    }
+  }, [open]);
+
   if (!open) return null;
 
   const installedVersion = updateInfo?.currentVersion || getEffectiveInstalledVersion();
-  const hasUpdate = Boolean(updateInfo?.hasUpdate);
+  const targetVersion = updateInfo?.latestVersion || installedVersion;
+  const hasNewerGithubVersion = Boolean(
+    updateInfo && compareSemver(updateInfo.latestVersion, installedVersion) > 0
+  );
+  const webBuildReady = Boolean(
+    !isNativeAndroid && (webSwUpdateAvailable || updateInfo?.swUpdateReady || updateInfo?.webServerUpdateAvailable)
+  );
+  const hasUpdate = Boolean(updateInfo?.hasUpdate || webBuildReady);
   const apkUrl = updateInfo?.apkDownloadUrl || '';
   const sizeLabel = formatApkSize(updateInfo?.apkSizeBytes);
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const showGithubPagesLink = Boolean(
+    !isNativeAndroid &&
+      updateInfo?.githubPagesUrl &&
+      !currentHost.endsWith('github.io') &&
+      hasNewerGithubVersion &&
+      !webBuildReady
+  );
+  const isCurrentlyDismissed = Boolean(
+    !isNativeAndroid && dismissedWebVersion && dismissedWebVersion === targetVersion
+  );
 
   const handleDirectDownloadAndInstall = () => {
     if (!apkUrl || !updateInfo) return;
@@ -69,6 +106,12 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
     if (started) {
       setNativeStatus(getNativeApkUpdateStatus());
     }
+  };
+
+  const handleConfirmWebUpdate = () => {
+    if (!onApplyWebUpdate) return;
+    setApplyingWebUpdate(true);
+    onApplyWebUpdate();
   };
 
   return (
@@ -84,14 +127,20 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
         <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
-              <Smartphone className="w-4 h-4" />
+              {isNativeAndroid ? (
+                <Smartphone className="w-4 h-4" />
+              ) : (
+                <Globe className="w-4 h-4" />
+              )}
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                Pembaruan Aplikasi TaskFlow Pro
+                {isNativeAndroid
+                  ? 'Pembaruan Aplikasi Android TaskFlow Pro'
+                  : 'Pembaruan Web App TaskFlow Pro'}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                Versi terpasang: v{installedVersion}
+                {isNativeAndroid ? 'Versi terpasang' : 'Versi web aktif'}: v{installedVersion}
               </p>
             </div>
           </div>
@@ -116,11 +165,15 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
           {checking && !updateInfo && (
             <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <RefreshCw className="w-5 h-5 animate-spin text-indigo-600" />
-              <span>Memeriksa versi APK terbaru dari GitHub Release...</span>
+              <span>
+                {isNativeAndroid
+                  ? 'Memeriksa versi APK terbaru dari GitHub Release...'
+                  : 'Memeriksa versi Web App & rilis terbaru di GitHub...'}
+              </span>
             </div>
           )}
 
-          {updateInfo && (
+          {(updateInfo || webBuildReady) && (
             <div
               className={`rounded-xl border p-3.5 space-y-2.5 ${
                 hasUpdate
@@ -137,11 +190,13 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
                   )}
                   <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
                     {hasUpdate
-                      ? `Update Tersedia: v${updateInfo.latestVersion}`
-                      : `Aplikasi Sudah Terbaru (v${installedVersion})`}
+                      ? !isNativeAndroid && webBuildReady
+                        ? `Update Web Siap Dipasang: v${targetVersion}`
+                        : `Versi Baru Tersedia: v${targetVersion}`
+                      : `Sudah Menggunakan Versi Terbaru (v${installedVersion})`}
                   </span>
                 </div>
-                {updateInfo.publishedAt && (
+                {updateInfo?.publishedAt && (
                   <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                     {new Date(updateInfo.publishedAt).toLocaleDateString('id-ID', {
                       day: 'numeric',
@@ -152,17 +207,49 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
                 )}
               </div>
 
-              <div className="text-[11.5px] text-slate-700 dark:text-slate-300 space-y-1">
-                <div className="font-semibold">{updateInfo.releaseTitle}</div>
-                {updateInfo.releaseNotes && (
+              <div className="text-[11.5px] text-slate-700 dark:text-slate-300 space-y-1.5">
+                {updateInfo?.releaseTitle && (
+                  <div className="font-semibold">{updateInfo.releaseTitle}</div>
+                )}
+
+                {!isNativeAndroid && hasUpdate && (
+                  <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-indigo-200/70 dark:border-indigo-900/60 px-2.5 py-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {webBuildReady ? (
+                      <>
+                        Build web terbaru sudah siap di server ini. Pilih{' '}
+                        <strong>Perbarui Sekarang</strong> untuk memuat versi terbaru atau{' '}
+                        <strong>Nanti</strong> jika Anda ingin menyelesaikan pekerjaan terlebih dahulu.
+                      </>
+                    ) : (
+                      <>
+                        Rilis <strong>v{targetVersion}</strong> sudah tersedia di GitHub, sedangkan server
+                        web yang sedang dibuka masih berada di <strong>v{installedVersion}</strong>. Anda
+                        dapat mencoba memuat ulang cache server web, membuka versi web GitHub Pages, atau
+                        mengabaikan pemberitahuan untuk versi ini.
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {updateInfo?.releaseNotes && (
                   <p className="text-[11px] text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed max-h-36 overflow-y-auto bg-white/70 dark:bg-slate-900/60 rounded-lg p-2.5 border border-slate-200/70 dark:border-slate-800">
                     {updateInfo.releaseNotes}
                   </p>
                 )}
-                {updateInfo.apkFileName && (
+
+                {isNativeAndroid && updateInfo?.apkFileName && (
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums pt-0.5">
-                    File APK: <strong className="text-slate-700 dark:text-slate-200">{updateInfo.apkFileName}</strong>
+                    File APK:{' '}
+                    <strong className="text-slate-700 dark:text-slate-200">
+                      {updateInfo.apkFileName}
+                    </strong>
                     {sizeLabel ? ` · ${sizeLabel}` : ''}
+                  </div>
+                )}
+
+                {isCurrentlyDismissed && hasUpdate && (
+                  <div className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                    Notifikasi otomatis untuk versi v{targetVersion} sedang diabaikan.
                   </div>
                 )}
               </div>
@@ -241,7 +328,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
         <div className="px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
-            disabled={checking || isDownloading}
+            disabled={checking || isDownloading || applyingWebUpdate}
             onClick={onRecheck}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 disabled:opacity-50 cursor-pointer"
           >
@@ -250,42 +337,109 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
-            {updateInfo && (apkUrl || updateInfo.releaseUrl) && (
-              <a
-                href={apkUrl || updateInfo.releaseUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>{canDirectInstall ? 'Via Browser' : apkUrl ? 'Unduh APK' : 'Buka Release'}</span>
-              </a>
-            )}
+            {isNativeAndroid ? (
+              <>
+                {updateInfo && (apkUrl || updateInfo.releaseUrl) && (
+                  <a
+                    href={apkUrl || updateInfo.releaseUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>{canDirectInstall ? 'Via Browser' : apkUrl ? 'Unduh APK' : 'Buka Release'}</span>
+                  </a>
+                )}
 
-            {canDirectInstall && hasUpdate && apkUrl && (
-              <button
-                type="button"
-                disabled={isDownloading}
-                onClick={handleDirectDownloadAndInstall}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                {isDownloading
-                  ? `Mengunduh (${nativeStatus?.progress || 0}%)...`
-                  : `Download & Pasang v${updateInfo?.latestVersion}`}
-              </button>
-            )}
+                {canDirectInstall && hasUpdate && apkUrl && (
+                  <button
+                    type="button"
+                    disabled={isDownloading}
+                    onClick={handleDirectDownloadAndInstall}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {isDownloading
+                      ? `Mengunduh (${nativeStatus?.progress || 0}%)...`
+                      : `Download & Pasang v${updateInfo?.latestVersion}`}
+                  </button>
+                )}
 
-            {!canDirectInstall && hasUpdate && apkUrl && (
-              <a
-                href={apkUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Download APK v{updateInfo?.latestVersion}
-              </a>
+                {!canDirectInstall && hasUpdate && apkUrl && (
+                  <a
+                    href={apkUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download APK v{updateInfo?.latestVersion}
+                  </a>
+                )}
+              </>
+            ) : (
+              <>
+                {hasUpdate && onDismissWebVersion && !isCurrentlyDismissed && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDismissWebVersion(targetVersion);
+                      onClose();
+                    }}
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    Abaikan Versi Ini
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  {hasUpdate ? 'Nanti' : 'Tutup'}
+                </button>
+
+                {showGithubPagesLink && updateInfo?.githubPagesUrl && (
+                  <a
+                    href={updateInfo.githubPagesUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:border-indigo-400"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Web GitHub Pages
+                  </a>
+                )}
+
+                {updateInfo?.releaseUrl && !showGithubPagesLink && (
+                  <a
+                    href={updateInfo.releaseUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Rilis GitHub
+                  </a>
+                )}
+
+                {hasUpdate && onApplyWebUpdate && (
+                  <button
+                    type="button"
+                    disabled={applyingWebUpdate}
+                    onClick={handleConfirmWebUpdate}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${applyingWebUpdate ? 'animate-spin' : ''}`} />
+                    {applyingWebUpdate
+                      ? 'Memperbarui Web...'
+                      : webBuildReady
+                      ? `Perbarui Sekarang (v${targetVersion})`
+                      : 'Muat Ulang & Perbarui'}
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>

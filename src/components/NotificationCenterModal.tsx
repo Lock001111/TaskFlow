@@ -2,6 +2,7 @@ import React from 'react';
 import { Bell, BellRing, BrushCleaning, CalendarClock, Check, Clock, X } from 'lucide-react';
 import type { CategoryGroup, InAppNotification, TaskItem } from '../types/taskflow';
 import { formatSnoozeLabel, resolveTaskSnoozeMinutes } from '../lib/utils';
+import { isCapacitorNativeRuntime } from '../lib/notifications';
 
 interface NotificationCenterModalProps {
   open: boolean;
@@ -177,7 +178,13 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                               : 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300'
                           }`}
                         >
-                          {isAppUpdate ? 'UPDATE APK' : notifKind === 'reminder' ? 'REMINDER' : 'DEADLINE'}
+                          {isAppUpdate
+                            ? isCapacitorNativeRuntime()
+                              ? 'UPDATE APK'
+                              : 'UPDATE WEB'
+                            : notifKind === 'reminder'
+                            ? 'REMINDER'
+                            : 'DEADLINE'}
                         </span>
                         {n.urgent && !isAppUpdate && (
                           <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
@@ -200,7 +207,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                           }}
                           className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer min-h-[32px]"
                         >
-                          Lihat &amp; Pasang Update
+                          {isCapacitorNativeRuntime() ? 'Lihat & Pasang Update' : 'Pilih Update'}
                         </button>
                       ) : (
                         n.taskId &&

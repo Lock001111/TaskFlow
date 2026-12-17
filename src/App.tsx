@@ -194,9 +194,15 @@ import {
   type TaskGroupByMode,
 } from './lib/utils';
 import {
+  applyWebAppUpdateReload,
   checkLatestApkRelease,
+  clearDismissedWebUpdateVersion,
+  dismissWebUpdateVersion,
   getDefaultConfiguredGithubRepo,
+  getDismissedWebUpdateVersion,
+  isSwUpdateReady,
   normalizeGithubRepo,
+  SW_NEED_REFRESH_EVENT,
   type AppUpdateInfo,
 } from './lib/appUpdater';
 import { QuickFilterIcon } from './lib/quickFilterIcons';
@@ -368,6 +374,12 @@ export default function App() {
   const [apkUpdateChecking, setApkUpdateChecking] = useState(false);
   const [apkUpdateLastCheckedAt, setApkUpdateLastCheckedAt] = useState<string | null>(null);
   const [apkUpdateError, setApkUpdateError] = useState<string | null>(null);
+  const [webSwUpdateAvailable, setWebSwUpdateAvailable] = useState<boolean>(() =>
+    !isCapacitorNativeRuntime() && isSwUpdateReady()
+  );
+  const [dismissedWebVersion, setDismissedWebVersion] = useState<string>(() =>
+    getDismissedWebUpdateVersion()
+  );
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [scrolledPastTasksHeader, setScrolledPastTasksHeader] = useState(false);
@@ -1041,52 +1053,78 @@ export default function App() {
 
   const handleCheckApkUpdate = useCallback(
     async (isManual = false) => {
+      const isNativeAndroid = isCapacitorNativeRuntime();
       setApkUpdateChecking(true);
       setApkUpdateError(null);
       try {
-        const res = await checkLatestApkRelease(settings.githubUpdateRepo);
+        const res = await checkLatestApkRelease(settings.githubUpdateRepo, {
+          throwIfNoRepo: isManual,
+        });
         setAvailableApkUpdate(res);
         setApkUpdateLastCheckedAt(new Date().toISOString());
+        if (!isNativeAndroid && res.swUpdateReady) {
+          setWebSwUpdateAvailable(true);
+        }
 
         if (res.hasUpdate) {
-          const notifId = `app_update_${res.latestVersion}`;
-          const title = `Update Tersedia: TaskFlow Pro v${res.latestVersion}`;
-          const body = `Versi terpasang v${res.currentVersion}. Ketuk untuk mengunduh & memasang APK terbaru.`;
-          const nowIso = new Date().toISOString();
+          const isWebDismissed =
+            !isNativeAndroid &&
+            !isManual &&
+            dismissedWebVersion &&
+            dismissedWebVersion === res.latestVersion &&
+            !res.swUpdateReady;
 
-          setInAppNotifications((prev) => {
-            const exists = prev.some((n) => n.id === notifId);
-            if (exists && !isManual) return prev;
-            const entry: InAppNotification = {
-              id: notifId,
-              title,
-              body,
-              taskId: 'app_update',
-              urgent: true,
-              kind: 'app_update',
-              createdAt: nowIso,
-              read: false,
-            };
-            return [entry, ...prev.filter((n) => n.id !== notifId)].slice(0, 80);
-          });
+          if (!isWebDismissed) {
+            const notifId = `app_update_${res.latestVersion}`;
+            const title = isNativeAndroid
+              ? `Update Tersedia: TaskFlow Pro v${res.latestVersion}`
+              : `Update Web Tersedia: TaskFlow Pro v${res.latestVersion}`;
+            const body = isNativeAndroid
+              ? `Versi terpasang v${res.currentVersion}. Ketuk untuk mengunduh & memasang APK terbaru.`
+              : `Versi web aktif v${res.currentVersion}. Klik untuk memilih perbarui sekarang atau abaikan.`;
+            const nowIso = new Date().toISOString();
 
-          if (!isManual && settings.pushEnabled !== false) {
-            void dispatchSystemPushNotification(
-              title,
-              body,
-              notifId,
-              false,
-              undefined,
-              undefined,
-              'reminder'
+            setInAppNotifications((prev) => {
+              const exists = prev.some((n) => n.id === notifId);
+              if (exists && !isManual) return prev;
+              const entry: InAppNotification = {
+                id: notifId,
+                title,
+                body,
+                taskId: 'app_update',
+                urgent: true,
+                kind: 'app_update',
+                createdAt: nowIso,
+                read: false,
+              };
+              return [entry, ...prev.filter((n) => n.id !== notifId)].slice(0, 80);
+            });
+
+            if (isNativeAndroid && !isManual && settings.pushEnabled !== false) {
+              void dispatchSystemPushNotification(
+                title,
+                body,
+                notifId,
+                false,
+                undefined,
+                undefined,
+                'reminder'
+              );
+            }
+
+            showToast(
+              isNativeAndroid ? 'Update APK Tersedia' : 'Update Web Tersedia',
+              isNativeAndroid
+                ? `TaskFlow Pro v${res.latestVersion} siap dipasang.`
+                : `Versi v${res.latestVersion} tersedia. Pilih perbarui atau nanti.`,
+              'info',
+              {
+                actionLabel: isNativeAndroid ? 'Update APK' : 'Pilih Update',
+                onAction: () => setApkUpdateModalOpen(true),
+                durationMs: 9000,
+              }
             );
           }
-
-          showToast('Update APK Tersedia', `TaskFlow Pro v${res.latestVersion} siap dipasang.`, 'info', {
-            actionLabel: 'Update APK',
-            onAction: () => setApkUpdateModalOpen(true),
-            durationMs: 9000,
-          });
 
           if (isManual) {
             setApkUpdateModalOpen(true);
@@ -1105,15 +1143,34 @@ export default function App() {
         setApkUpdateChecking(false);
       }
     },
-    [settings.githubUpdateRepo, settings.pushEnabled, showToast]
+    [dismissedWebVersion, settings.githubUpdateRepo, settings.pushEnabled, showToast]
   );
+
+  useEffect(() => {
+    if (isCapacitorNativeRuntime()) return;
+    const onSwRefresh = () => {
+      setWebSwUpdateAvailable(true);
+      showToast(
+        'Pembaruan Web Siap',
+        'Versi web baru telah diunduh di latar belakang. Pilih perbarui atau nanti.',
+        'info',
+        {
+          actionLabel: 'Pilih Update',
+          onAction: () => setApkUpdateModalOpen(true),
+          durationMs: 10000,
+        }
+      );
+    };
+    window.addEventListener(SW_NEED_REFRESH_EVENT, onSwRefresh);
+    return () => window.removeEventListener(SW_NEED_REFRESH_EVENT, onSwRefresh);
+  }, [showToast]);
 
   useEffect(() => {
     if (!hydrated || autoUpdateCheckedRef.current) return;
     if (settings.autoCheckApkUpdate === false) return;
     const configuredRepo =
       normalizeGithubRepo(settings.githubUpdateRepo) || getDefaultConfiguredGithubRepo();
-    if (!configuredRepo) return;
+    if (!configuredRepo && isCapacitorNativeRuntime()) return;
     autoUpdateCheckedRef.current = true;
     const timer = window.setTimeout(() => {
       void handleCheckApkUpdate(false);
@@ -5653,16 +5710,36 @@ export default function App() {
                 )}
               </button>
 
-              {availableApkUpdate?.hasUpdate && (
+              {((isCapacitorNativeRuntime() && availableApkUpdate?.hasUpdate) ||
+                (!isCapacitorNativeRuntime() &&
+                  (webSwUpdateAvailable ||
+                    (availableApkUpdate?.hasUpdate &&
+                      dismissedWebVersion !== availableApkUpdate.latestVersion)))) && (
                 <button
                   type="button"
                   onClick={() => setApkUpdateModalOpen(true)}
-                  title={`Update APK v${availableApkUpdate.latestVersion} tersedia`}
-                  aria-label={`Update APK v${availableApkUpdate.latestVersion} tersedia`}
+                  title={
+                    isCapacitorNativeRuntime()
+                      ? `Update APK v${availableApkUpdate?.latestVersion} tersedia`
+                      : `Update Web v${availableApkUpdate?.latestVersion || APP_VERSION} tersedia — klik untuk memilih perbarui atau abaikan`
+                  }
+                  aria-label={
+                    isCapacitorNativeRuntime()
+                      ? `Update APK v${availableApkUpdate?.latestVersion} tersedia`
+                      : `Update Web v${availableApkUpdate?.latestVersion || APP_VERSION} tersedia`
+                  }
                   className="relative inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-xs font-bold cursor-pointer min-h-[40px]"
                 >
-                  <Download className="w-4 h-4 shrink-0" />
-                  <span className="hidden md:inline tabular-nums">v{availableApkUpdate.latestVersion}</span>
+                  {isCapacitorNativeRuntime() ? (
+                    <Download className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className="hidden md:inline tabular-nums">
+                    {isCapacitorNativeRuntime()
+                      ? `v${availableApkUpdate?.latestVersion}`
+                      : `Update${availableApkUpdate?.latestVersion ? ` v${availableApkUpdate.latestVersion}` : ''}`}
+                  </span>
                 </button>
               )}
 
@@ -8495,6 +8572,12 @@ export default function App() {
                 availableApkUpdate={availableApkUpdate}
                 apkUpdateLastCheckedAt={apkUpdateLastCheckedAt}
                 apkUpdateError={apkUpdateError}
+                webSwUpdateAvailable={webSwUpdateAvailable}
+                dismissedWebVersion={dismissedWebVersion}
+                onClearDismissedWebVersion={() => {
+                  clearDismissedWebUpdateVersion();
+                  setDismissedWebVersion('');
+                }}
                 onCheckApkUpdate={handleCheckApkUpdate}
                 onOpenApkUpdateModal={() => setApkUpdateModalOpen(true)}
                 onRequestPushPermission={handleRequestPushPermission}
@@ -8806,9 +8889,17 @@ export default function App() {
         updateInfo={availableApkUpdate}
         checking={apkUpdateChecking}
         errorMsg={apkUpdateError}
+        webSwUpdateAvailable={webSwUpdateAvailable}
+        dismissedWebVersion={dismissedWebVersion}
         zIndex={getOverlayZIndex('apkUpdateModal')}
         onClose={() => setApkUpdateModalOpen(false)}
         onRecheck={() => void handleCheckApkUpdate(true)}
+        onApplyWebUpdate={() => void applyWebAppUpdateReload()}
+        onDismissWebVersion={(ver) => {
+          dismissWebUpdateVersion(ver);
+          setDismissedWebVersion(ver);
+          showToast('Notifikasi Versi Diabaikan', `Versi v${ver} tidak akan diingatkan otomatis lagi.`, 'info');
+        }}
       />
 
       <ExportPreviewModal

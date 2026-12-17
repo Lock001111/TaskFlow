@@ -111,6 +111,7 @@ import {
   normalizeGithubRepo,
   type AppUpdateInfo,
 } from '../lib/appUpdater';
+import { isCapacitorNativeRuntime } from '../lib/notifications';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { PWAInstallButton } from './PWAInstallButton';
 import { HashtagManagerPanel } from './HashtagManagerModal';
@@ -202,6 +203,9 @@ interface SettingsViewProps {
   availableApkUpdate?: AppUpdateInfo | null;
   apkUpdateLastCheckedAt?: string | null;
   apkUpdateError?: string | null;
+  webSwUpdateAvailable?: boolean;
+  dismissedWebVersion?: string;
+  onClearDismissedWebVersion?: () => void;
   onCheckApkUpdate?: (manual?: boolean) => void;
   onOpenApkUpdateModal?: () => void;
 }
@@ -279,6 +283,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   availableApkUpdate = null,
   apkUpdateLastCheckedAt = null,
   apkUpdateError = null,
+  webSwUpdateAvailable = false,
+  dismissedWebVersion = '',
+  onClearDismissedWebVersion,
   onCheckApkUpdate,
   onOpenApkUpdateModal,
 }) => {
@@ -1200,11 +1207,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             })()}
             </section>
 
-            {/* Subjudul 4: Aplikasi & Pembaruan APK */}
+            {/* Subjudul 4: Aplikasi & Pembaruan Versi */}
             <section className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-slate-800">
               <div className="pb-1">
                 <span className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                  4. Aplikasi &amp; Pembaruan APK
+                  4. {isCapacitorNativeRuntime() ? 'Aplikasi & Pembaruan APK' : 'Versi Web App & Pembaruan GitHub'}
                 </span>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
                   <Smartphone className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
@@ -1212,11 +1219,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </h2>
               </div>
             {(() => {
+              const isNativeAndroid = isCapacitorNativeRuntime();
               const installedVer = getEffectiveInstalledVersion();
               const defaultRepo = getDefaultConfiguredGithubRepo();
               const configuredRepo = normalizeGithubRepo(settings.githubUpdateRepo) || defaultRepo;
               const autoCheckEnabled = settings.autoCheckApkUpdate !== false;
-              const hasUpdate = Boolean(availableApkUpdate?.hasUpdate);
+              const hasUpdate = Boolean(
+                availableApkUpdate?.hasUpdate || (!isNativeAndroid && webSwUpdateAvailable)
+              );
+              const latestVer = availableApkUpdate?.latestVersion || installedVer;
 
               return (
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 sm:p-4 space-y-3">
@@ -1225,20 +1236,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                           <Smartphone className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                          Pembaruan Aplikasi &amp; APK (GitHub Release)
+                          {isNativeAndroid
+                            ? 'Pembaruan Aplikasi & APK (GitHub Release)'
+                            : 'Pembaruan Web App & Sinkronisasi Versi GitHub'}
                         </h3>
                         <span className="px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
-                          Terpasang: v{installedVer}
+                          {isNativeAndroid ? 'Terpasang' : 'Versi Web'}: v{installedVer}
                         </span>
-                        {hasUpdate && availableApkUpdate && (
+                        {hasUpdate && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10.5px] font-bold tabular-nums">
                             <Sparkles className="w-3 h-3" />
-                            Update v{availableApkUpdate.latestVersion} tersedia
+                            Update v{latestVer} tersedia
                           </span>
                         )}
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Periksa dan pasang APK versi terbaru langsung dari aplikasi tanpa mengunduh manual lewat browser.
+                        {isNativeAndroid
+                          ? 'Periksa dan pasang APK versi terbaru langsung dari aplikasi tanpa mengunduh manual lewat browser.'
+                          : 'Periksa update versi terbaru dari GitHub atau server web dan pilih apakah ingin memperbarui web sekarang atau menundanya.'}
                       </p>
                     </div>
 
@@ -1254,14 +1269,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           {apkUpdateChecking ? 'Memeriksa...' : 'Cek Update Sekarang'}
                         </button>
                       )}
-                      {hasUpdate && onOpenApkUpdateModal && availableApkUpdate && (
+                      {hasUpdate && onOpenApkUpdateModal && (
                         <button
                           type="button"
                           onClick={onOpenApkUpdateModal}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
                         >
-                          <Download className="w-3.5 h-3.5" />
-                          Download &amp; Pasang v{availableApkUpdate.latestVersion}
+                          {isNativeAndroid ? (
+                            <>
+                              <Download className="w-3.5 h-3.5" />
+                              Download &amp; Pasang v{latestVer}
+                            </>
+                          ) : (
+                            <>
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              Pilih Update v{latestVer}
+                            </>
+                          )}
                         </button>
                       )}
                     </div>
@@ -1282,7 +1306,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           Cek update otomatis setiap aplikasi dibuka
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Munculkan notifikasi otomatis saat ada versi APK baru di GitHub Release.
+                          {isNativeAndroid
+                            ? 'Munculkan notifikasi otomatis saat ada versi APK baru di GitHub Release.'
+                            : 'Munculkan notifikasi pilihan update saat ada versi baru di GitHub atau build web terbaru.'}
                         </div>
                       </div>
                     </label>
@@ -1309,7 +1335,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <span>
                           {configuredRepo
                             ? `Sumber aktif: ${configuredRepo}`
-                            : 'Otomatis terisi saat APK dibangun lewat GitHub Actions.'}
+                            : 'Otomatis terisi saat dibangun lewat GitHub Actions.'}
                         </span>
                         {configuredRepo && (
                           <a
@@ -1325,25 +1351,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
 
-                  {(apkUpdateLastCheckedAt || apkUpdateError || availableApkUpdate) && (
+                  {!isNativeAndroid && dismissedWebVersion && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/25 text-[11px] text-amber-800 dark:text-amber-200">
+                      <span>Notifikasi otomatis untuk versi v{dismissedWebVersion} sedang diabaikan.</span>
+                      {onClearDismissedWebVersion && (
+                        <button
+                          type="button"
+                          onClick={onClearDismissedWebVersion}
+                          className="font-bold underline cursor-pointer hover:text-amber-950 dark:hover:text-white"
+                        >
+                          Aktifkan lagi
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {(apkUpdateLastCheckedAt || apkUpdateError || availableApkUpdate || (!isNativeAndroid && webSwUpdateAvailable)) && (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-0.5">
                       {apkUpdateError ? (
                         <span className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400 font-semibold">
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                           {apkUpdateError}
                         </span>
-                      ) : availableApkUpdate ? (
-                        <span
-                          className={`inline-flex items-center gap-1.5 font-semibold ${
-                            availableApkUpdate.hasUpdate
-                              ? 'text-indigo-600 dark:text-indigo-400'
-                              : 'text-emerald-600 dark:text-emerald-400'
-                          }`}
-                        >
+                      ) : hasUpdate ? (
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-600 dark:text-indigo-400">
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          {availableApkUpdate.hasUpdate
-                            ? `Versi baru v${availableApkUpdate.latestVersion} siap dipasang.`
-                            : `Sudah menggunakan versi terbaru (v${installedVer}).`}
+                          {isNativeAndroid
+                            ? `Versi baru v${latestVer} siap dipasang.`
+                            : `Versi baru v${latestVer} tersedia (klik "Pilih Update" untuk memperbarui atau abaikan).`}
+                        </span>
+                      ) : availableApkUpdate ? (
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-600 dark:text-emerald-400">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          Sudah menggunakan versi terbaru (v{installedVer}).
                         </span>
                       ) : (
                         <span />

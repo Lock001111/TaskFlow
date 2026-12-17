@@ -3,6 +3,7 @@ import { isCapacitorNativeRuntime } from './notifications';
 
 export interface AppUpdateInfo {
   repo: string;
+  runtime: 'android' | 'web';
   currentVersion: string;
   latestVersion: string;
   hasUpdate: boolean;
@@ -13,6 +14,10 @@ export interface AppUpdateInfo {
   apkDownloadUrl: string | null;
   apkFileName: string | null;
   apkSizeBytes: number | null;
+  webServerVersion?: string | null;
+  webServerUpdateAvailable?: boolean;
+  swUpdateReady?: boolean;
+  githubPagesUrl?: string | null;
 }
 
 export interface NativeApkUpdateStatus {
@@ -52,6 +57,118 @@ interface GithubReleasePayload {
   assets?: GithubReleaseAsset[];
 }
 
+export const SW_NEED_REFRESH_EVENT = 'taskflow:sw-need-refresh';
+const DISMISSED_WEB_VERSION_KEY = 'TaskFlowPro_DismissedWebVersion_v1';
+
+let swUpdateExecutor: ((reloadPage?: boolean) => Promise<void>) | null = null;
+let swRegistrationRef: ServiceWorkerRegistration | null = null;
+let swNeedRefreshFlag = false;
+
+export function setSwUpdateExecutor(fn: (reloadPage?: boolean) => Promise<void>): void {
+  swUpdateExecutor = fn;
+}
+
+export function setSwRegistrationRef(reg: ServiceWorkerRegistration | undefined): void {
+  swRegistrationRef = reg || null;
+}
+
+export function notifySwNeedRefresh(): void {
+  swNeedRefreshFlag = true;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SW_NEED_REFRESH_EVENT));
+  }
+}
+
+export function isSwUpdateReady(): boolean {
+  return swNeedRefreshFlag;
+}
+
+export async function checkWebServiceWorkerUpdate(): Promise<boolean> {
+  if (typeof window === 'undefined' || isCapacitorNativeRuntime()) return false;
+  try {
+    if (swRegistrationRef) {
+      await swRegistrationRef.update();
+    } else if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        swRegistrationRef = reg;
+        await reg.update();
+      }
+    }
+  } catch {
+    // Ignore SW update check failures offline
+  }
+  return swNeedRefreshFlag;
+}
+
+export async function applyWebAppUpdateReload(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if (swUpdateExecutor && swNeedRefreshFlag) {
+      await swUpdateExecutor(true);
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 1200);
+      return;
+    }
+  } catch {
+    // Fall through to cache refresh + hard reload
+  }
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.update().catch(() => {})));
+      for (const r of regs) {
+        if (r.waiting) {
+          r.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+      }
+    }
+    if ('caches' in window) {
+      const keys = await window.caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => k.includes('workbox') || k.includes('precache'))
+          .map((k) => window.caches.delete(k))
+      );
+    }
+  } catch {
+    // Ignore cache clear failure
+  }
+
+  window.location.reload();
+}
+
+export function getDismissedWebUpdateVersion(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window.localStorage.getItem(DISMISSED_WEB_VERSION_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function dismissWebUpdateVersion(version: string): void {
+  if (typeof window === 'undefined') return;
+  const clean = stripVersionPrefix(version);
+  if (!clean) return;
+  try {
+    window.localStorage.setItem(DISMISSED_WEB_VERSION_KEY, clean);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearDismissedWebUpdateVersion(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(DISMISSED_WEB_VERSION_KEY);
+  } catch {
+    // Ignore storage failure
+  }
+}
+
 export function getDefaultConfiguredGithubRepo(): string {
   const envRepo = (import.meta.env.VITE_GITHUB_REPO || '').trim();
   return normalizeGithubRepo(envRepo);
@@ -71,6 +188,18 @@ export function normalizeGithubRepo(raw?: string | null): string {
     return `${slugMatch[1]}/${slugMatch[2]}`;
   }
   return '';
+}
+
+export function deriveGithubPagesUrl(repo: string): string | null {
+  const clean = normalizeGithubRepo(repo);
+  if (!clean) return null;
+  const [owner, repoName] = clean.split('/');
+  if (!owner || !repoName) return null;
+  const lowerOwner = owner.toLowerCase();
+  if (repoName.toLowerCase() === `${lowerOwner}.github.io`) {
+    return `https://${lowerOwner}.github.io/`;
+  }
+  return `https://${lowerOwner}.github.io/${repoName}/`;
 }
 
 export function stripVersionPrefix(version: string): string {
@@ -125,6 +254,31 @@ export function getEffectiveInstalledVersion(): string {
   return stripVersionPrefix(APP_VERSION) || '1.0.0';
 }
 
+export async function fetchLiveWebServerVersion(): Promise<{
+  version: string;
+  builtAt?: string;
+} | null> {
+  if (typeof window === 'undefined' || isCapacitorNativeRuntime()) return null;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 5000);
+  try {
+    const base = import.meta.env.BASE_URL || '/';
+    const resp = await fetch(`${base}version.json?t=${Date.now()}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { version?: string; builtAt?: string };
+    const clean = stripVersionPrefix(data.version || '');
+    if (!clean || !/^\d+(\.\d+)+/.test(clean)) return null;
+    return { version: clean, builtAt: data.builtAt };
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export function hasNativeApkInstaller(): boolean {
   if (typeof window === 'undefined' || !isCapacitorNativeRuntime()) return false;
   const w = window as UpdaterBridgeWindow;
@@ -177,11 +331,58 @@ export function getNativeApkUpdateStatus(): NativeApkUpdateStatus | null {
   }
 }
 
-export async function checkLatestApkRelease(repoOverride?: string): Promise<AppUpdateInfo> {
+export async function checkLatestApkRelease(
+  repoOverride?: string,
+  options?: { throwIfNoRepo?: boolean }
+): Promise<AppUpdateInfo> {
   const repo = normalizeGithubRepo(repoOverride) || getDefaultConfiguredGithubRepo();
+  const isNativeAndroid = isCapacitorNativeRuntime();
+  const runtime: 'android' | 'web' = isNativeAndroid ? 'android' : 'web';
   const currentVersion = getEffectiveInstalledVersion();
+  const throwIfNoRepo = options?.throwIfNoRepo !== false;
+
+  let webServerVersion: string | null = null;
+  let swUpdateReady = false;
+  if (!isNativeAndroid) {
+    const [liveWeb, swReady] = await Promise.all([
+      fetchLiveWebServerVersion(),
+      checkWebServiceWorkerUpdate(),
+    ]);
+    webServerVersion = liveWeb?.version || null;
+    swUpdateReady = swReady;
+  }
+  const webServerUpdateAvailable = Boolean(
+    !isNativeAndroid &&
+      (swUpdateReady || (webServerVersion && compareSemver(webServerVersion, currentVersion) > 0))
+  );
 
   if (!repo) {
+    if (!isNativeAndroid && (webServerUpdateAvailable || !throwIfNoRepo)) {
+      const targetWebVer =
+        webServerVersion && compareSemver(webServerVersion, currentVersion) > 0
+          ? webServerVersion
+          : currentVersion;
+      return {
+        repo: '',
+        runtime,
+        currentVersion,
+        latestVersion: targetWebVer,
+        hasUpdate: webServerUpdateAvailable,
+        releaseTitle: `Pembaruan Web TaskFlow Pro v${targetWebVer}`,
+        releaseNotes: webServerUpdateAvailable
+          ? 'Build web terbaru sudah tersedia di server dan siap diterapkan pada perangkat ini.'
+          : '',
+        publishedAt: null,
+        releaseUrl: '',
+        apkDownloadUrl: null,
+        apkFileName: null,
+        apkSizeBytes: null,
+        webServerVersion,
+        webServerUpdateAvailable,
+        swUpdateReady,
+        githubPagesUrl: null,
+      };
+    }
     throw new Error(
       'Repository GitHub Release belum dikonfigurasi. Isi format owner/repo di Pengaturan.'
     );
@@ -218,10 +419,15 @@ export async function checkLatestApkRelease(repoOverride?: string): Promise<AppU
     }
 
     if (!release || !release.tag_name) {
-      throw new Error(`Belum ada release APK yang dipublikasikan di "${repo}".`);
+      throw new Error(`Belum ada release yang dipublikasikan di "${repo}".`);
     }
 
-    const latestVersion = stripVersionPrefix(release.tag_name) || currentVersion;
+    const githubVersion = stripVersionPrefix(release.tag_name) || currentVersion;
+    const latestVersion =
+      webServerVersion && compareSemver(webServerVersion, githubVersion) > 0
+        ? webServerVersion
+        : githubVersion;
+
     const assets = Array.isArray(release.assets) ? release.assets : [];
     const signedApk = assets.find(
       (a) =>
@@ -238,7 +444,8 @@ export async function checkLatestApkRelease(repoOverride?: string): Promise<AppU
           typeof a.browser_download_url === 'string'
       );
 
-    const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
+    const hasNewerVersion = compareSemver(latestVersion, currentVersion) > 0;
+    const hasUpdate = hasNewerVersion || webServerUpdateAvailable;
     const releaseUrl =
       typeof release.html_url === 'string' && release.html_url
         ? release.html_url
@@ -246,6 +453,7 @@ export async function checkLatestApkRelease(repoOverride?: string): Promise<AppU
 
     return {
       repo,
+      runtime,
       currentVersion,
       latestVersion,
       hasUpdate,
@@ -256,6 +464,10 @@ export async function checkLatestApkRelease(repoOverride?: string): Promise<AppU
       apkDownloadUrl: anyApk?.browser_download_url || null,
       apkFileName: anyApk?.name || null,
       apkSizeBytes: typeof anyApk?.size === 'number' ? anyApk.size : null,
+      webServerVersion,
+      webServerUpdateAvailable,
+      swUpdateReady,
+      githubPagesUrl: deriveGithubPagesUrl(repo),
     };
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
