@@ -58,6 +58,7 @@ import {
   DEFAULT_FLOATING_BAR_ACTIONS,
   MAX_CATEGORIES,
   MAX_CATEGORY_LEN,
+  MAX_MANAGED_TAGS,
   MAX_NOTIF_TEMPLATES,
   MAX_TASK_TEMPLATES,
   type ActivityLogItem,
@@ -229,6 +230,7 @@ import { TaskModal } from './components/TaskModal';
 import { TemplateModal } from './components/TemplateModal';
 import { TrashModal } from './components/TrashModal';
 import { ApkUpdateModal } from './components/ApkUpdateModal';
+import { HashtagManagerModal } from './components/HashtagManagerModal';
 
 type OverlayKey =
   | 'confirm'
@@ -244,6 +246,7 @@ type OverlayKey =
   | 'apkUpdateModal'
   | 'digestModal'
   | 'hashtagProgress'
+  | 'hashtagManager'
   | 'trashModal'
   | 'settingsDetailCategory'
   | 'sidebar';
@@ -329,10 +332,15 @@ export default function App() {
   const [bulkAddTag, setBulkAddTag] = useState('');
   const [dragOverKanbanCol, setDragOverKanbanCol] = useState<string | null>(null);
 
-  // Calendar selection state
+  // Calendar & reactive day-rollover state
   const [calYear, setCalYear] = useState(new Date().getFullYear());
   const [calMonth, setCalMonth] = useState(new Date().getMonth());
   const [calSelectedDate, setCalSelectedDate] = useState(toDateStr(new Date()));
+  const [currentDateKey, setCurrentDateKey] = useState<string>(() => toDateStr(new Date()));
+  const currentDateKeyRef = useRef(currentDateKey);
+  currentDateKeyRef.current = currentDateKey;
+  const [clockTick, setClockTick] = useState(0);
+  const syncClockAndDateRef = useRef<() => void>(() => {});
 
   // Modals & Toasts
   const [taskModalOpen, setTaskModalOpen] = useState(false);
@@ -348,6 +356,7 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [digestModalOpen, setDigestModalOpen] = useState(false);
   const [hashtagProgressOpen, setHashtagProgressOpen] = useState(false);
+  const [hashtagManagerOpen, setHashtagManagerOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [filterNeedsDetails, setFilterNeedsDetails] = useState(false);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
@@ -637,10 +646,7 @@ export default function App() {
     }
   }, [floatingBarMobilePos]);
 
-  useEffect(() => {
-    if (!hydrated) return;
-    publishWidgetFocusSnapshot(tasks, toDateStr(new Date()), settings.categories);
-  }, [hydrated, tasks, settings.categories]);
+  // Native widget snapshot publishing is handled below after knownTags memo is computed.
 
   // 3. Apply Dark Mode class on <html> & native Android StatusBar
   useEffect(() => {
@@ -1240,6 +1246,9 @@ export default function App() {
       case 'hashtagProgress':
         setHashtagProgressOpen(false);
         break;
+      case 'hashtagManager':
+        setHashtagManagerOpen(false);
+        break;
       case 'trashModal':
         setTrashModalOpen(false);
         break;
@@ -1298,6 +1307,7 @@ export default function App() {
     ['settingsDetailCategory', settingsDetailCategoryName !== null],
     ['trashModal', trashModalOpen],
     ['hashtagProgress', hashtagProgressOpen],
+    ['hashtagManager', hashtagManagerOpen],
     ['digestModal', digestModalOpen],
     ['notifModal', notifModalOpen],
     ['apkUpdateModal', apkUpdateModalOpen],
@@ -1366,6 +1376,7 @@ export default function App() {
     settingsDetailCategoryName,
     trashModalOpen,
     hashtagProgressOpen,
+    hashtagManagerOpen,
     digestModalOpen,
     notifModalOpen,
     apkUpdateModalOpen,
@@ -3288,6 +3299,7 @@ export default function App() {
     handleQuickCreate,
     tasks,
     categories: settings.categories,
+    knownTags: [] as string[],
     soundEnabled: settings.soundEnabled !== false,
     deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
     reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
@@ -3300,6 +3312,7 @@ export default function App() {
     handleQuickCreate,
     tasks,
     categories: settings.categories,
+    knownTags: runtimeHandlersRef.current.knownTags,
     soundEnabled: settings.soundEnabled !== false,
     deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
     reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
@@ -3668,6 +3681,7 @@ export default function App() {
         return true;
       },
       onForegroundResume: () => {
+        syncClockAndDateRef.current();
         if (auth.currentUser) {
           void refreshFirestoreConnection();
           void buildNativeCloudAuthSessionJson(auth.currentUser).then((json) => {
@@ -3680,7 +3694,8 @@ export default function App() {
         publishWidgetFocusSnapshot(
           runtimeHandlersRef.current.tasks,
           toDateStr(new Date()),
-          runtimeHandlersRef.current.categories
+          runtimeHandlersRef.current.categories,
+          runtimeHandlersRef.current.knownTags
         );
       },
       onOpenView: (view) => {
@@ -3737,11 +3752,12 @@ export default function App() {
 
     const drainNativeQueue = () => {
       const liveCats = runtimeHandlersRef.current.categories;
+      const liveKnownTags = runtimeHandlersRef.current.knownTags;
       const quickCreateFn = runtimeHandlersRef.current.handleQuickCreate;
 
       const queued = consumePendingNativeQuickAdds();
       queued.forEach((item) => {
-        const parsed = parseQuickTaskInput(item.rawText, liveCats);
+        const parsed = parseQuickTaskInput(item.rawText, liveCats, liveKnownTags);
         const hasSchedule = parsed.hasDeadline || parsed.hasReminder;
         quickCreateFn({
           title: parsed.title || item.rawText,
@@ -3763,7 +3779,7 @@ export default function App() {
 
       const widgetTasks = consumePendingNativeWidgetTasks();
       widgetTasks.forEach((wt) => {
-        const parsed = parseQuickTaskInput(wt.rawText || wt.title, liveCats);
+        const parsed = parseQuickTaskInput(wt.rawText || wt.title, liveCats, liveKnownTags);
         const finalHasDeadline = wt.hasDeadline || (!wt.hasReminder && parsed.hasDeadline);
         const finalHasReminder = !finalHasDeadline && (wt.hasReminder || parsed.hasReminder);
         const finalDueDate = finalHasDeadline ? wt.dueDate || parsed.dueDate : null;
@@ -3814,9 +3830,286 @@ export default function App() {
   }, [hydrated, user?.uid]);
 
   const knownTags = useMemo(
-    () => collectKnownTags(tasks, settings.categories),
-    [tasks, settings.categories]
+    () => collectKnownTags(tasks, settings.categories, settings.managedTags || []),
+    [tasks, settings.categories, settings.managedTags]
   );
+  runtimeHandlersRef.current.knownTags = knownTags;
+
+  useEffect(() => {
+    if (!hydrated) return;
+    publishWidgetFocusSnapshot(tasks, currentDateKey, settings.categories, knownTags);
+  }, [hydrated, tasks, settings.categories, knownTags, currentDateKey]);
+
+  const syncClockAndDate = useCallback(() => {
+    const now = new Date();
+    const nextDay = toDateStr(now);
+    const prevDay = currentDateKeyRef.current;
+    if (nextDay !== prevDay) {
+      currentDateKeyRef.current = nextDay;
+      setCurrentDateKey(nextDay);
+      setCalSelectedDate((prev) => (prev === prevDay ? nextDay : prev));
+      const prevYear = Number(prevDay.slice(0, 4));
+      const prevMonthIdx = Number(prevDay.slice(5, 7)) - 1;
+      if (now.getFullYear() !== prevYear || now.getMonth() !== prevMonthIdx) {
+        setCalYear((y) => (y === prevYear ? now.getFullYear() : y));
+        setCalMonth((m) => (m === prevMonthIdx ? now.getMonth() : m));
+      }
+      void runUrgentCheckRef.current();
+      if (hydrated) {
+        publishWidgetFocusSnapshot(
+          runtimeHandlersRef.current.tasks,
+          nextDay,
+          runtimeHandlersRef.current.categories,
+          runtimeHandlersRef.current.knownTags
+        );
+      }
+    }
+    setClockTick((t) => (t + 1) % 1000000);
+  }, [hydrated]);
+
+  syncClockAndDateRef.current = syncClockAndDate;
+
+  useEffect(() => {
+    let midnightTimer: number | null = null;
+    const scheduleMidnightRollover = () => {
+      const now = new Date();
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        0,
+        150
+      );
+      const delay = Math.max(1000, Math.min(86400000, nextMidnight.getTime() - now.getTime()));
+      midnightTimer = window.setTimeout(() => {
+        syncClockAndDateRef.current();
+        scheduleMidnightRollover();
+      }, delay);
+    };
+    scheduleMidnightRollover();
+
+    const minuteTimer = window.setInterval(() => {
+      if (
+        document.visibilityState === 'visible' ||
+        toDateStr(new Date()) !== currentDateKeyRef.current
+      ) {
+        syncClockAndDateRef.current();
+      }
+    }, 60000);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncClockAndDateRef.current();
+      }
+    };
+    const onWindowFocus = () => {
+      syncClockAndDateRef.current();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      if (midnightTimer !== null) window.clearTimeout(midnightTimer);
+      window.clearInterval(minuteTimer);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onWindowFocus);
+    };
+  }, []);
+
+  const handleAddManagedTag = (rawTag: string) => {
+    const clean = normalizeTag(rawTag);
+    if (!clean) {
+      showToast('Hashtag Tidak Valid', 'Gunakan huruf, angka, "_" atau "-".', 'warning');
+      return;
+    }
+    if (knownTags.includes(clean)) {
+      showToast('Hashtag Sudah Ada', `#${clean} sudah tersedia di daftar.`, 'info');
+      return;
+    }
+    const currentManaged = settings.managedTags || [];
+    if (currentManaged.length >= MAX_MANAGED_TAGS) {
+      showToast('Batas Hashtag Tercapai', `Maksimal ${MAX_MANAGED_TAGS} hashtag tersimpan.`, 'warning');
+      return;
+    }
+    const nextManaged = Array.from(new Set([...currentManaged, clean])).sort((a, b) =>
+      a.localeCompare(b, 'id')
+    );
+    handleUpdateSettings({ managedTags: nextManaged });
+    addLog('Hashtag', `Tambah hashtag #${clean}`);
+    showToast('Hashtag Ditambahkan', `#${clean}`, 'success');
+  };
+
+  const handleRenameManagedTag = (oldTag: string, newRawTag: string) => {
+    const oldNorm = normalizeTag(oldTag);
+    const newNorm = normalizeTag(newRawTag);
+    if (!oldNorm || !newNorm) {
+      showToast('Hashtag Tidak Valid', 'Masukkan nama hashtag yang valid.', 'warning');
+      return;
+    }
+    if (oldNorm === newNorm) return;
+
+    const replaceInTags = (list?: string[]): string[] =>
+      sanitizeTagList((list || []).map((tg) => (normalizeTag(tg) === oldNorm ? newNorm : tg)));
+
+    const currentManaged = settings.managedTags || [];
+    const replacedManaged = currentManaged.map((tg) => (normalizeTag(tg) === oldNorm ? newNorm : tg));
+    const nextManaged = Array.from(new Set([...replacedManaged, newNorm]))
+      .slice(0, MAX_MANAGED_TAGS)
+      .sort((a, b) => a.localeCompare(b, 'id'));
+
+    const nextCategories = settings.categories.map((c) => {
+      const had = (c.tags || []).some((tg) => normalizeTag(tg) === oldNorm);
+      return had ? { ...c, tags: replaceInTags(c.tags) } : c;
+    });
+
+    const nextTemplates = (settings.taskTemplates || []).map((tpl) => {
+      const had = (tpl.tags || []).some((tg) => normalizeTag(tg) === oldNorm);
+      return had ? { ...tpl, tags: replaceInTags(tpl.tags) } : tpl;
+    });
+
+    const nextQuickFilters = (settings.quickCategoryFilters || []).map((qf) =>
+      qf.tag && normalizeTag(qf.tag) === oldNorm ? { ...qf, tag: newNorm } : qf
+    );
+
+    handleUpdateSettings({
+      managedTags: nextManaged,
+      categories: nextCategories,
+      taskTemplates: nextTemplates,
+      quickCategoryFilters: nextQuickFilters,
+    });
+
+    const nowIso = new Date().toISOString();
+    const affectedTasks = tasks
+      .filter((t) => (t.tags || []).some((tg) => normalizeTag(tg) === oldNorm))
+      .map((t) => ({ ...t, tags: replaceInTags(t.tags), updatedAt: nowIso }));
+    if (affectedTasks.length > 0) {
+      const affectedMap = new Map(affectedTasks.map((t) => [t.id, t]));
+      setTasks((prev) => prev.map((t) => affectedMap.get(t.id) || t));
+      if (user) {
+        affectedTasks.forEach((nt) =>
+          trackCloudWrite(updateTaskDetailsInCloud(user.uid, nt), 'Ubah hashtag tugas')
+        );
+      }
+    }
+
+    setTrashedTasks((prev) =>
+      prev.map((tr) =>
+        (tr.tags || []).some((tg) => normalizeTag(tg) === oldNorm)
+          ? { ...tr, tags: replaceInTags(tr.tags) }
+          : tr
+      )
+    );
+    setCompletedHistory((prev) =>
+      prev.map((h) =>
+        (h.tags || []).some((tg) => normalizeTag(tg) === oldNorm)
+          ? { ...h, tags: replaceInTags(h.tags) }
+          : h
+      )
+    );
+    setArchivedHistory((prev) =>
+      prev.map((h) =>
+        (h.tags || []).some((tg) => normalizeTag(tg) === oldNorm)
+          ? { ...h, tags: replaceInTags(h.tags) }
+          : h
+      )
+    );
+
+    if (normalizeTag(filterTag) === oldNorm) {
+      setFilterTag(newNorm);
+    }
+
+    addLog('Hashtag', `Ubah hashtag #${oldNorm} → #${newNorm}`);
+    showToast('Hashtag Diperbarui', `#${oldNorm} menjadi #${newNorm}`, 'success');
+  };
+
+  const handleDeleteManagedTag = (tag: string) => {
+    const target = normalizeTag(tag);
+    if (!target) return;
+
+    const affectedTasksCount = tasks.filter((t) =>
+      (t.tags || []).some((tg) => normalizeTag(tg) === target)
+    ).length;
+    const affectedCatsCount = settings.categories.filter((c) =>
+      (c.tags || []).some((tg) => normalizeTag(tg) === target)
+    ).length;
+
+    const impactNotes: string[] = [];
+    if (affectedTasksCount > 0) impactNotes.push(`${affectedTasksCount} tugas`);
+    if (affectedCatsCount > 0) impactNotes.push(`${affectedCatsCount} kategori`);
+    const desc =
+      impactNotes.length > 0
+        ? `Hashtag #${target} akan dihapus dari daftar terkelola serta dilepas dari ${impactNotes.join(' dan ')}.`
+        : `Hashtag #${target} akan dihapus dari daftar hashtag.`;
+
+    setConfirmDialog({
+      open: true,
+      title: `Hapus #${target}?`,
+      description: desc,
+      confirmLabel: 'Hapus Hashtag',
+      danger: true,
+      onConfirm: () => {
+        const removeFromTags = (list?: string[]): string[] =>
+          (list || []).filter((tg) => normalizeTag(tg) !== target);
+
+        handleUpdateSettings({
+          managedTags: (settings.managedTags || []).filter((tg) => normalizeTag(tg) !== target),
+          categories: settings.categories.map((c) => ({ ...c, tags: removeFromTags(c.tags) })),
+          taskTemplates: (settings.taskTemplates || []).map((tpl) => ({
+            ...tpl,
+            tags: removeFromTags(tpl.tags),
+          })),
+          quickCategoryFilters: (settings.quickCategoryFilters || []).map((qf) =>
+            qf.tag && normalizeTag(qf.tag) === target ? { ...qf, tag: undefined } : qf
+          ),
+        });
+
+        const nowIso = new Date().toISOString();
+        const affectedTasks = tasks
+          .filter((t) => (t.tags || []).some((tg) => normalizeTag(tg) === target))
+          .map((t) => ({ ...t, tags: removeFromTags(t.tags), updatedAt: nowIso }));
+        if (affectedTasks.length > 0) {
+          const affectedMap = new Map(affectedTasks.map((t) => [t.id, t]));
+          setTasks((prev) => prev.map((t) => affectedMap.get(t.id) || t));
+          if (user) {
+            affectedTasks.forEach((nt) =>
+              trackCloudWrite(updateTaskDetailsInCloud(user.uid, nt), 'Hapus hashtag tugas')
+            );
+          }
+        }
+
+        setTrashedTasks((prev) =>
+          prev.map((tr) =>
+            (tr.tags || []).some((tg) => normalizeTag(tg) === target)
+              ? { ...tr, tags: removeFromTags(tr.tags) }
+              : tr
+          )
+        );
+        setCompletedHistory((prev) =>
+          prev.map((h) =>
+            (h.tags || []).some((tg) => normalizeTag(tg) === target)
+              ? { ...h, tags: removeFromTags(h.tags) }
+              : h
+          )
+        );
+        setArchivedHistory((prev) =>
+          prev.map((h) =>
+            (h.tags || []).some((tg) => normalizeTag(tg) === target)
+              ? { ...h, tags: removeFromTags(h.tags) }
+              : h
+          )
+        );
+
+        if (normalizeTag(filterTag) === target) {
+          setFilterTag('all');
+        }
+
+        addLog('Hashtag', `Hapus hashtag #${target}`);
+        showToast('Hashtag Dihapus', `#${target}`, 'info');
+      },
+    });
+  };
 
   // Filtered & Sorted Tasks
   const filteredTasks = useMemo(() => {
@@ -3950,6 +4243,8 @@ export default function App() {
     filterTag,
     filterNeedsDetails,
     sortBy,
+    currentDateKey,
+    clockTick,
   ]);
 
   // Dashboard Stats
@@ -3957,7 +4252,7 @@ export default function App() {
     const nowMs = Date.now();
     const sevenMs = nowMs + 7 * 86400000;
     const sevenAgoMs = nowMs - 7 * 86400000;
-    const todayStr = toDateStr(new Date());
+    const todayStr = currentDateKey;
     const active = tasks.filter((t) => t.status === 'active');
     const mPref = `${calYear}-${String(calMonth + 1).padStart(2, '0')}`;
     const startStr = toDateStr(new Date(calYear, calMonth, 1));
@@ -4059,7 +4354,7 @@ export default function App() {
       }).length,
       inboxCount: active.filter((t) => t.needsDetails).length,
     };
-  }, [tasks, completedHistory, calYear, calMonth]);
+  }, [tasks, completedHistory, calYear, calMonth, currentDateKey, clockTick]);
 
   const unreadNotifCount = inAppNotifications.filter((n) => !n.read).length;
   const urgentUnreadCount = inAppNotifications.filter((n) => !n.read && n.urgent).length;
@@ -4287,7 +4582,7 @@ export default function App() {
         return a.label.localeCompare(b.label, 'id');
       });
     },
-    [groupBy, settings.categories]
+    [groupBy, settings.categories, currentDateKey, clockTick]
   );
 
   const allCategorySubSections = useMemo(() => {
@@ -4440,7 +4735,7 @@ export default function App() {
       }
     }
     return { overdueCount, todayCount };
-  }, []);
+  }, [currentDateKey, clockTick]);
 
   const activeFilterCount =
     (filterStatus !== 'active' ? 1 : 0) +
@@ -4929,6 +5224,22 @@ export default function App() {
               <span className="flex items-center gap-2.5">
                 <Hash className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Progress #Hashtag</span>
+              </span>
+              <span className="text-[11px] font-bold tabular-nums text-slate-400">
+                {knownTags.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setHashtagManagerOpen(true);
+                setSidebarOpen(false);
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer"
+            >
+              <span className="flex items-center gap-2.5">
+                <Tag className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                <span>Kelola #Hashtag</span>
               </span>
               <span className="text-[11px] font-bold tabular-nums text-slate-400">
                 {knownTags.length}
@@ -5656,6 +5967,8 @@ export default function App() {
                 tasks={tasks}
                 completedHistory={completedHistory}
                 categories={settings.categories}
+                knownTags={knownTags}
+                todayKey={currentDateKey}
                 templates={settings.notificationTemplates}
                 quickPresets={settings.quickAddPresets}
                 pinned={Boolean(settings.pinnedHeaders.myday)}
@@ -5688,6 +6001,7 @@ export default function App() {
                   variant="inline"
                   defaultDatePreset="none"
                   categories={settings.categories}
+                  knownTags={knownTags}
                   quickPresets={settings.quickAddPresets}
                   onQuickCreate={handleQuickCreate}
                   onOpenFullModal={handleOpenFullModalFromQuick}
@@ -6330,6 +6644,15 @@ export default function App() {
                           {mobileTagExpanded ? 'Ringkas' : `+${knownTags.length - 5} Tag`}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => setHashtagManagerOpen(true)}
+                        className="inline-flex items-center gap-1 px-2 py-1 sm:py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-400 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer whitespace-nowrap shrink-0 ml-auto"
+                        title="Kelola daftar #Hashtag"
+                      >
+                        <Settings className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                        Kelola #Tag
+                      </button>
                     </div>
                   )}
                 </div>
@@ -7834,6 +8157,17 @@ export default function App() {
                     ),
                   });
                 }}
+                completedHistory={completedHistory}
+                archivedHistory={archivedHistory}
+                knownTags={knownTags}
+                onAddManagedTag={handleAddManagedTag}
+                onRenameManagedTag={handleRenameManagedTag}
+                onDeleteManagedTag={handleDeleteManagedTag}
+                onFilterByTagInTasks={(tag) => {
+                  setCurrentView('tasks');
+                  setFilterTag(tag);
+                  setTaskPage(1);
+                }}
                 onAddNotifTemplate={(val, unit) => {
                   if (settings.notificationTemplates.length >= MAX_NOTIF_TEMPLATES) {
                     showToast('Batas Template Pengingat', `Maksimal ${MAX_NOTIF_TEMPLATES} template.`, 'warning');
@@ -8092,6 +8426,7 @@ export default function App() {
         initialDescription={quickSheetInitial.description}
         defaultDatePreset="none"
         categories={settings.categories}
+        knownTags={knownTags}
         quickPresets={settings.quickAddPresets}
         zIndex={getOverlayZIndex('quickSheet')}
         onQuickCreate={handleQuickCreate}
@@ -8235,6 +8570,7 @@ export default function App() {
         onClose={() => setCommandPaletteOpen(false)}
         tasks={tasks}
         categories={settings.categories}
+        managedTags={settings.managedTags || []}
         trashedCount={trashedTasks.length}
         theme={settings.theme}
         isCalendarConnected={Boolean(calendarAccessToken)}
@@ -8254,6 +8590,7 @@ export default function App() {
         }}
         onOpenDigest={() => setDigestModalOpen(true)}
         onOpenHashtagProgress={() => setHashtagProgressOpen(true)}
+        onOpenHashtagManager={() => setHashtagManagerOpen(true)}
         onOpenTrash={() => setTrashModalOpen(true)}
         onToggleTheme={toggleTheme}
         onRunCalendarSync={handleOpenTwoWaySync}
@@ -8295,6 +8632,7 @@ export default function App() {
         completedHistory={completedHistory}
         archivedHistory={archivedHistory}
         categories={settings.categories}
+        onOpenManager={() => setHashtagManagerOpen(true)}
         onFilterByTagInTasks={(tag) => {
           setCurrentView('tasks');
           setFilterTag(tag);
@@ -8307,6 +8645,27 @@ export default function App() {
           setPrefillDate(null);
           setTaskPrefillDraft(null);
           setTaskModalOpen(true);
+        }}
+      />
+
+      <HashtagManagerModal
+        open={hashtagManagerOpen}
+        zIndex={getOverlayZIndex('hashtagManager')}
+        onClose={() => setHashtagManagerOpen(false)}
+        knownTags={knownTags}
+        tasks={tasks}
+        completedHistory={completedHistory}
+        archivedHistory={archivedHistory}
+        categories={settings.categories}
+        onAddTag={handleAddManagedTag}
+        onRenameTag={handleRenameManagedTag}
+        onDeleteTag={handleDeleteManagedTag}
+        onFilterByTagInTasks={(tag) => {
+          setCurrentView('tasks');
+          setFilterTag(tag);
+          setTaskPage(1);
+          setHashtagManagerOpen(false);
+          setHashtagProgressOpen(false);
         }}
       />
 

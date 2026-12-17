@@ -62,6 +62,7 @@ interface QuickAddBarProps {
   initialDescription?: string;
   defaultDatePreset?: 'today' | 'tomorrow' | 'none';
   categories: CategoryGroup[];
+  knownTags?: string[];
   quickPresets?: QuickPresetItem[];
   onQuickCreate: (payload: QuickAddSubmitPayload) => void;
   onOpenFullModal: (prefill: QuickAddSubmitPayload) => void;
@@ -78,6 +79,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   initialDescription = '',
   defaultDatePreset = 'none',
   categories,
+  knownTags = [],
   quickPresets,
   onQuickCreate,
   onOpenFullModal,
@@ -143,8 +145,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   );
 
   const parsed = useMemo(
-    () => parseQuickTaskInput(rawInput, categories),
-    [rawInput, categories]
+    () => parseQuickTaskInput(rawInput, categories, knownTags),
+    [rawInput, categories, knownTags]
   );
 
   const selectedPresets = useMemo(
@@ -170,7 +172,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
     let hasExplicitScheduleFromPreset = false;
 
     for (const preset of selectedPresets) {
-      const p = parseQuickTaskInput(preset.trigger, categories);
+      const p = parseQuickTaskInput(preset.trigger, categories, knownTags);
       if (preset.kind === 'reminder' || p.explicitSchedule === 'reminder') {
         hasExplicitScheduleFromPreset = true;
         hasDeadline = false;
@@ -257,7 +259,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
       tags: sanitizeTagList(tagBag),
       needsDetails: !extraDesc.trim(),
     };
-  }, [parsed, selectedPresets, manualTime, manualCategory, extraDesc, categories, defaultDatePreset]);
+  }, [parsed, selectedPresets, manualTime, manualCategory, extraDesc, categories, knownTags, defaultDatePreset]);
 
   const togglePreset = (preset: QuickPresetItem) => {
     setSelectedPresetIds((prev) => {

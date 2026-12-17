@@ -35,7 +35,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'ownerId', 'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
           'fcmEnabled', 'fcmVapidKey',
-          'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
+          'categories', 'managedTags', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
           'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
           'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
@@ -57,6 +57,7 @@ service cloud.firestore {
         (!('fcmVapidKey' in data) || (data.fcmVapidKey is string && data.fcmVapidKey.size() <= 256)) &&
         data.categories is list && data.categories.size() <= 50 &&
         (data.categories.size() == 0 || data.categories[0] is map) &&
+        (!('managedTags' in data) || (data.managedTags is list && data.managedTags.size() <= 100 && (data.managedTags.size() == 0 || data.managedTags[0] is string))) &&
         data.notificationTemplates is list && data.notificationTemplates.size() <= 40 &&
         (data.notificationTemplates.size() == 0 || data.notificationTemplates[0] is map) &&
         (!('taskTemplates' in data) || (data.taskTemplates is list && data.taskTemplates.size() <= 30 && (data.taskTemplates.size() == 0 || data.taskTemplates[0] is map))) &&
@@ -249,7 +250,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
             'fcmEnabled', 'fcmVapidKey',
-            'categories', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
+            'categories', 'managedTags', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
             'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
             'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
             'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',

@@ -46,6 +46,8 @@ interface MyDayViewProps {
   tasks: TaskItem[];
   completedHistory: CompletedHistoryItem[];
   categories: CategoryGroup[];
+  knownTags?: string[];
+  todayKey?: string;
   templates: NotificationTemplate[];
   quickPresets?: QuickPresetItem[];
   pinned: boolean;
@@ -68,6 +70,8 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
   tasks,
   completedHistory,
   categories,
+  knownTags = [],
+  todayKey,
   templates,
   quickPresets,
   pinned,
@@ -87,7 +91,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
 }) => {
   const isCompact = density === 'compact';
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const todayStr = toDateStr(new Date());
+  const todayStr = todayKey || toDateStr(new Date());
   const todayLabel = new Date().toLocaleDateString('id-ID', {
     weekday: 'long',
     day: 'numeric',
@@ -777,6 +781,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
         variant="inline"
         defaultDatePreset="today"
         categories={categories}
+        knownTags={knownTags}
         quickPresets={quickPresets}
         onQuickCreate={onQuickCreate}
         onOpenFullModal={onOpenFullModal}

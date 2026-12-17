@@ -81,6 +81,7 @@ import {
   MAX_CATEGORY_LEN,
   MAX_NOTIF_TEMPLATES,
   type CategoryGroup,
+  type CompletedHistoryItem,
   type FloatingBarActionId,
   type GoogleCalendarInfo,
   type InternalBackupEntry,
@@ -110,6 +111,7 @@ import {
 } from '../lib/appUpdater';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { PWAInstallButton } from './PWAInstallButton';
+import { HashtagManagerPanel } from './HashtagManagerModal';
 
 interface SettingsViewProps {
   activeTab: SettingsTab;
@@ -122,6 +124,9 @@ interface SettingsViewProps {
   calendars: GoogleCalendarInfo[];
   settings: WorkspaceSettings;
   tasks: TaskItem[];
+  completedHistory?: CompletedHistoryItem[];
+  archivedHistory?: CompletedHistoryItem[];
+  knownTags?: string[];
   internalBackups: InternalBackupEntry[];
   pushPermission: NotificationPermission | 'unsupported';
   onGoogleSignIn: () => void;
@@ -141,6 +146,10 @@ interface SettingsViewProps {
   onDeleteSubcategory: (catId: string, subName: string) => void;
   onAddCategoryTag: (catId: string, tag: string) => void;
   onDeleteCategoryTag: (catId: string, tag: string) => void;
+  onAddManagedTag?: (rawTag: string) => void;
+  onRenameManagedTag?: (oldTag: string, newRawTag: string) => void;
+  onDeleteManagedTag?: (tag: string) => void;
+  onFilterByTagInTasks?: (tag: string) => void;
   onAddNotifTemplate: (val: number, unit: 'days' | 'hours' | 'minutes') => void;
   onToggleNotifTemplateFlag: (
     id: string,
@@ -204,6 +213,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   calendars,
   settings,
   tasks,
+  completedHistory = [],
+  archivedHistory = [],
+  knownTags = [],
   internalBackups,
   pushPermission,
   onGoogleSignIn,
@@ -223,6 +235,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDeleteSubcategory,
   onAddCategoryTag,
   onDeleteCategoryTag,
+  onAddManagedTag,
+  onRenameManagedTag,
+  onDeleteManagedTag,
+  onFilterByTagInTasks,
   onAddNotifTemplate,
   onToggleNotifTemplateFlag,
   onDeleteNotifTemplate,
@@ -2073,6 +2089,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </tbody>
               </table>
             </div>
+
+            {onAddManagedTag && onRenameManagedTag && onDeleteManagedTag && (
+              <div className="space-y-3 pt-4 border-t-2 border-slate-200/80 dark:border-slate-800">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <Hash className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    Manajemen #Hashtag
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Tambahkan, ubah nama, atau hapus hashtag secara terpusat. Hashtag di daftar ini otomatis terdeteksi di Catat Cepat tanpa menghapus kata dari judul tugas.
+                  </p>
+                </div>
+                <HashtagManagerPanel
+                  knownTags={knownTags}
+                  tasks={tasks}
+                  completedHistory={completedHistory}
+                  archivedHistory={archivedHistory}
+                  categories={settings.categories}
+                  onAddTag={onAddManagedTag}
+                  onRenameTag={onRenameManagedTag}
+                  onDeleteTag={onDeleteManagedTag}
+                  onFilterByTagInTasks={onFilterByTagInTasks}
+                  variant="embedded"
+                />
+              </div>
+            )}
             </div>
             {detailCategoryName && (() => {
               const catObj = settings.categories.find((x) => x.name === detailCategoryName);

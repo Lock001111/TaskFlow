@@ -52,7 +52,8 @@ function nextWeekdayDate(targetDay: number): Date {
 
 export function parseQuickTaskInput(
   rawInput: string,
-  categories: CategoryGroup[]
+  categories: CategoryGroup[],
+  knownTags: string[] = []
 ): ParsedQuickTask {
   let working = ` ${rawInput} `;
   const tokensDetected: string[] = [];
@@ -357,6 +358,21 @@ export function parseQuickTaskInput(
     dueDate = parsedDate || toDateStr(today);
     dueTime = parsedTime || '09:00';
     explicitSchedule = 'deadline';
+  }
+
+  // 7B. Bare hashtag matching against registered hashtags (attach tag WITHOUT stripping word from title)
+  if (knownTags.length > 0) {
+    const uniqueKnownTags = Array.from(
+      new Set(knownTags.map((tg) => normalizeTag(tg)).filter(Boolean))
+    ).sort((a, b) => b.length - a.length);
+    for (const tg of uniqueKnownTags) {
+      if (collectedTags.includes(tg)) continue;
+      const bareTagMatch = working.match(buildPhraseRegex(tg));
+      if (bareTagMatch) {
+        collectedTags.push(tg);
+        tokensDetected.push(`#${tg}`);
+      }
+    }
   }
 
   const cleanTitle = working.replace(/\s+/g, ' ').trim();

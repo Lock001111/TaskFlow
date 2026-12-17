@@ -39,6 +39,7 @@ export interface WidgetFocusSnapshot {
   categories?: string[];
   categoryColors?: Record<string, string>;
   categorySubcategories?: Record<string, string[]>;
+  knownTags?: string[];
   topTasks: WidgetFocusTaskItem[];
   activeTasks: WidgetFocusTaskItem[];
 }
@@ -100,7 +101,8 @@ export function detectAppRuntimeMode(): AppRuntimeMode {
 export function buildWidgetFocusSnapshot(
   tasks: TaskItem[],
   todayStr: string = toDateStr(new Date()),
-  categories?: CategoryGroup[]
+  categories?: CategoryGroup[],
+  knownTags?: string[]
 ): WidgetFocusSnapshot {
   const nowMs = Date.now();
   const active = tasks.filter((t) => t.status === 'active');
@@ -204,6 +206,11 @@ export function buildWidgetFocusSnapshot(
           categorySubcategories,
         }
       : {}),
+    ...(Array.isArray(knownTags) && knownTags.length > 0
+      ? {
+          knownTags: knownTags.slice(0, 100),
+        }
+      : {}),
     topTasks,
     activeTasks,
   };
@@ -214,9 +221,10 @@ let lastPublishedSnapshotContent = '';
 export function publishWidgetFocusSnapshot(
   tasks: TaskItem[],
   todayStr: string = toDateStr(new Date()),
-  categories?: CategoryGroup[]
+  categories?: CategoryGroup[],
+  knownTags?: string[]
 ): WidgetFocusSnapshot {
-  const snapshot = buildWidgetFocusSnapshot(tasks, todayStr, categories);
+  const snapshot = buildWidgetFocusSnapshot(tasks, todayStr, categories, knownTags);
   if (typeof window === 'undefined') return snapshot;
   const contentOnly = JSON.stringify({ ...snapshot, generatedAt: '' });
   if (contentOnly === lastPublishedSnapshotContent) {

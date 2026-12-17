@@ -184,9 +184,14 @@ export function sanitizeTagList(list: string[] | undefined): string[] {
 
 export function collectKnownTags(
   tasks: TaskItem[],
-  categories: CategoryGroup[] = []
+  categories: CategoryGroup[] = [],
+  managedTags: string[] = []
 ): string[] {
   const set = new Set<string>();
+  managedTags.forEach((tg) => {
+    const clean = normalizeTag(tg);
+    if (clean) set.add(clean);
+  });
   categories.forEach((c) => {
     (c.tags || []).forEach((tg) => {
       const clean = normalizeTag(tg);

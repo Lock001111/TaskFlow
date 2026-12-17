@@ -27,7 +27,7 @@ export interface QuickPresetItem {
   system?: boolean;
 }
 
-export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.11';
+export const APP_VERSION = import.meta.env.VITE_APP_VERSION || '1.2.12';
 
 export type FloatingBarActionId =
   | 'bulk'
@@ -110,6 +110,7 @@ export const MAX_NOTIF_TEMPLATES = 40;
 export const MAX_CATEGORIES = 50;
 export const MAX_QUICK_PRESETS = 40;
 export const MAX_QUICK_CAT_FILTERS = 30;
+export const MAX_MANAGED_TAGS = 100;
 
 export interface SubtaskItem {
   id: string;
@@ -262,6 +263,7 @@ export interface WorkspaceSettings {
   fcmDeviceId?: string;
   lastSyncAt: string | null;
   categories: CategoryGroup[];
+  managedTags?: string[];
   notificationTemplates: NotificationTemplate[];
   taskTemplates: TaskTemplate[];
   quickAddPresets: QuickPresetItem[];

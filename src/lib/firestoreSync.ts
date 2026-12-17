@@ -20,6 +20,7 @@ import {
   MAX_CATEGORIES,
   MAX_CATEGORY_LEN,
   MAX_DESC_LEN,
+  MAX_MANAGED_TAGS,
   MAX_NOTIF_TEMPLATES,
   MAX_QUICK_CAT_FILTERS,
   MAX_QUICK_PRESETS,
@@ -41,7 +42,7 @@ import {
   type WorkspaceSettings,
 } from '../types/taskflow';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { isValidDateStr, isValidTimeStr, sanitizeId, sanitizeTagList } from './utils';
+import { isValidDateStr, isValidTimeStr, normalizeTag, sanitizeId, sanitizeTagList } from './utils';
 
 const ensuredWorkspaceUids = new Set<string>();
 
@@ -125,6 +126,20 @@ function sanitizeCategoriesForCloud(categories: CategoryGroup[] | undefined) {
       .filter(Boolean),
     tags: sanitizeTagList(c.tags),
   }));
+}
+
+function sanitizeManagedTagsForCloud(list?: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of list || []) {
+    const clean = normalizeTag(String(raw || ''));
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+      if (out.length >= MAX_MANAGED_TAGS) break;
+    }
+  }
+  return out;
 }
 
 function sanitizeNotifTemplatesForCloud(list: NotificationTemplate[] | undefined) {
@@ -334,6 +349,7 @@ export async function ensureWorkspaceDoc(
         fcmEnabled: Boolean(settings.fcmEnabled),
         fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
         categories: sanitizeCategoriesForCloud(settings.categories),
+        managedTags: sanitizeManagedTagsForCloud(settings.managedTags),
         notificationTemplates: sanitizeNotifTemplatesForCloud(settings.notificationTemplates),
         taskTemplates: sanitizeTaskTemplatesForCloud(settings.taskTemplates),
         quickAddPresets: sanitizeQuickPresetsForCloud(settings.quickAddPresets),
@@ -400,6 +416,7 @@ export async function syncWorkspaceSettingsToCloud(
       fcmEnabled: Boolean(settings.fcmEnabled),
       fcmVapidKey: (settings.fcmVapidKey || '').slice(0, 256),
       categories: sanitizeCategoriesForCloud(settings.categories),
+      managedTags: sanitizeManagedTagsForCloud(settings.managedTags),
       notificationTemplates: sanitizeNotifTemplatesForCloud(settings.notificationTemplates),
       taskTemplates: sanitizeTaskTemplatesForCloud(settings.taskTemplates),
       quickAddPresets: sanitizeQuickPresetsForCloud(settings.quickAddPresets),
@@ -993,6 +1010,9 @@ function mapWorkspaceDocToPartial(d: Record<string, unknown>): Partial<Workspace
     fcmEnabled: Boolean(d.fcmEnabled),
     fcmVapidKey: typeof d.fcmVapidKey === 'string' ? d.fcmVapidKey : undefined,
     categories: Array.isArray(d.categories) ? (d.categories as CategoryGroup[]) : undefined,
+    managedTags: Array.isArray(d.managedTags)
+      ? sanitizeManagedTagsForCloud(d.managedTags.filter((x): x is string => typeof x === 'string'))
+      : undefined,
     notificationTemplates: Array.isArray(d.notificationTemplates)
       ? (d.notificationTemplates as NotificationTemplate[])
       : undefined,

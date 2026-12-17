@@ -29,6 +29,9 @@
         "categories": {
           "type": "array"
         },
+        "managedTags": {
+          "type": "array"
+        },
         "notificationTemplates": {
           "type": "array"
         },

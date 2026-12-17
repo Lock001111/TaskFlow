@@ -17,6 +17,7 @@ public class WidgetSnapshotData {
     public final List<String> categories;
     public final Map<String, String> categoryColors;
     public final Map<String, List<String>> categorySubcategories;
+    public final List<String> knownTags;
     public final List<WidgetTaskRow> topTasks;
     public final List<WidgetTaskRow> activeTasks;
 
@@ -57,6 +58,34 @@ public class WidgetSnapshotData {
         List<WidgetTaskRow> topTasks,
         List<WidgetTaskRow> activeTasks
     ) {
+        this(
+            todayStr,
+            todayActiveCount,
+            overdueCount,
+            inboxPendingCount,
+            activeCount,
+            categories,
+            categoryColors,
+            categorySubcategories,
+            new ArrayList<String>(),
+            topTasks,
+            activeTasks
+        );
+    }
+
+    public WidgetSnapshotData(
+        String todayStr,
+        int todayActiveCount,
+        int overdueCount,
+        int inboxPendingCount,
+        int activeCount,
+        List<String> categories,
+        Map<String, String> categoryColors,
+        Map<String, List<String>> categorySubcategories,
+        List<String> knownTags,
+        List<WidgetTaskRow> topTasks,
+        List<WidgetTaskRow> activeTasks
+    ) {
         this.todayStr = todayStr != null ? todayStr : "";
         this.todayActiveCount = todayActiveCount;
         this.overdueCount = overdueCount;
@@ -65,6 +94,7 @@ public class WidgetSnapshotData {
         this.categories = categories != null ? categories : new ArrayList<>();
         this.categoryColors = categoryColors != null ? categoryColors : new LinkedHashMap<>();
         this.categorySubcategories = categorySubcategories != null ? categorySubcategories : new LinkedHashMap<>();
+        this.knownTags = knownTags != null ? knownTags : new ArrayList<>();
         this.topTasks = topTasks;
         this.activeTasks = activeTasks;
     }
@@ -165,6 +195,17 @@ public class WidgetSnapshotData {
                 }
             }
 
+            List<String> tags = new ArrayList<>();
+            JSONArray tagArr = obj.optJSONArray("knownTags");
+            if (tagArr != null) {
+                for (int i = 0; i < tagArr.length(); i++) {
+                    String tg = tagArr.optString(i, "").trim().toLowerCase(java.util.Locale.ROOT);
+                    if (!tg.isEmpty() && !tags.contains(tg)) {
+                        tags.add(tg);
+                    }
+                }
+            }
+
             List<WidgetTaskRow> top = parseRows(obj.optJSONArray("topTasks"), catColors);
             List<WidgetTaskRow> active = parseRows(obj.optJSONArray("activeTasks"), catColors);
             if (active.isEmpty() && !top.isEmpty()) {
@@ -180,6 +221,7 @@ public class WidgetSnapshotData {
                 cats,
                 catColors,
                 catSubs,
+                tags,
                 top,
                 active
             );

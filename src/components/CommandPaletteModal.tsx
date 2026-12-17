@@ -28,6 +28,7 @@ interface CommandPaletteModalProps {
   onClose: () => void;
   tasks: TaskItem[];
   categories: CategoryGroup[];
+  managedTags?: string[];
   trashedCount: number;
   theme: ThemeMode;
   isCalendarConnected: boolean;
@@ -36,6 +37,7 @@ interface CommandPaletteModalProps {
   onOpenQuickAdd: () => void;
   onOpenDigest: () => void;
   onOpenHashtagProgress: () => void;
+  onOpenHashtagManager?: () => void;
   onOpenTrash: () => void;
   onToggleTheme: () => void;
   onRunCalendarSync: () => void;
@@ -60,6 +62,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onClose,
   tasks,
   categories,
+  managedTags = [],
   trashedCount,
   theme,
   isCalendarConnected,
@@ -68,6 +71,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onOpenQuickAdd,
   onOpenDigest,
   onOpenHashtagProgress,
+  onOpenHashtagManager,
   onOpenTrash,
   onToggleTheme,
   onRunCalendarSync,
@@ -135,6 +139,21 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           onOpenHashtagProgress();
         },
       },
+      ...(onOpenHashtagManager
+        ? [
+            {
+              id: 'cmd_hashtag_manager',
+              label: 'Kelola #Hashtag',
+              sublabel: 'Tambah, ubah nama, atau hapus hashtag',
+              icon: <Hash className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
+              keywords: 'kelola manage hashtag tag edit tambah hapus',
+              onExecute: () => {
+                onClose();
+                onOpenHashtagManager();
+              },
+            },
+          ]
+        : []),
       {
         id: 'cmd_trash',
         label: `Tempat Sampah (${trashedCount})`,
@@ -254,7 +273,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     );
   }, [commands, q]);
 
-  const knownTags = useMemo(() => collectKnownTags(tasks, categories), [tasks, categories]);
+  const knownTags = useMemo(
+    () => collectKnownTags(tasks, categories, managedTags),
+    [tasks, categories, managedTags]
+  );
 
   const matchedTags = useMemo(() => {
     if (!q) return [];

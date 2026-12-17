@@ -10,6 +10,7 @@
 7. Completed history, archived history, trashed tasks, and activity logs are immutable/append-only or deletable by owner (restore/unarchive/purge) and cannot be modified in place after creation.
 8. Task hashtags (`tags`) are bounded to at most 20 string entries, `quickAddPresets` to at most 40 entries, and reminder-only schedules (`hasReminder`, `reminderDate`, `reminderTime`) obey the same length and key allowlists as deadlines.
 9. Cross-device notification center sync fields on `/users/{userId}` (`syncedNotifications` max 40 maps, `notificationsClearedAt` max 40 chars, `syncedSentNotifKeys` max 100 strings) are strictly bounded and updatable only by the verified owner via a dedicated action branch.
+10. Registered workspace hashtags (`managedTags`) on `/users/{userId}` are strictly bounded to at most 100 string entries and modifiable only by the verified owner.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unauthenticated Write**: Create `/users/u1/tasks/t1` with `request.auth == null` -> `PERMISSION_DENIED`.

@@ -514,6 +514,25 @@ public final class QuickTaskParser {
             out.explicitSchedule = "deadline";
         }
 
+        // 7B. Bare hashtag matching against registered hashtags (attach tag WITHOUT stripping word from title)
+        if (snapshot != null && snapshot.knownTags != null && !snapshot.knownTags.isEmpty()) {
+            List<String> sortedTags = new ArrayList<>(snapshot.knownTags);
+            Collections.sort(sortedTags, new Comparator<String>() {
+                @Override
+                public int compare(String a, String b) {
+                    return Integer.compare(b != null ? b.length() : 0, a != null ? a.length() : 0);
+                }
+            });
+            for (String tg : sortedTags) {
+                String cleanTag = normalizeTag(tg);
+                if (cleanTag.isEmpty() || out.tags.contains(cleanTag)) continue;
+                Matcher bareTagMatcher = buildPhrasePattern(cleanTag).matcher(working);
+                if (bareTagMatcher.find()) {
+                    out.tags.add(cleanTag);
+                }
+            }
+        }
+
         String cleanTitle = working.replaceAll("\\s+", " ").trim();
         String baseTitle = cleanTitle.isEmpty() ? rawInput.trim() : cleanTitle;
         out.title = smartTitleCase(baseTitle);

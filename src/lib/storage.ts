@@ -8,6 +8,7 @@ import {
   MAX_CATEGORIES,
   MAX_CATEGORY_LEN,
   MAX_DESC_LEN,
+  MAX_MANAGED_TAGS,
   MAX_NOTIF_TEMPLATES,
   MAX_QUICK_CAT_FILTERS,
   MAX_QUICK_PRESETS,
@@ -37,6 +38,7 @@ import {
 import {
   isValidDateStr,
   isValidTimeStr,
+  normalizeTag,
   sanitizeId,
   sanitizeTagList,
   toDateStr,
@@ -390,6 +392,15 @@ export function sanitizeWorkspaceSettings(
     fcmDeviceId: typeof s.fcmDeviceId === 'string' ? s.fcmDeviceId.slice(0, 128) : '',
     lastSyncAt: typeof s.lastSyncAt === 'string' ? s.lastSyncAt.slice(0, 40) : null,
     categories: safeCategories,
+    managedTags: Array.isArray(s.managedTags)
+      ? Array.from(
+          new Set(
+            s.managedTags
+              .map((tg) => normalizeTag(String(tg || '')))
+              .filter(Boolean)
+          )
+        ).slice(0, MAX_MANAGED_TAGS)
+      : defSettings.managedTags || [],
     notificationTemplates: safeNotifs,
     taskTemplates: safeTaskTemplates,
     quickAddPresets: safeQuickPresets,
@@ -656,6 +667,7 @@ export function createDefaultSettings(): WorkspaceSettings {
     fcmDeviceId: '',
     lastSyncAt: null,
     categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
+    managedTags: [],
     notificationTemplates: JSON.parse(JSON.stringify(DEFAULT_NOTIF_TEMPLATES)),
     taskTemplates: JSON.parse(JSON.stringify(DEFAULT_TASK_TEMPLATES)),
     quickAddPresets: JSON.parse(JSON.stringify(DEFAULT_QUICK_PRESETS)),
