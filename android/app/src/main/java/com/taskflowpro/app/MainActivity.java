@@ -58,6 +58,11 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         }
 
         @JavascriptInterface
+        public String consumePendingWidgetCompletions() {
+            return WidgetPrefs.consumePendingWidgetCompletionsJson(appContext);
+        }
+
+        @JavascriptInterface
         public void saveCloudAuthSession(String json) {
             WidgetPrefs.saveCloudAuthJson(appContext, json);
         }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -42,6 +42,133 @@ import {
 import { QuickAddBar, type QuickAddSubmitPayload } from './QuickAddBar';
 
 export type MyDayFocusScope = 'all' | 'today' | 'active' | 'overdue' | 'upcoming' | 'completed';
+
+interface SwipeableFocusRowProps {
+  compact?: boolean;
+  onSwipeRight: () => void;
+  onSwipeLeft?: () => void;
+  children: React.ReactNode;
+}
+
+const SwipeableFocusRow: React.FC<SwipeableFocusRowProps> = ({
+  compact = false,
+  onSwipeRight,
+  onSwipeLeft,
+  children,
+}) => {
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const touchRef = useRef<{ x: number; y: number; lock: 'h' | 'v' | null } | null>(null);
+  const hapticFiredRef = useRef<'left' | 'right' | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('input, textarea, select, [data-no-swipe="true"]')) return;
+    const t = e.touches[0];
+    // Reserve far-left edge for navigation drawer gesture
+    if (t.clientX <= 36) return;
+    hapticFiredRef.current = null;
+    touchRef.current = { x: t.clientX, y: t.clientY, lock: null };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!touchRef.current || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchRef.current.x;
+    const dy = t.clientY - touchRef.current.y;
+
+    if (!touchRef.current.lock) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+        touchRef.current.lock = 'v';
+        return;
+      }
+      if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+        touchRef.current.lock = 'h';
+      } else {
+        return;
+      }
+    }
+
+    if (touchRef.current.lock === 'h') {
+      const maxLeft = onSwipeLeft ? -105 : 0;
+      const clamped = Math.max(maxLeft, Math.min(105, dx));
+      if (clamped >= 72 && hapticFiredRef.current !== 'right') {
+        hapticFiredRef.current = 'right';
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(12);
+        }
+      } else if (clamped <= -72 && onSwipeLeft && hapticFiredRef.current !== 'left') {
+        hapticFiredRef.current = 'left';
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(12);
+        }
+      } else if (Math.abs(clamped) < 64) {
+        hapticFiredRef.current = null;
+      }
+      setSwipeOffset(clamped);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (touchRef.current?.lock === 'h') {
+      if (swipeOffset >= 72) {
+        onSwipeRight();
+      } else if (swipeOffset <= -72 && onSwipeLeft) {
+        onSwipeLeft();
+      }
+    }
+    touchRef.current = null;
+    hapticFiredRef.current = null;
+    setSwipeOffset(0);
+  };
+
+  const locked = Math.abs(swipeOffset) >= 72;
+  const radiusClass = compact ? 'rounded-lg' : 'rounded-xl';
+
+  return (
+    <div className={`relative overflow-hidden ${radiusClass}`}>
+      {Math.abs(swipeOffset) > 12 && (
+        <div
+          className={`absolute inset-0 flex items-center justify-between px-3.5 text-xs font-bold text-white ${radiusClass} pointer-events-none transition-colors ${
+            swipeOffset > 0
+              ? locked
+                ? 'bg-emerald-600'
+                : 'bg-emerald-600/80'
+              : locked
+              ? 'bg-indigo-600'
+              : 'bg-indigo-600/80'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Check className={`w-4 h-4 transition-transform ${locked && swipeOffset > 0 ? 'scale-125' : ''}`} />
+            {locked && swipeOffset > 0 ? 'Lepas: Selesai ✓' : 'Geser: Selesai'}
+          </span>
+          {onSwipeLeft && (
+            <span className="inline-flex items-center gap-1.5">
+              {locked && swipeOffset < 0 ? 'Lepas: Besok →' : 'Geser: Besok'}
+              <CalendarArrowUp
+                className={`w-4 h-4 transition-transform ${locked && swipeOffset < 0 ? 'scale-125' : ''}`}
+              />
+            </span>
+          )}
+        </div>
+      )}
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        style={
+          swipeOffset !== 0
+            ? { transform: `translateX(${swipeOffset}px)`, transition: 'none' }
+            : { transform: 'translateX(0)', transition: 'transform 180ms ease-out' }
+        }
+      >
+        {children}
+      </div>
+    </div>
+  );
+};
 
 interface MyDayViewProps {
   tasks: TaskItem[];
@@ -197,9 +324,14 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
 
     if (isCompact) {
       return (
-        <div
+        <SwipeableFocusRow
           key={`${badge || 'row'}_${task.id}`}
-          className={`rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 transition-colors ${
+          compact
+          onSwipeRight={() => onToggleComplete(task.id)}
+          onSwipeLeft={badge !== 'inbox' ? () => onMoveToTomorrow(task.id) : undefined}
+        >
+          <div
+            className={`rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 transition-colors ${
             isTaskOverdue
               ? 'border-rose-200 dark:border-rose-900/70 bg-rose-50/60 dark:bg-rose-950/20'
               : badge === 'inbox'
@@ -335,13 +467,18 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
             )}
           </div>
         </div>
+        </SwipeableFocusRow>
       );
     }
 
     return (
-      <div
+      <SwipeableFocusRow
         key={`${badge || 'row'}_${task.id}`}
-        className={`rounded-xl border p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 transition-colors ${
+        onSwipeRight={() => onToggleComplete(task.id)}
+        onSwipeLeft={badge !== 'inbox' ? () => onMoveToTomorrow(task.id) : undefined}
+      >
+        <div
+          className={`rounded-xl border p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 transition-colors ${
           isTaskOverdue
             ? 'border-rose-200 dark:border-rose-900/70 bg-rose-50/60 dark:bg-rose-950/20'
             : badge === 'inbox'
@@ -472,6 +609,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
           )}
         </div>
       </div>
+      </SwipeableFocusRow>
     );
   };
 

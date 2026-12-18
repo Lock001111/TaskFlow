@@ -1,21 +1,31 @@
 package com.taskflowpro.app.widget;
 
+import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.view.View;
 import android.widget.RemoteViews;
+import android.widget.Toast;
 import com.taskflowpro.app.R;
 import java.util.List;
 
 public class TaskCompactWidgetProvider extends AppWidgetProvider {
+    public static final String ACTION_REFRESH_WIDGET = "com.taskflowpro.app.widget.ACTION_COMPACT_REFRESH_WIDGET";
+    public static final String ACTION_COMPACT_COMPLETE = "com.taskflowpro.app.widget.ACTION_COMPACT_COMPLETE";
 
     private static final int[] ROW_IDS = {
         R.id.widget_compact_row_1,
         R.id.widget_compact_row_2,
         R.id.widget_compact_row_3,
+    };
+    private static final int[] CHECK_IDS = {
+        R.id.widget_compact_check_1,
+        R.id.widget_compact_check_2,
+        R.id.widget_compact_check_3,
     };
     private static final int[] DOT_IDS = {
         R.id.widget_compact_dot_1,
@@ -32,6 +42,23 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
         R.id.widget_compact_meta_2,
         R.id.widget_compact_meta_3,
     };
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        if (context == null || intent == null) return;
+        String action = intent.getAction();
+        if (ACTION_REFRESH_WIDGET.equals(action)) {
+            WidgetCloudSyncHelper.syncAndPullAsync(context, true, true);
+        } else if (ACTION_COMPACT_COMPLETE.equals(action)) {
+            String taskId = intent.getStringExtra(TaskWidgetService.EXTRA_TASK_ID);
+            if (taskId != null && !taskId.trim().isEmpty()) {
+                WidgetPrefs.completeTaskLocally(context, taskId);
+                Toast.makeText(context, "Tugas selesai", Toast.LENGTH_SHORT).show();
+                WidgetCloudSyncHelper.syncAndPullAsync(context, false, false);
+            }
+        }
+    }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
@@ -75,6 +102,17 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
         views.setTextColor(R.id.widget_compact_badge, Color.parseColor(isDark ? "#94A3B8" : "#64748B"));
 
         views.setInt(
+            R.id.widget_compact_btn_refresh,
+            "setBackgroundResource",
+            isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
+        );
+        views.setInt(
+            R.id.widget_compact_btn_refresh,
+            "setColorFilter",
+            Color.parseColor(isDark ? "#CBD5E1" : "#475569")
+        );
+
+        views.setInt(
             R.id.widget_compact_btn_config,
             "setBackgroundResource",
             isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
@@ -94,6 +132,19 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
                 "taskflowpro://open?view=" + targetView
             )
         );
+
+        Intent refreshIntent = new Intent(context, TaskCompactWidgetProvider.class);
+        refreshIntent.setAction(ACTION_REFRESH_WIDGET);
+        refreshIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        refreshIntent.setData(Uri.parse("taskflowwidget://refresh/compact/" + appWidgetId));
+        PendingIntent refreshPending = PendingIntent.getBroadcast(
+            context,
+            45000 + appWidgetId,
+            refreshIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        views.setOnClickPendingIntent(R.id.widget_compact_btn_refresh, refreshPending);
+
         views.setOnClickPendingIntent(
             R.id.widget_compact_btn_config,
             WidgetPrefs.createConfigPendingIntent(context, appWidgetId)
@@ -121,6 +172,11 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
                     "setBackgroundResource",
                     isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
                 );
+                views.setInt(
+                    CHECK_IDS[i],
+                    "setColorFilter",
+                    Color.parseColor(isDark ? "#818CF8" : "#4F46E5")
+                );
                 views.setImageViewResource(DOT_IDS[i], R.drawable.widget_dot_color);
                 views.setInt(
                     DOT_IDS[i],
@@ -146,6 +202,20 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
                         "taskflowpro://open?view=tasks&taskId=" + Uri.encode(row.id) + "&fromWidget=1"
                     )
                 );
+
+                Intent checkIntent = new Intent(context, TaskCompactWidgetProvider.class);
+                checkIntent.setAction(ACTION_COMPACT_COMPLETE);
+                checkIntent.putExtra(TaskWidgetService.EXTRA_TASK_ID, row.id);
+                checkIntent.setData(
+                    Uri.parse("taskflowwidget://compactcomplete/" + appWidgetId + "/" + i + "/" + Uri.encode(row.id))
+                );
+                PendingIntent checkPending = PendingIntent.getBroadcast(
+                    context,
+                    65000 + (appWidgetId * 10) + i,
+                    checkIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                );
+                views.setOnClickPendingIntent(CHECK_IDS[i], checkPending);
             } else {
                 views.setViewVisibility(ROW_IDS[i], View.GONE);
             }

@@ -9,7 +9,7 @@
 6. List queries enforce `resource.data.ownerId == request.auth.uid` without `get()`/`exists()` inside `allow list`.
 7. Completed history, archived history, trashed tasks, and activity logs are immutable/append-only or deletable by owner (restore/unarchive/purge) and cannot be modified in place after creation.
 8. Task hashtags (`tags`) are bounded to at most 20 string entries, `quickAddPresets` to at most 40 entries, and reminder-only schedules (`hasReminder`, `reminderDate`, `reminderTime`) obey the same length and key allowlists as deadlines.
-9. Cross-device notification center sync fields on `/users/{userId}` (`syncedNotifications` max 40 maps, `notificationsClearedAt` max 40 chars, `syncedSentNotifKeys` max 100 strings) are strictly bounded and updatable only by the verified owner via a dedicated action branch.
+9. Cross-device notification center sync fields on `/users/{userId}` (`syncedNotifications` max 40 maps, `notificationsClearedAt` max 40 chars, `syncedSentNotifKeys` max 100 strings, `activeSnoozes` max 40 maps) are strictly bounded and updatable only by the verified owner via a dedicated action branch.
 10. Registered workspace hashtags (`managedTags`) on `/users/{userId}` are strictly bounded to at most 100 string entries and modifiable only by the verified owner.
 11. Per-task (`snoozeMinutes`), per-category (`categories[].snoozeMinutes`), and per-subcategory (`categories[].subcategorySnoozeMinutes`) snooze durations are strictly bounded (`1..10080` minutes), quick-add default time settings (`quickAddDefaultTimeMode` enum, `quickAddDefaultTimeFixed` max 10 chars, `quickAddDefaultTimeOffsetMinutes` `1..1440`) and collapsible view booleans (`tasksCollapse*`) are validated on `/users/{userId}`.
 

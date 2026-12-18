@@ -79,6 +79,13 @@ export interface NativePendingWidgetTask {
   syncedToCloud?: boolean;
 }
 
+export interface NativePendingWidgetCompletion {
+  id: string;
+  completedAt: string;
+  syncedToCloud?: boolean;
+  regeneratedInCloud?: boolean;
+}
+
 const WIDGET_SNAPSHOT_KEY = 'TaskFlowPro_WidgetSnapshot_v1';
 const QUICK_QUEUE_KEY = 'TaskFlowPro_NativeQuickQueue_v1';
 
@@ -86,6 +93,7 @@ interface CapacitorLikeWindow extends Window {
   AndroidBridge?: {
     updateWidgetSnapshot?: (json: string) => void;
     consumePendingWidgetTasks?: () => string;
+    consumePendingWidgetCompletions?: () => string;
     saveCloudAuthSession?: (json: string) => void;
   };
   __TASKFLOW_PENDING_ANDROID_SHARE__?: string[];
@@ -447,6 +455,36 @@ export function consumePendingNativeWidgetTasks(): NativePendingWidgetTask[] {
         rawText: typeof obj.rawText === 'string' ? obj.rawText : title,
         createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
         syncedToCloud: Boolean(obj.syncedToCloud),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function consumePendingNativeWidgetCompletions(): NativePendingWidgetCompletion[] {
+  if (typeof window === 'undefined') return [];
+  const w = window as CapacitorLikeWindow;
+  try {
+    const raw = w.AndroidBridge?.consumePendingWidgetCompletions?.();
+    if (!raw || !raw.trim() || raw.trim() === '[]') return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: NativePendingWidgetCompletion[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Partial<NativePendingWidgetCompletion>;
+      const id = typeof obj.id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(obj.id.trim()) ? obj.id.trim() : '';
+      if (!id) continue;
+      out.push({
+        id,
+        completedAt:
+          typeof obj.completedAt === 'string' && obj.completedAt.trim()
+            ? obj.completedAt.trim()
+            : new Date().toISOString(),
+        syncedToCloud: Boolean(obj.syncedToCloud),
+        regeneratedInCloud: Boolean(obj.regeneratedInCloud),
       });
     }
     return out;

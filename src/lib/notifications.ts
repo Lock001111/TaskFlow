@@ -4,7 +4,13 @@ import {
   type LocalNotificationSchema,
 } from '@capacitor/local-notifications';
 import { getMessaging, getToken, isSupported as isMessagingSupported, onMessage } from 'firebase/messaging';
-import type { CategoryGroup, InAppNotification, NotificationTemplate, TaskItem } from '../types/taskflow';
+import type {
+  ActiveSnoozeItem,
+  CategoryGroup,
+  InAppNotification,
+  NotificationTemplate,
+  TaskItem,
+} from '../types/taskflow';
 import { app } from './firebase';
 import {
   formatDisplayDate,
@@ -475,6 +481,130 @@ export async function syncNativeScheduledNotifications(params: {
   }
 }
 
+let lastSnoozeScheduledSignature = '';
+
+function buildNativeSnoozeSchema(item: ActiveSnoozeItem): LocalNotificationSchema | null {
+  const wakeMs = Date.parse(item.wakeAt);
+  if (Number.isNaN(wakeMs) || wakeMs <= Date.now() + 500) return null;
+  const cleanTitle = item.title.replace(/^Tunda\s+[^:]+:\s*/i, '').trim() || item.title;
+  const wakeTitle = `Tunda ${formatSnoozeLabel(item.minutes)}: ${cleanTitle}`;
+  const isRem = item.kind === 'reminder';
+  return {
+    id: hashTagToNotificationId(`snooze__${item.taskId}`),
+    title: wakeTitle,
+    body: item.body || 'Waktunya menindaklanjuti tugas ini.',
+    channelId: isRem
+      ? REMINDER_CHANNEL_ID
+      : item.urgent
+      ? DEADLINE_URGENT_CHANNEL_ID
+      : DEADLINE_CHANNEL_ID,
+    actionTypeId: getActionTypeIdForSnooze(item.kind, item.minutes),
+    sound: isRem ? 'sound_reminder.wav' : 'sound_deadline.wav',
+    smallIcon: 'ic_stat_taskflow',
+    iconColor: isRem ? '#0d9488' : '#4f46e5',
+    schedule: { at: new Date(wakeMs), allowWhileIdle: true },
+    extra: {
+      taskId: item.taskId,
+      tag: `snooze_wake_${item.id}`,
+      snoozeId: item.id,
+      title: wakeTitle,
+      body: item.body || '',
+      urgent: Boolean(item.urgent),
+      kind: item.kind,
+      snoozeMinutes: item.minutes,
+      source: 'taskflow-snooze',
+    },
+  };
+}
+
+export async function scheduleNativeSnoozeAlarm(item: ActiveSnoozeItem): Promise<void> {
+  if (!isCapacitorNativeRuntime()) return;
+  try {
+    await initNativeNotificationChannelsAndActions(
+      item.kind === 'deadline' ? item.minutes : 15,
+      item.kind === 'reminder' ? item.minutes : 60,
+      [{ kind: item.kind, minutes: item.minutes }]
+    );
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') return;
+    const schema = buildNativeSnoozeSchema(item);
+    if (!schema) return;
+    lastSnoozeScheduledSignature = '';
+    await scheduleNativeNotificationsWithFallback([schema]);
+  } catch {
+    // Ignore native snooze alarm error
+  }
+}
+
+export async function cancelNativeSnoozeAlarm(taskId: string): Promise<void> {
+  if (!isCapacitorNativeRuntime() || !taskId) return;
+  try {
+    lastSnoozeScheduledSignature = '';
+    await LocalNotifications.cancel({
+      notifications: [{ id: hashTagToNotificationId(`snooze__${taskId}`) }],
+    });
+  } catch {
+    // Ignore cancel errors
+  }
+}
+
+export async function syncNativeActiveSnoozes(
+  snoozes: ActiveSnoozeItem[],
+  pushEnabled: boolean
+): Promise<void> {
+  if (!isCapacitorNativeRuntime()) return;
+  try {
+    const pendingRes = await LocalNotifications.getPending();
+    const pendingList = pendingRes.notifications || [];
+
+    if (!pushEnabled) {
+      lastSnoozeScheduledSignature = 'disabled';
+      const toCancel = pendingList
+        .filter((n) => (n.extra as { source?: string } | undefined)?.source === 'taskflow-snooze')
+        .map((n) => ({ id: n.id }));
+      if (toCancel.length > 0) {
+        await LocalNotifications.cancel({ notifications: toCancel });
+      }
+      return;
+    }
+
+    const perm = await LocalNotifications.checkPermissions();
+    if (perm.display !== 'granted') return;
+
+    const specs = snoozes.map((s) => ({ kind: s.kind, minutes: s.minutes }));
+    await initNativeNotificationChannelsAndActions(15, 60, specs);
+
+    const schemas = snoozes
+      .map(buildNativeSnoozeSchema)
+      .filter((s): s is LocalNotificationSchema => s !== null);
+    const desiredIds = new Set(schemas.map((s) => s.id));
+
+    const staleCancel = pendingList
+      .filter(
+        (n) =>
+          (n.extra as { source?: string } | undefined)?.source === 'taskflow-snooze' &&
+          !desiredIds.has(n.id)
+      )
+      .map((n) => ({ id: n.id }));
+
+    const nextSig = schemas
+      .map((s) => `${s.id}:${s.schedule?.at?.getTime() || 0}:${s.title}:${s.actionTypeId}`)
+      .join(';');
+
+    if (staleCancel.length > 0) {
+      await LocalNotifications.cancel({ notifications: staleCancel });
+    }
+    if (nextSig !== lastSnoozeScheduledSignature || staleCancel.length > 0) {
+      lastSnoozeScheduledSignature = nextSig;
+      if (schemas.length > 0) {
+        await scheduleNativeNotificationsWithFallback(schemas);
+      }
+    }
+  } catch {
+    // Ignore native snooze sync errors
+  }
+}
+
 export async function subscribeNativeNotificationEvents(callbacks: {
   onAction: (
     actionId: string,
@@ -490,7 +620,8 @@ export async function subscribeNativeNotificationEvents(callbacks: {
     body: string,
     taskId?: string,
     urgent?: boolean,
-    kind?: 'deadline' | 'reminder'
+    kind?: 'deadline' | 'reminder',
+    snoozeId?: string
   ) => void;
 }): Promise<() => Promise<void>> {
   if (!isCapacitorNativeRuntime()) {
@@ -529,6 +660,7 @@ export async function subscribeNativeNotificationEvents(callbacks: {
         taskId?: string;
         urgent?: boolean;
         kind?: 'deadline' | 'reminder';
+        snoozeId?: string;
       };
       if (extra.tag) {
         callbacks.onReceived(
@@ -537,7 +669,8 @@ export async function subscribeNativeNotificationEvents(callbacks: {
           notif.body || '',
           extra.taskId,
           Boolean(extra.urgent),
-          extra.kind === 'reminder' ? 'reminder' : 'deadline'
+          extra.kind === 'reminder' ? 'reminder' : 'deadline',
+          typeof extra.snoozeId === 'string' ? extra.snoozeId : undefined
         );
       }
     });

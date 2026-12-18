@@ -15,6 +15,7 @@ import {
   MAX_SUBTASKS,
   MAX_TASK_TEMPLATES,
   MAX_TITLE_LEN,
+  type ActiveSnoozeItem,
   type ActivityLogItem,
   type CategoryGroup,
   type CompletedHistoryItem,
@@ -678,6 +679,8 @@ export function sanitizeImportedPayload(
     });
   }
 
+  const activeSnoozes = sanitizeActiveSnoozes(src.activeSnoozes);
+
   const settings = sanitizeWorkspaceSettings(
     src.settings && typeof src.settings === 'object'
       ? (src.settings as Partial<WorkspaceSettings>)
@@ -696,8 +699,45 @@ export function sanitizeImportedPayload(
     deletedIds,
     sentNotifications,
     inAppNotifications,
+    activeSnoozes,
     settings,
   };
+}
+
+export function sanitizeActiveSnoozes(raw: unknown): ActiveSnoozeItem[] {
+  if (!Array.isArray(raw)) return [];
+  const nowIso = new Date().toISOString();
+  const byTask = new Map<string, ActiveSnoozeItem>();
+  for (const item of raw.slice(0, 60)) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const taskId = typeof o.taskId === 'string' && o.taskId.trim() ? o.taskId.trim().slice(0, 128) : '';
+    if (!taskId) continue;
+    const wakeAt = typeof o.wakeAt === 'string' && !Number.isNaN(Date.parse(o.wakeAt)) ? o.wakeAt.slice(0, 40) : '';
+    if (!wakeAt) continue;
+    const snoozedAt =
+      typeof o.snoozedAt === 'string' && !Number.isNaN(Date.parse(o.snoozedAt))
+        ? o.snoozedAt.slice(0, 40)
+        : nowIso;
+    const entry: ActiveSnoozeItem = {
+      id: sanitizeId(o.id, 'snz'),
+      taskId,
+      title: String(o.title || 'Pengingat Tugas').slice(0, 200),
+      body: String(o.body || '').slice(0, 400),
+      urgent: Boolean(o.urgent),
+      kind: o.kind === 'reminder' ? 'reminder' : 'deadline',
+      minutes: Math.max(1, Math.min(10080, Math.round(Number(o.minutes) || 15))),
+      snoozedAt,
+      wakeAt,
+    };
+    const prev = byTask.get(taskId);
+    if (!prev || entry.wakeAt >= prev.wakeAt) {
+      byTask.set(taskId, entry);
+    }
+  }
+  return Array.from(byTask.values())
+    .sort((a, b) => a.wakeAt.localeCompare(b.wakeAt))
+    .slice(0, 40);
 }
 
 export function createDefaultSettings(): WorkspaceSettings {
@@ -772,6 +812,7 @@ export function createCleanGuestPayload(preserveTheme?: 'light' | 'dark'): Persi
     deletedIds: {},
     sentNotifications: {},
     inAppNotifications: [],
+    activeSnoozes: [],
     notificationsClearedAt: null,
     settings: def,
   };
@@ -832,6 +873,7 @@ export function createInitialSeedPayload(): PersistedAppPayload {
     deletedIds: {},
     sentNotifications: {},
     inAppNotifications: [],
+    activeSnoozes: [],
     notificationsClearedAt: null,
     settings: createDefaultSettings(),
   };
@@ -883,6 +925,7 @@ export async function loadLocalState(): Promise<{
     saved.archivedHistory = Array.isArray(saved.archivedHistory) ? saved.archivedHistory : [];
     saved.notificationsClearedAt =
       typeof saved.notificationsClearedAt === 'string' ? saved.notificationsClearedAt.slice(0, 40) : null;
+    saved.activeSnoozes = sanitizeActiveSnoozes(saved.activeSnoozes);
     saved.settings = sanitizeWorkspaceSettings(saved.settings, defSettings);
   }
 

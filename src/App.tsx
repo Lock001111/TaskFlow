@@ -61,6 +61,7 @@ import {
   MAX_MANAGED_TAGS,
   MAX_NOTIF_TEMPLATES,
   MAX_TASK_TEMPLATES,
+  type ActiveSnoozeItem,
   type ActivityLogItem,
   type AppView,
   type CompletedHistoryItem,
@@ -128,6 +129,7 @@ import {
   type TwoWaySyncPlan,
 } from './lib/googleCalendar';
 import {
+  cancelNativeSnoozeAlarm,
   checkNativeNotificationPermission,
   dispatchSystemPushNotification,
   evaluateDueAndUrgentNotifications,
@@ -136,8 +138,10 @@ import {
   refreshNativeNotificationActionTypes,
   registerBackgroundPushAndFcm,
   requestPushNotificationPermission,
+  scheduleNativeSnoozeAlarm,
   subscribeForegroundFcm,
   subscribeNativeNotificationEvents,
+  syncNativeActiveSnoozes,
   syncNativeScheduledNotifications,
 } from './lib/notifications';
 import {
@@ -152,6 +156,7 @@ import {
   loadLocalState,
   MAX_INTERNAL_BACKUPS,
   purgeExpiredTrashedTasks,
+  sanitizeActiveSnoozes,
   sanitizeImportedPayload,
   saveBackupDirHandle,
   saveLocalBackups,
@@ -161,10 +166,12 @@ import { parseQuickTaskInput } from './lib/quickParse';
 import {
   clearNativeBridgeData,
   consumePendingNativeQuickAdds,
+  consumePendingNativeWidgetCompletions,
   consumePendingNativeWidgetTasks,
   publishWidgetFocusSnapshot,
   registerNativeBridgeGlobals,
   saveNativeCloudAuthSession,
+  type NativePendingWidgetCompletion,
 } from './lib/nativeBridge';
 import {
   addDays,
@@ -282,6 +289,16 @@ export default function App() {
   const [deletedIds, setDeletedIds] = useState<Record<string, string>>({});
   const [sentNotifications, setSentNotifications] = useState<Record<string, string>>({});
   const [inAppNotifications, setInAppNotifications] = useState<InAppNotification[]>([]);
+  const [activeSnoozes, setActiveSnoozes] = useState<ActiveSnoozeItem[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem('TaskFlowPro_ActiveSnoozes_v1');
+      if (!raw) return [];
+      return sanitizeActiveSnoozes(JSON.parse(raw));
+    } catch {
+      return [];
+    }
+  });
   const [notificationsClearedAt, setNotificationsClearedAt] = useState<string | null>(null);
   const [settings, setSettings] = useState<WorkspaceSettings>(createDefaultSettings);
   const [internalBackups, setInternalBackups] = useState<InternalBackupEntry[]>([]);
@@ -428,7 +445,17 @@ export default function App() {
   const autoArchivedOnceRef = useRef(false);
   const autoUpdateCheckedRef = useRef(false);
   const initBackupTriggeredRef = useRef(false);
-  const snoozeTimersRef = useRef<number[]>([]);
+  const activeSnoozesRef = useRef<ActiveSnoozeItem[]>(activeSnoozes);
+  activeSnoozesRef.current = activeSnoozes;
+  const lastSnoozeEditAtRef = useRef<number>(0);
+  const evaluateDueSnoozesRef = useRef<() => void>(() => {});
+  const pendingWidgetCompletionsRef = useRef<NativePendingWidgetCompletion[]>([]);
+  const tasksRef = useRef<TaskItem[]>(tasks);
+  tasksRef.current = tasks;
+  const trashedTasksRef = useRef<TrashedTaskItem[]>(trashedTasks);
+  trashedTasksRef.current = trashedTasks;
+  const completedHistoryRef = useRef<CompletedHistoryItem[]>(completedHistory);
+  completedHistoryRef.current = completedHistory;
   const lastCloudErrorToastRef = useRef<number>(0);
   const runUrgentCheckRef = useRef<() => Promise<void>>(async () => {});
   const sentNotificationsRef = useRef<Record<string, string>>(sentNotifications);
@@ -506,16 +533,14 @@ export default function App() {
     []
   );
 
-  const clearAllSnoozeTimers = useCallback(() => {
-    snoozeTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
-    snoozeTimersRef.current = [];
+  const persistActiveSnoozesLocal = useCallback((list: ActiveSnoozeItem[]) => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem('TaskFlowPro_ActiveSnoozes_v1', JSON.stringify(list));
+    } catch {
+      // Ignore storage errors
+    }
   }, []);
-
-  useEffect(() => {
-    return () => {
-      clearAllSnoozeTimers();
-    };
-  }, [clearAllSnoozeTimers]);
 
   const trackCloudWrite = useCallback(
     (promise: Promise<unknown>, context = 'Sinkronisasi Cloud') => {
@@ -549,6 +574,7 @@ export default function App() {
       deletedIds,
       sentNotifications,
       inAppNotifications: inAppNotifications.slice(0, 80),
+      activeSnoozes: activeSnoozes.slice(0, 40),
       notificationsClearedAt,
       settings,
       ...overrides,
@@ -563,6 +589,7 @@ export default function App() {
       deletedIds,
       sentNotifications,
       inAppNotifications,
+      activeSnoozes,
       notificationsClearedAt,
       settings,
     ]
@@ -572,7 +599,8 @@ export default function App() {
     (
       nextNotifs: InAppNotification[],
       nextClearedAt: string | null = notificationsClearedAtRef.current,
-      nextSentMap: Record<string, string> = sentNotificationsRef.current
+      nextSentMap: Record<string, string> = sentNotificationsRef.current,
+      nextActiveSnoozes: ActiveSnoozeItem[] = activeSnoozesRef.current
     ) => {
       if (!user) return;
       const cloudSafeNotifs = nextNotifs
@@ -584,7 +612,8 @@ export default function App() {
           settingsRef.current,
           cloudSafeNotifs,
           nextClearedAt,
-          nextSentMap
+          nextSentMap,
+          nextActiveSnoozes
         ),
         'Sinkronisasi pusat notifikasi'
       );
@@ -636,6 +665,26 @@ export default function App() {
         })
       );
       setNotificationsClearedAt(payload.notificationsClearedAt ?? null);
+      let lsSnoozes: ActiveSnoozeItem[] = [];
+      try {
+        const rawSnz = window.localStorage.getItem('TaskFlowPro_ActiveSnoozes_v1');
+        if (rawSnz) lsSnoozes = sanitizeActiveSnoozes(JSON.parse(rawSnz));
+      } catch {
+        // Ignore storage errors
+      }
+      const snoozeByTask = new Map<string, ActiveSnoozeItem>();
+      for (const s of [...(payload.activeSnoozes || []), ...lsSnoozes]) {
+        const existing = snoozeByTask.get(s.taskId);
+        if (!existing || s.wakeAt > existing.wakeAt) {
+          snoozeByTask.set(s.taskId, s);
+        }
+      }
+      const mergedSnoozes = Array.from(snoozeByTask.values())
+        .sort((a, b) => a.wakeAt.localeCompare(b.wakeAt))
+        .slice(0, 40);
+      activeSnoozesRef.current = mergedSnoozes;
+      setActiveSnoozes(mergedSnoozes);
+      persistActiveSnoozesLocal(mergedSnoozes);
       let mergedSettings = payload.settings;
       try {
         const rawCollapse = window.localStorage.getItem('TaskFlowPro_TasksCollapse_v1');
@@ -727,17 +776,26 @@ export default function App() {
 
   const resetWorkspaceForAccountSwitch = useCallback(
     (nextOwnerUid: string | null) => {
-      clearAllSnoozeTimers();
       clearNativeBridgeData();
       resetFirestoreSyncSessionCache();
+      if (isCapacitorNativeRuntime()) {
+        void syncNativeActiveSnoozes([], false);
+      }
 
       const cleanPayload = createCleanGuestPayload(settings.theme);
       cleanPayload.lastOwnerUid = nextOwnerUid;
+      cleanPayload.activeSnoozes = [];
       lastOwnerUidRef.current = nextOwnerUid;
       autoArchivedOnceRef.current = false;
       initBackupTriggeredRef.current = false;
       sentNotificationsRef.current = {};
       notificationsClearedAtRef.current = null;
+      activeSnoozesRef.current = [];
+      try {
+        window.localStorage.removeItem('TaskFlowPro_ActiveSnoozes_v1');
+      } catch {
+        // Ignore storage errors
+      }
 
       setTasks([]);
       setTrashedTasks([]);
@@ -747,6 +805,7 @@ export default function App() {
       setDeletedIds({});
       setSentNotifications({});
       setInAppNotifications([]);
+      setActiveSnoozes([]);
       setNotificationsClearedAt(null);
       setSelectedTaskIds([]);
       setFilterCategory('all');
@@ -759,7 +818,7 @@ export default function App() {
       saveLocalBackups([]).catch(console.error);
       return cleanPayload;
     },
-    [clearAllSnoozeTimers, settings.theme]
+    [settings.theme]
   );
 
   // 4. Subscribe to Firebase Auth & Real-time Firestore Listeners
@@ -874,8 +933,10 @@ export default function App() {
             notifications: cloudNotifs,
             clearedAt,
             sentKeys,
+            activeSnoozes: cloudSnoozes,
             hasNotificationsField,
             hasSentKeysField,
+            hasActiveSnoozesField,
           }) => {
             if (hasSentKeysField && sentKeys.length > 0) {
               const mergedSent = { ...sentNotificationsRef.current };
@@ -890,6 +951,32 @@ export default function App() {
               if (addedSent) {
                 sentNotificationsRef.current = mergedSent;
                 setSentNotifications(mergedSent);
+              }
+            }
+            if (
+              hasActiveSnoozesField &&
+              Date.now() - lastSnoozeEditAtRef.current >= 5000
+            ) {
+              const taskStatusMap = new Map(tasksRef.current.map((t) => [t.id, t.status]));
+              const trashSet = new Set(trashedTasksRef.current.map((t) => t.id));
+              const nextSnoozes = sanitizeActiveSnoozes(cloudSnoozes).filter((s) => {
+                if (trashSet.has(s.taskId)) return false;
+                if (taskStatusMap.get(s.taskId) === 'completed') return false;
+                return true;
+              });
+              const prevSnz = activeSnoozesRef.current;
+              const sameSnz =
+                nextSnoozes.length === prevSnz.length &&
+                nextSnoozes.every(
+                  (item, idx) =>
+                    item.id === prevSnz[idx]?.id &&
+                    item.wakeAt === prevSnz[idx]?.wakeAt &&
+                    item.minutes === prevSnz[idx]?.minutes
+                );
+              if (!sameSnz) {
+                activeSnoozesRef.current = nextSnoozes;
+                setActiveSnoozes(nextSnoozes);
+                persistActiveSnoozesLocal(nextSnoozes);
               }
             }
             if (!hasNotificationsField) return;
@@ -1040,6 +1127,7 @@ export default function App() {
   useEffect(() => {
     if (!hydrated) return;
     const runCheck = async () => {
+      evaluateDueSnoozesRef.current();
       const res = await evaluateDueAndUrgentNotifications({
         tasks,
         templates: settings.notificationTemplates,
@@ -1252,6 +1340,15 @@ export default function App() {
     settings.categories,
     pushPermission,
   ]);
+
+  // 6c. Sync Persistent Snooze Alarms to Android OS AlarmManager
+  useEffect(() => {
+    if (!hydrated || !isCapacitorNativeRuntime()) return;
+    const timer = window.setTimeout(() => {
+      void syncNativeActiveSnoozes(activeSnoozes, settings.pushEnabled !== false);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, activeSnoozes, settings.pushEnabled, pushPermission]);
 
   // 7. Auto Backup & Auto Snapshot Internal Scheduler
   const runFullBackup = useCallback(
@@ -2037,10 +2134,31 @@ export default function App() {
     if (user) {
       trackCloudWrite(updateTaskCycleOrCompleteInCloud(user.uid, updatedTask), 'Selesaikan tugas');
     }
-    if (inAppNotificationsRef.current.some((n) => n.taskId === taskId)) {
-      const nextNotifs = inAppNotificationsRef.current.filter((n) => n.taskId !== taskId);
-      setInAppNotifications(nextNotifs);
-      syncNotifStateToCloud(nextNotifs, notificationsClearedAtRef.current, sentNotificationsRef.current);
+    const hasNotifMatch = inAppNotificationsRef.current.some((n) => n.taskId === taskId);
+    const hasSnoozeMatch = activeSnoozesRef.current.some((s) => s.taskId === taskId);
+    if (hasNotifMatch || hasSnoozeMatch) {
+      const nextNotifs = hasNotifMatch
+        ? inAppNotificationsRef.current.filter((n) => n.taskId !== taskId)
+        : inAppNotificationsRef.current;
+      const nextSnoozes = hasSnoozeMatch
+        ? activeSnoozesRef.current.filter((s) => s.taskId !== taskId)
+        : activeSnoozesRef.current;
+      if (hasNotifMatch) setInAppNotifications(nextNotifs);
+      if (hasSnoozeMatch) {
+        lastSnoozeEditAtRef.current = Date.now();
+        activeSnoozesRef.current = nextSnoozes;
+        setActiveSnoozes(nextSnoozes);
+        persistActiveSnoozesLocal(nextSnoozes);
+        if (isCapacitorNativeRuntime()) {
+          void cancelNativeSnoozeAlarm(taskId);
+        }
+      }
+      syncNotifStateToCloud(
+        nextNotifs,
+        notificationsClearedAtRef.current,
+        sentNotificationsRef.current,
+        nextSnoozes
+      );
     }
 
     showToast(
@@ -2141,6 +2259,22 @@ export default function App() {
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
     setSelectedTaskIds((prev) => prev.filter((id) => id !== taskId));
     setTrashedTasks((prev) => [trashedItem, ...prev.filter((t) => t.id !== taskId)]);
+    if (activeSnoozesRef.current.some((s) => s.taskId === taskId)) {
+      const nextSnoozes = activeSnoozesRef.current.filter((s) => s.taskId !== taskId);
+      lastSnoozeEditAtRef.current = Date.now();
+      activeSnoozesRef.current = nextSnoozes;
+      setActiveSnoozes(nextSnoozes);
+      persistActiveSnoozesLocal(nextSnoozes);
+      if (isCapacitorNativeRuntime()) {
+        void cancelNativeSnoozeAlarm(taskId);
+      }
+      syncNotifStateToCloud(
+        inAppNotificationsRef.current,
+        notificationsClearedAtRef.current,
+        sentNotificationsRef.current,
+        nextSnoozes
+      );
+    }
     if (user) {
       trackCloudWrite(moveTaskToTrashInCloud(user.uid, trashedItem), 'Pindah ke tempat sampah');
     }
@@ -2684,6 +2818,232 @@ export default function App() {
     syncNotifStateToCloud([], nowIso, sentNotificationsRef.current);
   };
 
+  const handleScheduleSnooze = useCallback(
+    (params: {
+      taskId: string;
+      title: string;
+      body?: string;
+      urgent?: boolean;
+      kind: 'deadline' | 'reminder';
+      minutes: number;
+      removeNotifId?: string;
+      silentToast?: boolean;
+    }) => {
+      const safeMins = Math.max(1, Math.min(10080, Math.round(Number(params.minutes) || 15)));
+      const nowMs = Date.now();
+      const cleanTitle = params.title.replace(/^Tunda\s+[^:]+:\s*/i, '').trim() || params.title;
+      const newItem: ActiveSnoozeItem = {
+        id: uid('snz'),
+        taskId: params.taskId,
+        title: cleanTitle,
+        body: params.body || '',
+        urgent: Boolean(params.urgent),
+        kind: params.kind,
+        minutes: safeMins,
+        snoozedAt: new Date(nowMs).toISOString(),
+        wakeAt: new Date(nowMs + safeMins * 60000).toISOString(),
+      };
+      const nextSnoozes = [
+        newItem,
+        ...activeSnoozesRef.current.filter((s) => s.taskId !== params.taskId),
+      ]
+        .sort((a, b) => a.wakeAt.localeCompare(b.wakeAt))
+        .slice(0, 40);
+
+      lastSnoozeEditAtRef.current = nowMs;
+      activeSnoozesRef.current = nextSnoozes;
+      setActiveSnoozes(nextSnoozes);
+      persistActiveSnoozesLocal(nextSnoozes);
+
+      let nextNotifs = inAppNotificationsRef.current;
+      if (params.removeNotifId) {
+        nextNotifs = nextNotifs.filter((n) => n.id !== params.removeNotifId);
+        setInAppNotifications(nextNotifs);
+      }
+
+      syncNotifStateToCloud(
+        nextNotifs,
+        notificationsClearedAtRef.current,
+        sentNotificationsRef.current,
+        nextSnoozes
+      );
+
+      if (isCapacitorNativeRuntime()) {
+        void scheduleNativeSnoozeAlarm(newItem);
+      }
+
+      if (!params.silentToast) {
+        const snoozeLabel = formatSnoozeLabel(safeMins);
+        showToast(`Ditunda ${snoozeLabel}`, cleanTitle, 'info');
+      }
+    },
+    [persistActiveSnoozesLocal, showToast, syncNotifStateToCloud]
+  );
+
+  const handleExtendSnooze = useCallback(
+    (snoozeId: string, addMinutes = 15) => {
+      const target = activeSnoozesRef.current.find((s) => s.id === snoozeId);
+      if (!target) return;
+      const safeAdd = Math.max(1, Math.min(10080, Math.round(addMinutes)));
+      const nowMs = Date.now();
+      const baseMs = Math.max(nowMs, Date.parse(target.wakeAt) || nowMs);
+      const updatedItem: ActiveSnoozeItem = {
+        ...target,
+        minutes: Math.min(10080, target.minutes + safeAdd),
+        wakeAt: new Date(baseMs + safeAdd * 60000).toISOString(),
+      };
+      const nextSnoozes = activeSnoozesRef.current
+        .map((s) => (s.id === snoozeId ? updatedItem : s))
+        .sort((a, b) => a.wakeAt.localeCompare(b.wakeAt));
+
+      lastSnoozeEditAtRef.current = nowMs;
+      activeSnoozesRef.current = nextSnoozes;
+      setActiveSnoozes(nextSnoozes);
+      persistActiveSnoozesLocal(nextSnoozes);
+
+      syncNotifStateToCloud(
+        inAppNotificationsRef.current,
+        notificationsClearedAtRef.current,
+        sentNotificationsRef.current,
+        nextSnoozes
+      );
+
+      if (isCapacitorNativeRuntime()) {
+        void scheduleNativeSnoozeAlarm(updatedItem);
+      }
+      showToast(`Diperpanjang +${formatSnoozeLabel(safeAdd)}`, updatedItem.title, 'info');
+    },
+    [persistActiveSnoozesLocal, showToast, syncNotifStateToCloud]
+  );
+
+  const handleCancelSnooze = useCallback(
+    (snoozeId: string) => {
+      const target = activeSnoozesRef.current.find((s) => s.id === snoozeId);
+      if (!target) return;
+      const nextSnoozes = activeSnoozesRef.current.filter((s) => s.id !== snoozeId);
+      lastSnoozeEditAtRef.current = Date.now();
+      activeSnoozesRef.current = nextSnoozes;
+      setActiveSnoozes(nextSnoozes);
+      persistActiveSnoozesLocal(nextSnoozes);
+
+      syncNotifStateToCloud(
+        inAppNotificationsRef.current,
+        notificationsClearedAtRef.current,
+        sentNotificationsRef.current,
+        nextSnoozes
+      );
+
+      if (isCapacitorNativeRuntime()) {
+        void cancelNativeSnoozeAlarm(target.taskId);
+      }
+      showToast('Tunda Alarm Dibatalkan', target.title, 'info');
+    },
+    [persistActiveSnoozesLocal, showToast, syncNotifStateToCloud]
+  );
+
+  const evaluateDueSnoozes = useCallback(() => {
+    const current = activeSnoozesRef.current;
+    if (current.length === 0) return;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const taskMap = new Map(tasksRef.current.map((t) => [t.id, t]));
+    const trashSet = new Set(trashedTasksRef.current.map((t) => t.id));
+
+    const stillPending: ActiveSnoozeItem[] = [];
+    const dueItems: ActiveSnoozeItem[] = [];
+    let droppedStale = false;
+
+    for (const item of current) {
+      const taskObj = taskMap.get(item.taskId);
+      if (trashSet.has(item.taskId) || taskObj?.status === 'completed') {
+        droppedStale = true;
+        continue;
+      }
+      const wakeMs = Date.parse(item.wakeAt);
+      if (Number.isNaN(wakeMs) || wakeMs <= nowMs) {
+        dueItems.push(item);
+      } else {
+        stillPending.push(item);
+      }
+    }
+
+    if (dueItems.length === 0 && !droppedStale) return;
+
+    lastSnoozeEditAtRef.current = nowMs;
+    activeSnoozesRef.current = stillPending;
+    setActiveSnoozes(stillPending);
+    persistActiveSnoozesLocal(stillPending);
+
+    const newInAppEntries: InAppNotification[] = [];
+    const nextSentMap = { ...sentNotificationsRef.current };
+    let sentChanged = false;
+    const clearedCutoff = notificationsClearedAtRef.current;
+    const nativeRuntime = isCapacitorNativeRuntime();
+
+    for (const due of dueItems) {
+      const wakeKey = `snooze_wake_${due.id}`;
+      if (nextSentMap[wakeKey]) continue;
+      nextSentMap[wakeKey] = nowIso;
+      sentChanged = true;
+
+      const snoozeLabel = formatSnoozeLabel(due.minutes);
+      const wakeTitle = `Tunda ${snoozeLabel}: ${due.title}`;
+      const wakeBody = due.body || 'Waktunya menindaklanjuti tugas ini.';
+
+      const entry: InAppNotification = {
+        id: `snz_wake_${due.id}`,
+        title: wakeTitle,
+        body: wakeBody,
+        taskId: due.taskId,
+        urgent: Boolean(due.urgent),
+        kind: due.kind,
+        createdAt: nowIso,
+        read: false,
+      };
+      if (!clearedCutoff || entry.createdAt > clearedCutoff) {
+        newInAppEntries.push(entry);
+      }
+
+      if (!nativeRuntime && settingsRef.current.pushEnabled !== false) {
+        void dispatchSystemPushNotification(
+          wakeTitle,
+          wakeBody,
+          wakeKey,
+          Boolean(due.urgent),
+          due.taskId,
+          undefined,
+          due.kind,
+          due.minutes
+        );
+      }
+    }
+
+    if (sentChanged) {
+      sentNotificationsRef.current = nextSentMap;
+      setSentNotifications(nextSentMap);
+    }
+
+    const existingIds = new Set(inAppNotificationsRef.current.map((n) => n.id));
+    const uniqueNew = newInAppEntries.filter((n) => !existingIds.has(n.id));
+    const nextNotifs =
+      uniqueNew.length > 0
+        ? [...uniqueNew, ...inAppNotificationsRef.current].slice(0, 80)
+        : inAppNotificationsRef.current;
+
+    if (uniqueNew.length > 0) {
+      setInAppNotifications(nextNotifs);
+      playChime(
+        settingsRef.current.soundEnabled !== false,
+        uniqueNew[0].kind === 'reminder' ? 'reminder' : 'deadline'
+      );
+      showToast(uniqueNew[0].title, uniqueNew[0].body, uniqueNew[0].urgent ? 'danger' : 'warning');
+    }
+
+    syncNotifStateToCloud(nextNotifs, clearedCutoff, nextSentMap, stillPending);
+  }, [persistActiveSnoozesLocal, showToast, syncNotifStateToCloud]);
+
+  evaluateDueSnoozesRef.current = evaluateDueSnoozes;
+
   const handleSnoozeNotification = (notifId: string, minutes?: number) => {
     const notif = inAppNotifications.find((n) => n.id === notifId);
     if (!notif) return;
@@ -2705,63 +3065,15 @@ export default function App() {
       1,
       Math.min(10080, Math.round(Number(minutes ?? resolvedDefault) || resolvedDefault))
     );
-    const snoozeLabel = formatSnoozeLabel(safeMins);
-    const remainingNotifs = inAppNotificationsRef.current.filter((n) => n.id !== notifId);
-    setInAppNotifications(remainingNotifs);
-    syncNotifStateToCloud(
-      remainingNotifs,
-      notificationsClearedAtRef.current,
-      sentNotificationsRef.current
-    );
-    showToast(`Ditunda ${snoozeLabel}`, notif.title, 'info');
-    const snoozeTitle = notif.title.startsWith('Tunda')
-      ? notif.title
-      : `Tunda ${snoozeLabel}: ${notif.title}`;
-
-    if (isCapacitorNativeRuntime()) {
-      void dispatchSystemPushNotification(
-        snoozeTitle,
-        notif.body,
-        uid('snooze'),
-        notif.urgent,
-        notif.taskId,
-        new Date(Date.now() + safeMins * 60000),
-        notifKind,
-        safeMins
-      );
-      return;
-    }
-
-    const tid = window.setTimeout(() => {
-      snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
-      playChime(runtimeHandlersRef.current.soundEnabled, notifKind);
-      void dispatchSystemPushNotification(
-        snoozeTitle,
-        notif.body,
-        uid('snooze'),
-        notif.urgent,
-        notif.taskId,
-        undefined,
-        notifKind,
-        safeMins
-      );
-      const awakenedEntry: InAppNotification = {
-        ...notif,
-        id: uid('ntf'),
-        kind: notifKind,
-        createdAt: new Date().toISOString(),
-        read: false,
-      };
-      const nextAfterWake = [awakenedEntry, ...inAppNotificationsRef.current].slice(0, 80);
-      setInAppNotifications(nextAfterWake);
-      syncNotifStateToCloud(
-        nextAfterWake,
-        notificationsClearedAtRef.current,
-        sentNotificationsRef.current
-      );
-      showToast(snoozeTitle, notif.body || 'Waktunya menindaklanjuti tugas ini.', 'warning');
-    }, safeMins * 60000);
-    snoozeTimersRef.current.push(tid);
+    handleScheduleSnooze({
+      taskId: notif.taskId,
+      title: notif.title,
+      body: notif.body,
+      urgent: notif.urgent,
+      kind: notifKind,
+      minutes: safeMins,
+      removeNotifId: notifId,
+    });
   };
 
   const handleActivateBackgroundPush = async () => {
@@ -3508,6 +3820,7 @@ export default function App() {
   const runtimeHandlersRef = useRef({
     handleToggleTaskComplete,
     handleQuickCreate,
+    scheduleSnooze: handleScheduleSnooze,
     tasks,
     categories: settings.categories,
     knownTags: [] as string[],
@@ -3522,6 +3835,7 @@ export default function App() {
   runtimeHandlersRef.current = {
     handleToggleTaskComplete,
     handleQuickCreate,
+    scheduleSnooze: handleScheduleSnooze,
     tasks,
     categories: settings.categories,
     knownTags: runtimeHandlersRef.current.knownTags,
@@ -3591,26 +3905,23 @@ export default function App() {
         const mins =
           !Number.isNaN(snoozeMinsParam) && snoozeMinsParam > 0
             ? Math.max(1, Math.min(10080, Math.round(snoozeMinsParam)))
-            : isRem
-            ? settings.reminderSnoozeMinutes ?? 60
-            : settings.deadlineSnoozeMinutes ?? 15;
-        const lbl = formatSnoozeLabel(mins);
-        showToast(`Pengingat Ditunda ${lbl}`, target.title, 'info');
-        const tid = window.setTimeout(() => {
-          snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
-          playChime(runtimeHandlersRef.current.soundEnabled, kind);
-          void dispatchSystemPushNotification(
-            `Tunda ${lbl}: ${target.title}`,
-            `Jadwal: ${(isRem ? target.reminderDate : target.dueDate) || 'Fleksibel'} ${(isRem ? target.reminderTime : target.dueTime) || ''}`,
-            uid('snooze'),
-            !isRem,
-            target.id,
-            undefined,
-            kind,
-            mins
-          );
-        }, mins * 60000);
-        snoozeTimersRef.current.push(tid);
+            : resolveTaskSnoozeMinutes(
+                target,
+                settings.categories,
+                {
+                  deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
+                  reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
+                },
+                kind
+              );
+        runtimeHandlersRef.current.scheduleSnooze({
+          taskId: target.id,
+          title: target.title,
+          body: `Jadwal: ${(isRem ? target.reminderDate : target.dueDate) || 'Fleksibel'} ${(isRem ? target.reminderTime : target.dueTime) || ''}`,
+          urgent: !isRem,
+          kind,
+          minutes: mins,
+        });
       } else {
         pendingUrlActionsRef.current.snoozeTaskId = snoozeTaskId;
       }
@@ -3641,26 +3952,23 @@ export default function App() {
         pendingUrlActionsRef.current.snoozeTaskId = null;
         const isRem = !hasValidDeadline(target) && hasValidReminder(target);
         const kind: 'deadline' | 'reminder' = isRem ? 'reminder' : 'deadline';
-        const mins = isRem
-          ? runtimeHandlersRef.current.reminderSnoozeMinutes
-          : runtimeHandlersRef.current.deadlineSnoozeMinutes;
-        const lbl = formatSnoozeLabel(mins);
-        showToast(`Pengingat Ditunda ${lbl}`, target.title, 'info');
-        const tid = window.setTimeout(() => {
-          snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
-          playChime(runtimeHandlersRef.current.soundEnabled, kind);
-          void dispatchSystemPushNotification(
-            `Tunda ${lbl}: ${target.title}`,
-            `Jadwal: ${(isRem ? target.reminderDate : target.dueDate) || 'Fleksibel'} ${(isRem ? target.reminderTime : target.dueTime) || ''}`,
-            uid('snooze'),
-            !isRem,
-            target.id,
-            undefined,
-            kind,
-            mins
-          );
-        }, mins * 60000);
-        snoozeTimersRef.current.push(tid);
+        const mins = resolveTaskSnoozeMinutes(
+          target,
+          runtimeHandlersRef.current.categories,
+          {
+            deadlineSnoozeMinutes: runtimeHandlersRef.current.deadlineSnoozeMinutes,
+            reminderSnoozeMinutes: runtimeHandlersRef.current.reminderSnoozeMinutes,
+          },
+          kind
+        );
+        runtimeHandlersRef.current.scheduleSnooze({
+          taskId: target.id,
+          title: target.title,
+          body: `Jadwal: ${(isRem ? target.reminderDate : target.dueDate) || 'Fleksibel'} ${(isRem ? target.reminderTime : target.dueTime) || ''}`,
+          urgent: !isRem,
+          kind,
+          minutes: mins,
+        });
       }
     }
     const pendingOpenId = pendingUrlActionsRef.current.openTaskId;
@@ -3691,11 +3999,10 @@ export default function App() {
       if (!data || data.type !== 'TASKFLOW_NOTIF_ACTION' || !data.taskId) return;
       const {
         handleToggleTaskComplete: toggleFn,
+        scheduleSnooze: scheduleSnoozeFn,
         tasks: currentTasks,
-        soundEnabled,
         deadlineSnoozeMinutes: dlMins,
         reminderSnoozeMinutes: remMins,
-        showToast: toastFn,
       } = runtimeHandlersRef.current;
 
       if (data.action === 'complete') {
@@ -3717,23 +4024,14 @@ export default function App() {
                   { deadlineSnoozeMinutes: dlMins, reminderSnoozeMinutes: remMins },
                   kind
                 );
-          const lbl = formatSnoozeLabel(mins);
-          toastFn(`Pengingat Ditunda ${lbl}`, target.title, 'info');
-          const tid = window.setTimeout(() => {
-            snoozeTimersRef.current = snoozeTimersRef.current.filter((x) => x !== tid);
-            playChime(soundEnabled, kind);
-            void dispatchSystemPushNotification(
-              `Tunda ${lbl}: ${target.title}`,
-              `Jadwal: ${(isRem ? target.reminderDate : target.dueDate) || 'Fleksibel'} ${(isRem ? target.reminderTime : target.dueTime) || ''}`,
-              uid('snooze'),
-              !isRem,
-              target.id,
-              undefined,
-              kind,
-              mins
-            );
-          }, mins * 60000);
-          snoozeTimersRef.current.push(tid);
+          scheduleSnoozeFn({
+            taskId: target.id,
+            title: target.title,
+            body: `Jadwal: ${(isRem ? target.reminderDate : target.dueDate) || 'Fleksibel'} ${(isRem ? target.reminderTime : target.dueTime) || ''}`,
+            urgent: !isRem,
+            kind,
+            minutes: mins,
+          });
         }
       }
     };
@@ -3777,10 +4075,10 @@ export default function App() {
       onAction: (actionId, taskId, notifTitle, notifBody, kindArg, snoozeMinsArg) => {
         const {
           handleToggleTaskComplete: toggleFn,
+          scheduleSnooze: scheduleSnoozeFn,
           tasks: currentTasks,
           deadlineSnoozeMinutes: dlMins,
           reminderSnoozeMinutes: remMins,
-          showToast: toastFn,
         } = runtimeHandlersRef.current;
         const target = currentTasks.find((t) => t.id === taskId);
         if (actionId === 'complete') {
@@ -3801,23 +4099,18 @@ export default function App() {
                   { deadlineSnoozeMinutes: dlMins, reminderSnoozeMinutes: remMins },
                   kind
                 );
-          const lbl = formatSnoozeLabel(mins);
           const titleText = target?.title || notifTitle || 'Pengingat Tugas';
-          const snoozeTitle = `Tunda ${lbl}: ${titleText}`;
           const snoozeBody =
             notifBody ||
             `Jadwal: ${(isRem ? target?.reminderDate : target?.dueDate) || 'Fleksibel'} ${(isRem ? target?.reminderTime : target?.dueTime) || ''}`;
-          toastFn(`Pengingat Ditunda ${lbl}`, titleText, 'info');
-          void dispatchSystemPushNotification(
-            snoozeTitle,
-            snoozeBody,
-            uid('snooze'),
-            !isRem,
+          scheduleSnoozeFn({
             taskId,
-            new Date(Date.now() + mins * 60000),
+            title: titleText,
+            body: snoozeBody,
+            urgent: !isRem,
             kind,
-            mins
-          );
+            minutes: mins,
+          });
         } else if (target) {
           setCurrentView('tasks');
           setPrefillDate(null);
@@ -3826,7 +4119,17 @@ export default function App() {
           setTaskModalOpen(true);
         }
       },
-      onReceived: (tag, title, body, taskId, urgent, kindArg) => {
+      onReceived: (tag, title, body, taskId, urgent, kindArg, snoozeId) => {
+        let nextSnoozes = activeSnoozesRef.current;
+        let snoozePruned = false;
+        if (snoozeId && nextSnoozes.some((s) => s.id === snoozeId)) {
+          nextSnoozes = nextSnoozes.filter((s) => s.id !== snoozeId);
+          lastSnoozeEditAtRef.current = Date.now();
+          activeSnoozesRef.current = nextSnoozes;
+          setActiveSnoozes(nextSnoozes);
+          persistActiveSnoozesLocal(nextSnoozes);
+          snoozePruned = true;
+        }
         if (!sentNotificationsRef.current[tag]) {
           const nowIso = new Date().toISOString();
           const nextSentMap = { ...sentNotificationsRef.current, [tag]: nowIso };
@@ -3834,7 +4137,7 @@ export default function App() {
           setSentNotifications(nextSentMap);
           const clearedCutoff = notificationsClearedAtRef.current;
           const newEntry: InAppNotification = {
-            id: uid('ntf'),
+            id: snoozeId ? `snz_wake_${snoozeId}` : uid('ntf'),
             title,
             body,
             taskId: taskId || 'native',
@@ -3843,11 +4146,26 @@ export default function App() {
             createdAt: nowIso,
             read: false,
           };
-          const merged = [newEntry, ...inAppNotificationsRef.current]
-            .filter((n) => !clearedCutoff || n.createdAt > clearedCutoff)
-            .slice(0, 80);
+          const existingIds = new Set(inAppNotificationsRef.current.map((n) => n.id));
+          const merged = existingIds.has(newEntry.id)
+            ? inAppNotificationsRef.current
+            : [newEntry, ...inAppNotificationsRef.current]
+                .filter((n) => !clearedCutoff || n.createdAt > clearedCutoff)
+                .slice(0, 80);
           runtimeHandlersRef.current.setInAppNotifications(merged);
-          runtimeHandlersRef.current.syncNotifStateToCloud(merged, clearedCutoff, nextSentMap);
+          runtimeHandlersRef.current.syncNotifStateToCloud(
+            merged,
+            clearedCutoff,
+            nextSentMap,
+            nextSnoozes
+          );
+        } else if (snoozePruned) {
+          runtimeHandlersRef.current.syncNotifStateToCloud(
+            inAppNotificationsRef.current,
+            notificationsClearedAtRef.current,
+            sentNotificationsRef.current,
+            nextSnoozes
+          );
         }
       },
     }).then((cleanup) => {
@@ -4047,11 +4365,24 @@ export default function App() {
           skipCloudCreate: Boolean(wt.syncedToCloud),
         });
       });
+
+      const widgetCompletions = consumePendingNativeWidgetCompletions();
+      if (widgetCompletions.length > 0) {
+        const seen = new Set(pendingWidgetCompletionsRef.current.map((c) => c.id));
+        widgetCompletions.forEach((wc) => {
+          if (!seen.has(wc.id)) {
+            pendingWidgetCompletionsRef.current.push(wc);
+            seen.add(wc.id);
+          }
+        });
+        reconcileWidgetCompletionsRef.current();
+      }
     };
 
     const onVisChange = () => {
       if (document.visibilityState === 'visible') {
         drainNativeQueue();
+        evaluateDueSnoozesRef.current();
       }
     };
 
@@ -4064,6 +4395,127 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated, user?.uid]);
+
+  const reconcileWidgetCompletions = useCallback(() => {
+    const queue = pendingWidgetCompletionsRef.current;
+    if (queue.length === 0) return;
+
+    const currentTasks = tasksRef.current;
+    const currentHist = completedHistoryRef.current;
+    const remaining: NativePendingWidgetCompletion[] = [];
+    const nowMs = Date.now();
+
+    for (const item of queue) {
+      const target = currentTasks.find((t) => t.id === item.id);
+      if (!target) {
+        const ageMs = nowMs - (Date.parse(item.completedAt) || nowMs);
+        if (ageMs < 120000) {
+          remaining.push(item);
+        }
+        continue;
+      }
+
+      if (!item.syncedToCloud) {
+        if (target.status === 'active') {
+          runtimeHandlersRef.current.handleToggleTaskComplete(target.id);
+        }
+        continue;
+      }
+
+      const itemMs = Date.parse(item.completedAt) || nowMs;
+      const alreadyHasHistory = currentHist.some((h) => {
+        if (h.taskId !== target.id) return false;
+        const hMs = Date.parse(h.completedAt) || 0;
+        return Math.abs(itemMs - hMs) < 120000;
+      });
+
+      if (!alreadyHasHistory) {
+        const hasDl = hasValidDeadline(target);
+        const dueMs = parseDueTimestamp(target);
+        const wasOnTime = !hasDl || dueMs === null || itemMs <= dueMs;
+        const doneCount = (target.subtasks || []).filter((s) => s.done).length;
+        const historyEntry: CompletedHistoryItem = {
+          id: uid('hist'),
+          ...(user ? { ownerId: user.uid } : {}),
+          taskId: target.id,
+          title: target.title,
+          category: target.category,
+          subcategory: target.subcategory || '',
+          priority: target.priority,
+          hasDeadline: hasDl,
+          dueDate: target.dueDate,
+          dueTime: target.dueTime,
+          tags: sanitizeTagList(target.tags),
+          recurrence: target.recurrence,
+          customIntervalValue: target.customIntervalValue || 1,
+          customIntervalUnit: target.customIntervalUnit || 'days',
+          cycleCount: Math.max(
+            1,
+            item.regeneratedInCloud ? Math.max(1, (target.cycleCount || 2) - 1) : target.cycleCount || 1
+          ),
+          subtasksSummary: `${doneCount}/${(target.subtasks || []).length}`,
+          subtasksSnapshot: JSON.parse(JSON.stringify(target.subtasks || [])),
+          completedAt: item.completedAt || new Date().toISOString(),
+          wasOnTime,
+        };
+        setCompletedHistory((prev) => [historyEntry, ...prev]);
+        if (user) {
+          trackCloudWrite(addCompletedHistoryToCloud(user.uid, historyEntry), 'Simpan riwayat widget');
+        }
+      }
+
+      if (!item.regeneratedInCloud && target.status === 'active') {
+        const completedAtIso = item.completedAt || new Date().toISOString();
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === target.id
+              ? { ...t, status: 'completed', completedAt: completedAtIso, updatedAt: completedAtIso }
+              : t
+          )
+        );
+      }
+
+      const hasNotifMatch = inAppNotificationsRef.current.some((n) => n.taskId === target.id);
+      const hasSnoozeMatch = activeSnoozesRef.current.some((s) => s.taskId === target.id);
+      if (hasNotifMatch || hasSnoozeMatch) {
+        const nextNotifs = hasNotifMatch
+          ? inAppNotificationsRef.current.filter((n) => n.taskId !== target.id)
+          : inAppNotificationsRef.current;
+        const nextSnoozes = hasSnoozeMatch
+          ? activeSnoozesRef.current.filter((s) => s.taskId !== target.id)
+          : activeSnoozesRef.current;
+        if (hasNotifMatch) setInAppNotifications(nextNotifs);
+        if (hasSnoozeMatch) {
+          lastSnoozeEditAtRef.current = Date.now();
+          activeSnoozesRef.current = nextSnoozes;
+          setActiveSnoozes(nextSnoozes);
+          persistActiveSnoozesLocal(nextSnoozes);
+          if (isCapacitorNativeRuntime()) {
+            void cancelNativeSnoozeAlarm(target.id);
+          }
+        }
+        syncNotifStateToCloud(
+          nextNotifs,
+          notificationsClearedAtRef.current,
+          sentNotificationsRef.current,
+          nextSnoozes
+        );
+      }
+
+      addLog('Selesai (Widget)', target.title);
+      showToast('Tugas Diselesaikan dari Widget', target.title, 'success');
+    }
+
+    pendingWidgetCompletionsRef.current = remaining;
+  }, [user, trackCloudWrite, syncNotifStateToCloud, addLog, showToast]);
+
+  const reconcileWidgetCompletionsRef = useRef(reconcileWidgetCompletions);
+  reconcileWidgetCompletionsRef.current = reconcileWidgetCompletions;
+
+  useEffect(() => {
+    if (!hydrated || pendingWidgetCompletionsRef.current.length === 0) return;
+    reconcileWidgetCompletions();
+  }, [hydrated, tasks, reconcileWidgetCompletions]);
 
   const knownTags = useMemo(
     () => collectKnownTags(tasks, settings.categories, settings.managedTags || []),
@@ -5736,14 +6188,23 @@ export default function App() {
                   setNotifModalOpen(true);
                 }}
                 aria-label="Pusat Notifikasi"
+                title={
+                  activeSnoozes.length > 0
+                    ? `Pusat Notifikasi (${activeSnoozes.length} alarm tunda aktif)`
+                    : 'Pusat Notifikasi'
+                }
                 className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
               >
                 <Bell className="w-4 h-4" />
-                {unreadNotifCount > 0 && (
+                {unreadNotifCount > 0 ? (
                   <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                     {unreadNotifCount}
                   </span>
-                )}
+                ) : activeSnoozes.length > 0 ? (
+                  <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    {activeSnoozes.length}
+                  </span>
+                ) : null}
               </button>
 
               {((isCapacitorNativeRuntime() && availableApkUpdate?.hasUpdate) ||
@@ -8701,6 +9162,11 @@ export default function App() {
                       setDeletedIds(sanitized.deletedIds);
                       setSentNotifications(sanitized.sentNotifications);
                       setInAppNotifications(sanitized.inAppNotifications);
+                      const restoredSnoozes = sanitized.activeSnoozes || [];
+                      lastSnoozeEditAtRef.current = Date.now();
+                      activeSnoozesRef.current = restoredSnoozes;
+                      setActiveSnoozes(restoredSnoozes);
+                      persistActiveSnoozesLocal(restoredSnoozes);
                       setSettings(sanitized.settings);
                       if (user) {
                         setCloudStatus('syncing');
@@ -8709,6 +9175,14 @@ export default function App() {
                             user.uid,
                             sanitized,
                             sanitized.settings
+                          );
+                          await syncNotificationsToCloud(
+                            user.uid,
+                            sanitized.settings,
+                            sanitized.inAppNotifications,
+                            sanitized.notificationsClearedAt ?? null,
+                            sanitized.sentNotifications,
+                            restoredSnoozes
                           );
                           setCloudStatus('synced');
                         } catch (err) {
@@ -8756,6 +9230,11 @@ export default function App() {
                         setDeletedIds(sanitized.deletedIds);
                         setSentNotifications(sanitized.sentNotifications);
                         setInAppNotifications(sanitized.inAppNotifications);
+                        const restoredSnoozes = sanitized.activeSnoozes || [];
+                        lastSnoozeEditAtRef.current = Date.now();
+                        activeSnoozesRef.current = restoredSnoozes;
+                        setActiveSnoozes(restoredSnoozes);
+                        persistActiveSnoozesLocal(restoredSnoozes);
                         setSettings(sanitized.settings);
                         if (user) {
                           setCloudStatus('syncing');
@@ -8764,6 +9243,14 @@ export default function App() {
                               user.uid,
                               sanitized,
                               sanitized.settings
+                            );
+                            await syncNotificationsToCloud(
+                              user.uid,
+                              sanitized.settings,
+                              sanitized.inAppNotifications,
+                              sanitized.notificationsClearedAt ?? null,
+                              sanitized.sentNotifications,
+                              restoredSnoozes
                             );
                             setCloudStatus('synced');
                           } catch (err) {
@@ -8901,6 +9388,7 @@ export default function App() {
       <NotificationCenterModal
         open={notifModalOpen}
         notifications={inAppNotifications}
+        activeSnoozes={activeSnoozes}
         tasks={tasks}
         categories={settings.categories}
         permissionStatus={pushPermission}
@@ -8917,6 +9405,8 @@ export default function App() {
           setNotifModalOpen(false);
         }}
         onSnoozeNotification={handleSnoozeNotification}
+        onExtendSnooze={handleExtendSnooze}
+        onCancelSnooze={handleCancelSnooze}
         onOpenAppUpdate={() => setApkUpdateModalOpen(true)}
       />
 

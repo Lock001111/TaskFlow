@@ -10,11 +10,44 @@ import android.net.Uri;
 import android.os.Build;
 import android.view.View;
 import android.widget.RemoteViews;
+import android.widget.Toast;
 import com.taskflowpro.app.MainActivity;
 import com.taskflowpro.app.R;
 import java.util.List;
 
 public class TaskGroupWidgetProvider extends AppWidgetProvider {
+    public static final String ACTION_REFRESH_WIDGET = "com.taskflowpro.app.widget.ACTION_GROUP_REFRESH_WIDGET";
+    public static final String ACTION_WIDGET_ITEM_CLICK = "com.taskflowpro.app.widget.ACTION_GROUP_ITEM_CLICK";
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        if (context == null || intent == null) return;
+        String action = intent.getAction();
+        if (ACTION_REFRESH_WIDGET.equals(action)) {
+            WidgetCloudSyncHelper.syncAndPullAsync(context, true, true);
+        } else if (ACTION_WIDGET_ITEM_CLICK.equals(action)) {
+            String itemAction = intent.getStringExtra(TaskWidgetService.EXTRA_ITEM_ACTION);
+            if (TaskWidgetService.ITEM_ACTION_COMPLETE.equals(itemAction)) {
+                String taskId = intent.getStringExtra(TaskWidgetService.EXTRA_TASK_ID);
+                if (taskId != null && !taskId.trim().isEmpty()) {
+                    WidgetPrefs.completeTaskLocally(context, taskId);
+                    Toast.makeText(context, "Tugas selesai", Toast.LENGTH_SHORT).show();
+                    WidgetCloudSyncHelper.syncAndPullAsync(context, false, false);
+                }
+            } else {
+                String deepLink = intent.getStringExtra(TaskWidgetService.EXTRA_DEEP_LINK);
+                if (deepLink == null || deepLink.trim().isEmpty()) {
+                    deepLink = "taskflowpro://open?view=tasks";
+                }
+                Intent launchIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(deepLink), context, MainActivity.class);
+                launchIntent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                );
+                context.startActivity(launchIntent);
+            }
+        }
+    }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
@@ -78,6 +111,17 @@ public class TaskGroupWidgetProvider extends AppWidgetProvider {
         );
 
         views.setInt(
+            R.id.widget_group_btn_refresh,
+            "setBackgroundResource",
+            isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
+        );
+        views.setInt(
+            R.id.widget_group_btn_refresh,
+            "setColorFilter",
+            Color.parseColor(isDark ? "#CBD5E1" : "#475569")
+        );
+
+        views.setInt(
             R.id.widget_group_btn_config,
             "setBackgroundResource",
             isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
@@ -102,6 +146,18 @@ public class TaskGroupWidgetProvider extends AppWidgetProvider {
             WidgetPrefs.createGroupPickerPendingIntent(context, appWidgetId)
         );
 
+        Intent refreshIntent = new Intent(context, TaskGroupWidgetProvider.class);
+        refreshIntent.setAction(ACTION_REFRESH_WIDGET);
+        refreshIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        refreshIntent.setData(Uri.parse("taskflowwidget://refresh/group/" + appWidgetId));
+        PendingIntent refreshPending = PendingIntent.getBroadcast(
+            context,
+            87000 + appWidgetId,
+            refreshIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        views.setOnClickPendingIntent(R.id.widget_group_btn_refresh, refreshPending);
+
         views.setOnClickPendingIntent(
             R.id.widget_group_btn_config,
             WidgetPrefs.createConfigPendingIntent(context, appWidgetId)
@@ -120,15 +176,15 @@ public class TaskGroupWidgetProvider extends AppWidgetProvider {
         views.setRemoteAdapter(R.id.widget_group_list_view, serviceIntent);
         views.setEmptyView(R.id.widget_group_list_view, R.id.widget_group_empty_view);
 
-        Intent clickTemplateIntent = new Intent(Intent.ACTION_VIEW, null, context, MainActivity.class);
-        clickTemplateIntent.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP
-        );
+        Intent clickTemplateIntent = new Intent(context, TaskGroupWidgetProvider.class);
+        clickTemplateIntent.setAction(ACTION_WIDGET_ITEM_CLICK);
+        clickTemplateIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        clickTemplateIntent.setData(Uri.parse("taskflowwidget://itemclick/group/" + appWidgetId));
         int templateFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             templateFlags |= PendingIntent.FLAG_MUTABLE;
         }
-        PendingIntent clickTemplatePending = PendingIntent.getActivity(
+        PendingIntent clickTemplatePending = PendingIntent.getBroadcast(
             context,
             90000 + appWidgetId,
             clickTemplateIntent,

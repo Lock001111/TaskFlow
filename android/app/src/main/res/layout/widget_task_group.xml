@@ -73,28 +73,39 @@
         </LinearLayout>
 
         <ImageView
+            android:id="@+id/widget_group_btn_refresh"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/widget_btn_subtle_light"
+            android:contentDescription="Segarkan &amp; Sinkronkan Widget"
+            android:padding="7dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_widget_refresh" />
+
+        <ImageView
             android:id="@+id/widget_group_btn_config"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginStart="6dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="5dp"
             android:background="@drawable/widget_btn_subtle_light"
             android:contentDescription="Pengaturan Widget"
-            android:padding="8dp"
+            android:padding="7dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_widget_gear" />
 
         <TextView
             android:id="@+id/widget_group_btn_quick_add"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginStart="6dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="5dp"
             android:background="@drawable/widget_btn_primary"
             android:gravity="center"
-            android:paddingLeft="11dp"
-            android:paddingRight="11dp"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp"
             android:text="+ Catat"
             android:textColor="#FFFFFF"
-            android:textSize="12.5sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
 

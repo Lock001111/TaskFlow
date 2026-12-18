@@ -1,12 +1,13 @@
-import React from 'react';
-import { Bell, BellRing, BrushCleaning, CalendarClock, Check, Clock, X } from 'lucide-react';
-import type { CategoryGroup, InAppNotification, TaskItem } from '../types/taskflow';
+import React, { useEffect, useState } from 'react';
+import { AlarmClock, Bell, BellRing, BrushCleaning, CalendarClock, Check, Clock, Plus, X } from 'lucide-react';
+import type { ActiveSnoozeItem, CategoryGroup, InAppNotification, TaskItem } from '../types/taskflow';
 import { formatSnoozeLabel, resolveTaskSnoozeMinutes } from '../lib/utils';
 import { isCapacitorNativeRuntime } from '../lib/notifications';
 
 interface NotificationCenterModalProps {
   open: boolean;
   notifications: InAppNotification[];
+  activeSnoozes?: ActiveSnoozeItem[];
   tasks?: TaskItem[];
   categories?: CategoryGroup[];
   permissionStatus: NotificationPermission | 'unsupported';
@@ -19,13 +20,43 @@ interface NotificationCenterModalProps {
   onClearAll: () => void;
   onCompleteTaskFromNotif: (taskId: string) => void;
   onSnoozeNotification: (notifId: string, minutes: number) => void;
+  onExtendSnooze?: (snoozeId: string, addMinutes: number) => void;
+  onCancelSnooze?: (snoozeId: string) => void;
   onOpenAppUpdate?: () => void;
   zIndex?: number;
+}
+
+function formatRemainingSnooze(wakeAtIso: string, nowMs: number): string {
+  const wakeMs = Date.parse(wakeAtIso);
+  if (Number.isNaN(wakeMs)) return '';
+  const diffMin = Math.ceil((wakeMs - nowMs) / 60000);
+  if (diffMin <= 0) return 'Segera berbunyi';
+  if (diffMin < 60) return `${diffMin}m lagi`;
+  const h = Math.floor(diffMin / 60);
+  const m = diffMin % 60;
+  if (h < 24) return m > 0 ? `${h}j ${m}m lagi` : `${h}j lagi`;
+  const d = Math.floor(h / 24);
+  const rh = h % 24;
+  return rh > 0 ? `${d}h ${rh}j lagi` : `${d}h lagi`;
+}
+
+function formatWakeClock(wakeAtIso: string): string {
+  const dt = new Date(wakeAtIso);
+  if (Number.isNaN(dt.getTime())) return '';
+  const now = new Date();
+  const sameDay =
+    dt.getFullYear() === now.getFullYear() &&
+    dt.getMonth() === now.getMonth() &&
+    dt.getDate() === now.getDate();
+  const hm = dt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  if (sameDay) return `Pukul ${hm}`;
+  return `${dt.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} · ${hm}`;
 }
 
 export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = ({
   open,
   notifications,
+  activeSnoozes = [],
   tasks = [],
   categories = [],
   permissionStatus,
@@ -38,9 +69,20 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   onClearAll,
   onCompleteTaskFromNotif,
   onSnoozeNotification,
+  onExtendSnooze,
+  onCancelSnooze,
   onOpenAppUpdate,
   zIndex,
 }) => {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open || activeSnoozes.length === 0) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, [open, activeSnoozes.length]);
+
   if (!open) return null;
 
   return (
@@ -127,6 +169,93 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 : 'Belum diaktifkan'}
             </strong>
           </div>
+
+          {activeSnoozes.length > 0 && (
+            <div className="rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/70 dark:bg-amber-950/25 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
+                  <AlarmClock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>Alarm Ditunda Aktif ({activeSnoozes.length})</span>
+                </div>
+                <span className="text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
+                  Persisten lintas restart
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {activeSnoozes.map((s) => {
+                  const cleanTitle = s.title.replace(/^Tunda\s+[^:]+:\s*/i, '').trim() || s.title;
+                  const remainLabel = formatRemainingSnooze(s.wakeAt, nowMs);
+                  const wakeClock = formatWakeClock(s.wakeAt);
+                  const hasActiveTask = tasks.some((t) => t.id === s.taskId && t.status === 'active');
+
+                  return (
+                    <div
+                      key={s.id}
+                      className="rounded-lg border border-amber-200/90 dark:border-amber-800/70 bg-white dark:bg-slate-900/90 px-3 py-2 space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-snug">
+                          {cleanTitle}
+                        </div>
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                            s.kind === 'reminder'
+                              ? 'bg-teal-100 dark:bg-teal-900/60 text-teal-700 dark:text-teal-300'
+                              : 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300'
+                          }`}
+                        >
+                          {s.kind === 'reminder' ? 'REMINDER' : 'DEADLINE'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span>{wakeClock}</span>
+                          {remainLabel && (
+                            <span className="text-amber-600 dark:text-amber-400">
+                              ({remainLabel})
+                            </span>
+                          )}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {onExtendSnooze && (
+                            <button
+                              type="button"
+                              onClick={() => onExtendSnooze(s.id, 15)}
+                              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 text-[11px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 cursor-pointer min-h-[28px]"
+                            >
+                              <Plus className="w-3 h-3" />
+                              15m
+                            </button>
+                          )}
+                          {onCancelSnooze && (
+                            <button
+                              type="button"
+                              onClick={() => onCancelSnooze(s.id)}
+                              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer min-h-[28px]"
+                            >
+                              <X className="w-3 h-3" />
+                              Batalkan
+                            </button>
+                          )}
+                          {hasActiveTask && (
+                            <button
+                              type="button"
+                              onClick={() => onCompleteTaskFromNotif(s.taskId)}
+                              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer min-h-[28px]"
+                            >
+                              <Check className="w-3 h-3" />
+                              Selesai
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {notifications.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">

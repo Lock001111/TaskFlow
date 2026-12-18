@@ -251,6 +251,18 @@ export interface InAppNotification {
   kind?: 'deadline' | 'reminder' | 'app_update';
 }
 
+export interface ActiveSnoozeItem {
+  id: string;
+  taskId: string;
+  title: string;
+  body: string;
+  urgent: boolean;
+  kind: 'deadline' | 'reminder';
+  minutes: number;
+  snoozedAt: string;
+  wakeAt: string;
+}
+
 export interface PinnedHeaders {
   myday: boolean;
   tasks: boolean;
@@ -320,6 +332,7 @@ export interface PersistedAppPayload {
   deletedIds: Record<string, string>;
   sentNotifications: Record<string, string>;
   inAppNotifications: InAppNotification[];
+  activeSnoozes?: ActiveSnoozeItem[];
   notificationsClearedAt?: string | null;
   settings: WorkspaceSettings;
 }

@@ -13,6 +13,11 @@ import java.util.List;
 
 public class TaskWidgetService extends RemoteViewsService {
     public static final String EXTRA_IS_GROUP_WIDGET = "is_group_widget";
+    public static final String EXTRA_ITEM_ACTION = "widget_item_action";
+    public static final String ITEM_ACTION_OPEN = "open";
+    public static final String ITEM_ACTION_COMPLETE = "complete";
+    public static final String EXTRA_TASK_ID = "widget_task_id";
+    public static final String EXTRA_DEEP_LINK = "widget_deep_link";
 
     @Override
     public RemoteViewsFactory onGetViewFactory(Intent intent) {
@@ -96,6 +101,11 @@ public class TaskWidgetService extends RemoteViewsService {
                 "setBackgroundResource",
                 isDark ? R.drawable.widget_btn_subtle_dark : R.drawable.widget_btn_subtle_light
             );
+            rv.setInt(
+                R.id.widget_item_check,
+                "setColorFilter",
+                Color.parseColor(isDark ? "#818CF8" : "#4F46E5")
+            );
             rv.setImageViewResource(R.id.widget_item_dot, R.drawable.widget_dot_color);
             rv.setInt(
                 R.id.widget_item_dot,
@@ -121,11 +131,18 @@ public class TaskWidgetService extends RemoteViewsService {
                 )
             );
 
-            Intent fillIntent = new Intent();
-            fillIntent.setData(
-                Uri.parse("taskflowpro://open?view=tasks&taskId=" + Uri.encode(row.id) + "&fromWidget=1")
+            Intent openFill = new Intent();
+            openFill.putExtra(EXTRA_ITEM_ACTION, ITEM_ACTION_OPEN);
+            openFill.putExtra(
+                EXTRA_DEEP_LINK,
+                "taskflowpro://open?view=tasks&taskId=" + Uri.encode(row.id) + "&fromWidget=1"
             );
-            rv.setOnClickFillInIntent(R.id.widget_item_root, fillIntent);
+            rv.setOnClickFillInIntent(R.id.widget_item_root, openFill);
+
+            Intent checkFill = new Intent();
+            checkFill.putExtra(EXTRA_ITEM_ACTION, ITEM_ACTION_COMPLETE);
+            checkFill.putExtra(EXTRA_TASK_ID, row.id);
+            rv.setOnClickFillInIntent(R.id.widget_item_check, checkFill);
             return rv;
         }
 

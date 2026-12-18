@@ -139,6 +139,9 @@
         "syncedSentNotifKeys": {
           "type": "array"
         },
+        "activeSnoozes": {
+          "type": "array"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

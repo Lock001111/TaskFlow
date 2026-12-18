@@ -44,7 +44,7 @@ service cloud.firestore {
           'floatingBarShowLabels', 'quickCategoryFilters',
           'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
           'autoCheckApkUpdate', 'githubUpdateRepo',
-          'notificationsClearedAt', 'syncedNotifications', 'syncedSentNotifKeys',
+          'notificationsClearedAt', 'syncedNotifications', 'syncedSentNotifKeys', 'activeSnoozes',
           'pinnedHeaders', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
@@ -91,6 +91,7 @@ service cloud.firestore {
         (!('notificationsClearedAt' in data) || data.notificationsClearedAt == null || (data.notificationsClearedAt is string && data.notificationsClearedAt.size() <= 40)) &&
         (!('syncedNotifications' in data) || (data.syncedNotifications is list && data.syncedNotifications.size() <= 40 && (data.syncedNotifications.size() == 0 || data.syncedNotifications[0] is map))) &&
         (!('syncedSentNotifKeys' in data) || (data.syncedSentNotifKeys is list && data.syncedSentNotifKeys.size() <= 100 && (data.syncedSentNotifKeys.size() == 0 || data.syncedSentNotifKeys[0] is string))) &&
+        (!('activeSnoozes' in data) || (data.activeSnoozes is list && data.activeSnoozes.size() <= 40 && (data.activeSnoozes.size() == 0 || data.activeSnoozes[0] is map))) &&
         (!('pinnedHeaders' in data) || data.pinnedHeaders is map) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -274,7 +275,7 @@ service cloud.firestore {
             'pinnedHeaders', 'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'syncedNotifications', 'notificationsClearedAt', 'syncedSentNotifKeys', 'updatedAt'
+            'syncedNotifications', 'notificationsClearedAt', 'syncedSentNotifKeys', 'activeSnoozes', 'updatedAt'
           ])
         );
       allow delete: if false;

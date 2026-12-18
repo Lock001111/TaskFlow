@@ -84,6 +84,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   const quickSubRef = useRef<HTMLInputElement>(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
   const touchRef = useRef<{ x: number; y: number; lock: 'h' | 'v' | null } | null>(null);
+  const hapticFiredRef = useRef<'left' | 'right' | null>(null);
 
   useEffect(() => {
     if (!quickSubFocused || !registerInlineCancel) return;
@@ -140,9 +141,12 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if (task.status !== 'active' || e.touches.length !== 1) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('input, textarea, select, [data-no-swipe="true"]')) return;
     const t = e.touches[0];
     // Reserve far-left screen edge for opening mobile navigation drawer
     if (t.clientX <= 36) return;
+    hapticFiredRef.current = null;
     touchRef.current = { x: t.clientX, y: t.clientY, lock: null };
   };
 
@@ -167,6 +171,19 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     if (touchRef.current.lock === 'h') {
       const maxLeft = onMoveToTomorrow ? -105 : 0;
       const clamped = Math.max(maxLeft, Math.min(105, dx));
+      if (clamped >= 72 && hapticFiredRef.current !== 'right') {
+        hapticFiredRef.current = 'right';
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(12);
+        }
+      } else if (clamped <= -72 && onMoveToTomorrow && hapticFiredRef.current !== 'left') {
+        hapticFiredRef.current = 'left';
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(12);
+        }
+      } else if (Math.abs(clamped) < 64) {
+        hapticFiredRef.current = null;
+      }
       setSwipeOffset(clamped);
     }
   };
@@ -180,26 +197,37 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       }
     }
     touchRef.current = null;
+    hapticFiredRef.current = null;
     setSwipeOffset(0);
   };
+
+  const swipeLocked = Math.abs(swipeOffset) >= 72;
 
   const cardElement = (
     <div className="relative overflow-hidden rounded-xl flex-1 min-w-0">
       {/* Mobile Swipe Reveal Layer */}
       {Math.abs(swipeOffset) > 12 && (
         <div
-          className={`absolute inset-0 flex items-center justify-between px-4 text-xs font-bold text-white rounded-xl pointer-events-none ${
-            swipeOffset > 0 ? 'bg-emerald-600' : 'bg-indigo-600'
+          className={`absolute inset-0 flex items-center justify-between px-4 text-xs font-bold text-white rounded-xl pointer-events-none transition-colors ${
+            swipeOffset > 0
+              ? swipeLocked
+                ? 'bg-emerald-600'
+                : 'bg-emerald-600/80'
+              : swipeLocked
+              ? 'bg-indigo-600'
+              : 'bg-indigo-600/80'
           }`}
         >
           <span className="inline-flex items-center gap-1.5">
-            <Check className="w-4 h-4" />
-            Tandai Selesai
+            <Check className={`w-4 h-4 transition-transform ${swipeLocked && swipeOffset > 0 ? 'scale-125' : ''}`} />
+            {swipeLocked && swipeOffset > 0 ? 'Lepas: Selesai ✓' : 'Geser: Selesai'}
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            Geser ke Besok
-            <Calendar className="w-4 h-4" />
-          </span>
+          {onMoveToTomorrow && (
+            <span className="inline-flex items-center gap-1.5">
+              {swipeLocked && swipeOffset < 0 ? 'Lepas: Besok →' : 'Geser: Besok'}
+              <Calendar className={`w-4 h-4 transition-transform ${swipeLocked && swipeOffset < 0 ? 'scale-125' : ''}`} />
+            </span>
+          )}
         </div>
       )}
 

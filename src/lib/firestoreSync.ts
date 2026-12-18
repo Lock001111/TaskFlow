@@ -27,6 +27,7 @@ import {
   MAX_SUBTASKS,
   MAX_TASK_TEMPLATES,
   MAX_TITLE_LEN,
+  type ActiveSnoozeItem,
   type ActivityLogItem,
   type CategoryGroup,
   type CompletedHistoryItem,
@@ -297,15 +298,46 @@ function sanitizeSentNotifKeysForCloud(sentMap?: Record<string, string>): string
     .filter(Boolean);
 }
 
+function sanitizeActiveSnoozesForCloud(list?: ActiveSnoozeItem[]) {
+  const byTask = new Map<string, ActiveSnoozeItem>();
+  for (const item of list || []) {
+    if (!item || !item.taskId || !item.wakeAt) continue;
+    const taskId = String(item.taskId).trim().slice(0, 128);
+    const wakeAt = String(item.wakeAt).slice(0, 40);
+    if (!taskId || Number.isNaN(Date.parse(wakeAt))) continue;
+    const entry: ActiveSnoozeItem = {
+      id: sanitizeId(item.id, 'snz'),
+      taskId,
+      title: String(item.title || 'Pengingat Tugas').slice(0, 200),
+      body: String(item.body || '').slice(0, 400),
+      urgent: Boolean(item.urgent),
+      kind: item.kind === 'reminder' ? 'reminder' : 'deadline',
+      minutes: Math.max(1, Math.min(10080, Math.round(Number(item.minutes) || 15))),
+      snoozedAt: String(item.snoozedAt || new Date().toISOString()).slice(0, 40),
+      wakeAt,
+    };
+    const prev = byTask.get(taskId);
+    if (!prev || entry.wakeAt >= prev.wakeAt) {
+      byTask.set(taskId, entry);
+    }
+  }
+  return Array.from(byTask.values())
+    .sort((a, b) => a.wakeAt.localeCompare(b.wakeAt))
+    .slice(0, 40);
+}
+
 function mapCloudNotificationsPayload(d: Record<string, unknown>): {
   notifications: InAppNotification[];
   clearedAt: string | null;
   sentKeys: string[];
+  activeSnoozes: ActiveSnoozeItem[];
   hasNotificationsField: boolean;
   hasSentKeysField: boolean;
+  hasActiveSnoozesField: boolean;
 } {
   const hasNotificationsField = 'syncedNotifications' in d || 'notificationsClearedAt' in d;
   const hasSentKeysField = 'syncedSentNotifKeys' in d;
+  const hasActiveSnoozesField = 'activeSnoozes' in d;
   const clearedAt =
     typeof d.notificationsClearedAt === 'string' && d.notificationsClearedAt.trim()
       ? d.notificationsClearedAt.trim().slice(0, 40)
@@ -335,7 +367,17 @@ function mapCloudNotificationsPayload(d: Record<string, unknown>): {
   const sentKeys = Array.isArray(d.syncedSentNotifKeys)
     ? d.syncedSentNotifKeys.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 100)
     : [];
-  return { notifications, clearedAt, sentKeys, hasNotificationsField, hasSentKeysField };
+  const rawSnoozes = Array.isArray(d.activeSnoozes) ? d.activeSnoozes : [];
+  const activeSnoozes = sanitizeActiveSnoozesForCloud(rawSnoozes as ActiveSnoozeItem[]);
+  return {
+    notifications,
+    clearedAt,
+    sentKeys,
+    activeSnoozes,
+    hasNotificationsField,
+    hasSentKeysField,
+    hasActiveSnoozesField,
+  };
 }
 
 function fromFirestoreTime(val: unknown, fallbackIso: string): string {
@@ -478,7 +520,8 @@ export async function syncNotificationsToCloud(
   settings: WorkspaceSettings,
   notifications: InAppNotification[],
   clearedAt: string | null,
-  sentNotifications: Record<string, string>
+  sentNotifications: Record<string, string>,
+  activeSnoozes?: ActiveSnoozeItem[]
 ): Promise<void> {
   const path = `users/${userId}`;
   const ref = doc(db, 'users', userId);
@@ -488,6 +531,9 @@ export async function syncNotificationsToCloud(
       syncedNotifications: sanitizeInAppNotificationsForCloud(notifications),
       notificationsClearedAt: clearedAt ? clearedAt.slice(0, 40) : null,
       syncedSentNotifKeys: sanitizeSentNotifKeysForCloud(sentNotifications),
+      ...(activeSnoozes !== undefined
+        ? { activeSnoozes: sanitizeActiveSnoozesForCloud(activeSnoozes) }
+        : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -934,8 +980,10 @@ export interface CloudListenersCallbacks {
     notifications: InAppNotification[];
     clearedAt: string | null;
     sentKeys: string[];
+    activeSnoozes: ActiveSnoozeItem[];
     hasNotificationsField: boolean;
     hasSentKeysField: boolean;
+    hasActiveSnoozesField: boolean;
   }) => void;
   onTasksUpdate: (tasks: TaskItem[]) => void;
   onTrashUpdate?: (trashed: TrashedTaskItem[]) => void;

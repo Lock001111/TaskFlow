@@ -5,6 +5,9 @@ import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
@@ -18,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
@@ -41,10 +45,18 @@ public final class WidgetCloudSyncHelper {
     private WidgetCloudSyncHelper() {}
 
     public static void syncPendingAsync(final Context context) {
-        syncAndPullAsync(context, true);
+        syncAndPullAsync(context, true, false);
     }
 
     public static void syncAndPullAsync(final Context context, final boolean forcePull) {
+        syncAndPullAsync(context, forcePull, false);
+    }
+
+    public static void syncAndPullAsync(
+        final Context context,
+        final boolean forcePull,
+        final boolean showRefreshToast
+    ) {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext();
         EXECUTOR.execute(() -> {
@@ -53,15 +65,29 @@ public final class WidgetCloudSyncHelper {
                 scheduleFallbackJobInternal(appCtx);
             }
             boolean pushOk = syncPendingNow(appCtx);
+            boolean pullOk = false;
             long now = System.currentTimeMillis();
             if (forcePull || (now - lastPullAtMs >= PULL_COOLDOWN_MS)) {
-                boolean pullOk = pullSnapshotFromFirestore(appCtx);
+                pullOk = pullSnapshotFromFirestore(appCtx);
                 if (pullOk) {
                     lastPullAtMs = System.currentTimeMillis();
                 }
             }
             if (pushOk && !WidgetPrefs.hasPendingCloudSync(appCtx)) {
                 cancelFallbackJobInternal(appCtx);
+            }
+            if (forcePull) {
+                WidgetPrefs.broadcastUpdateAllWidgetsAsync(appCtx);
+            }
+            if (showRefreshToast) {
+                final String msg = pullOk
+                    ? "Widget disegarkan dari cloud"
+                    : (WidgetPrefs.getCloudAuthJson(appCtx) != null
+                        ? "Widget disegarkan (mode lokal)"
+                        : "Widget disegarkan");
+                new Handler(Looper.getMainLooper()).post(() ->
+                    Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
+                );
             }
         });
     }
@@ -218,7 +244,8 @@ public final class WidgetCloudSyncHelper {
         if (context == null) return true;
         synchronized (SYNC_LOCK) {
             List<JSONObject> pending = WidgetPrefs.getPendingCloudSyncTasks(context);
-            if (pending.isEmpty()) {
+            List<JSONObject> pendingCompletions = WidgetPrefs.getPendingCloudCompletions(context);
+            if (pending.isEmpty() && pendingCompletions.isEmpty()) {
                 cancelFallbackJobInternal(context);
                 return true;
             }
@@ -250,6 +277,45 @@ public final class WidgetCloudSyncHelper {
 
                     if (status == 200 || status == 409) {
                         WidgetPrefs.markCloudSyncedTask(context, taskId);
+                    } else {
+                        allOk = false;
+                    }
+                }
+
+                for (JSONObject comp : pendingCompletions) {
+                    String taskId = comp.optString("id", "").trim();
+                    String completedAt = comp.optString("completedAt", "").trim();
+                    if (taskId.isEmpty()) continue;
+                    if (completedAt.isEmpty()) {
+                        completedAt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+                            .format(new Date());
+                    }
+
+                    CompletionSyncResult res = commitTaskCompletionToFirestore(
+                        projectId,
+                        databaseId,
+                        uid,
+                        taskId,
+                        idToken,
+                        completedAt
+                    );
+                    if (res.httpCode == 401) {
+                        String nextToken = refreshAndUpdateAuth(context, auth);
+                        if (nextToken != null) {
+                            idToken = nextToken;
+                            res = commitTaskCompletionToFirestore(
+                                projectId,
+                                databaseId,
+                                uid,
+                                taskId,
+                                idToken,
+                                completedAt
+                            );
+                        }
+                    }
+
+                    if (res.ok) {
+                        WidgetPrefs.markCloudCompletedTask(context, taskId, res.regeneratedInCloud);
                     } else {
                         allOk = false;
                     }
@@ -927,6 +993,223 @@ public final class WidgetCloudSyncHelper {
             return code;
         } catch (Exception ignored) {
             return 0;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static class CompletionSyncResult {
+        final boolean ok;
+        final int httpCode;
+        final boolean regeneratedInCloud;
+
+        CompletionSyncResult(boolean ok, int httpCode, boolean regeneratedInCloud) {
+            this.ok = ok;
+            this.httpCode = httpCode;
+            this.regeneratedInCloud = regeneratedInCloud;
+        }
+    }
+
+    private static HttpResult fetchTaskDoc(
+        String projectId,
+        String databaseId,
+        String uid,
+        String taskId,
+        String idToken
+    ) {
+        HttpURLConnection conn = null;
+        try {
+            String endpoint = "https://firestore.googleapis.com/v1/projects/"
+                + URLEncoder.encode(projectId, "UTF-8")
+                + "/databases/"
+                + URLEncoder.encode(databaseId, "UTF-8")
+                + "/documents/users/"
+                + URLEncoder.encode(uid, "UTF-8")
+                + "/tasks/"
+                + URLEncoder.encode(taskId, "UTF-8");
+            URL url = new URL(endpoint);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Authorization", "Bearer " + idToken);
+            int code = conn.getResponseCode();
+            String body = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            return new HttpResult(code, body);
+        } catch (Exception ignored) {
+            return new HttpResult(0, null);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String computeNextCycleDate(
+        String baseDateStr,
+        String recurrence,
+        int customValue,
+        String customUnit
+    ) {
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        Calendar cal = Calendar.getInstance();
+        if (isValidDateStr(baseDateStr)) {
+            try {
+                Date parsed = fmt.parse(baseDateStr);
+                if (parsed != null) cal.setTime(parsed);
+            } catch (Exception ignored) {}
+        }
+        int step = Math.max(1, customValue);
+        if ("daily".equals(recurrence)) {
+            cal.add(Calendar.DAY_OF_MONTH, 1);
+        } else if ("weekly".equals(recurrence)) {
+            cal.add(Calendar.DAY_OF_MONTH, 7);
+        } else if ("monthly".equals(recurrence)) {
+            cal.add(Calendar.MONTH, 1);
+        } else if ("yearly".equals(recurrence)) {
+            cal.add(Calendar.YEAR, 1);
+        } else if ("custom".equals(recurrence)) {
+            if ("weeks".equals(customUnit)) cal.add(Calendar.DAY_OF_MONTH, step * 7);
+            else if ("months".equals(customUnit)) cal.add(Calendar.MONTH, step);
+            else if ("years".equals(customUnit)) cal.add(Calendar.YEAR, step);
+            else cal.add(Calendar.DAY_OF_MONTH, step);
+        }
+        return fmt.format(cal.getTime());
+    }
+
+    private static CompletionSyncResult commitTaskCompletionToFirestore(
+        String projectId,
+        String databaseId,
+        String uid,
+        String taskId,
+        String idToken,
+        String completedAtIso
+    ) {
+        HttpResult docRes = fetchTaskDoc(projectId, databaseId, uid, taskId, idToken);
+        if (docRes.code == 401) {
+            return new CompletionSyncResult(false, 401, false);
+        }
+        if (docRes.code == 404) {
+            return new CompletionSyncResult(true, 404, false);
+        }
+        if (docRes.code < 200 || docRes.code >= 300 || docRes.body == null) {
+            return new CompletionSyncResult(false, docRes.code, false);
+        }
+
+        HttpURLConnection conn = null;
+        try {
+            JSONObject docObj = new JSONObject(docRes.body);
+            JSONObject fields = docObj.optJSONObject("fields");
+            if (fields == null) {
+                return new CompletionSyncResult(false, 500, false);
+            }
+
+            String curStatus = readString(fields, "status", "active");
+            if ("completed".equals(curStatus)) {
+                return new CompletionSyncResult(true, 200, false);
+            }
+
+            String dueDate = readNullableString(fields, "dueDate");
+            boolean hasDl = readBool(fields, "hasDeadline", false) && isValidDateStr(dueDate);
+            String remDate = readNullableString(fields, "reminderDate");
+            boolean hasRem = !hasDl && readBool(fields, "hasReminder", false) && isValidDateStr(remDate);
+            String recurrence = readString(fields, "recurrence", "none");
+            boolean autoRegen = readBool(fields, "autoRegenerate", false);
+            boolean isRegen = (hasDl || hasRem) && !"none".equals(recurrence) && autoRegen;
+
+            JSONObject updateFields = new JSONObject();
+            JSONArray maskPaths = new JSONArray();
+
+            if (isRegen) {
+                String baseDate = hasDl ? dueDate : remDate;
+                int customVal = readInt(fields, "customIntervalValue", 1);
+                String customUnit = readString(fields, "customIntervalUnit", "days");
+                String nextDate = computeNextCycleDate(baseDate, recurrence, customVal, customUnit);
+                int curCycle = readInt(fields, "cycleCount", 1);
+
+                if (hasDl) {
+                    updateFields.put("dueDate", strVal(nextDate));
+                    maskPaths.put("dueDate");
+                } else {
+                    updateFields.put("reminderDate", strVal(nextDate));
+                    maskPaths.put("reminderDate");
+                }
+                updateFields.put("cycleCount", intVal(Math.min(100000, curCycle + 1)));
+                maskPaths.put("cycleCount");
+
+                boolean resetSubs = readBool(fields, "resetSubtasksOnRepeat", true);
+                if (resetSubs && fields.has("subtasks")) {
+                    JSONObject subWrap = fields.optJSONObject("subtasks");
+                    JSONObject arrVal = subWrap != null ? subWrap.optJSONObject("arrayValue") : null;
+                    JSONArray subVals = arrVal != null ? arrVal.optJSONArray("values") : null;
+                    if (subVals != null && subVals.length() > 0) {
+                        JSONArray nextSubVals = new JSONArray();
+                        for (int i = 0; i < subVals.length(); i++) {
+                            JSONObject item = subVals.optJSONObject(i);
+                            if (item == null) continue;
+                            JSONObject cloned = new JSONObject(item.toString());
+                            JSONObject mapVal = cloned.optJSONObject("mapValue");
+                            if (mapVal != null) {
+                                JSONObject mFields = mapVal.optJSONObject("fields");
+                                if (mFields == null) {
+                                    mFields = new JSONObject();
+                                    mapVal.put("fields", mFields);
+                                }
+                                mFields.put("done", boolVal(false));
+                                mFields.put("completedAt", nullVal());
+                            }
+                            nextSubVals.put(cloned);
+                        }
+                        updateFields.put("subtasks", arrayVal(nextSubVals));
+                        maskPaths.put("subtasks");
+                    }
+                }
+            } else {
+                String safeCompletedAt = completedAtIso.length() > 40
+                    ? completedAtIso.substring(0, 40)
+                    : completedAtIso;
+                updateFields.put("status", strVal("completed"));
+                updateFields.put("completedAt", strVal(safeCompletedAt));
+                maskPaths.put("status");
+                maskPaths.put("completedAt");
+            }
+
+            String docPath = "projects/" + projectId + "/databases/" + databaseId
+                + "/documents/users/" + uid + "/tasks/" + taskId;
+            String endpoint = "https://firestore.googleapis.com/v1/projects/"
+                + URLEncoder.encode(projectId, "UTF-8")
+                + "/databases/"
+                + URLEncoder.encode(databaseId, "UTF-8")
+                + "/documents:commit";
+
+            JSONObject updateDoc = new JSONObject()
+                .put("name", docPath)
+                .put("fields", updateFields);
+
+            JSONArray transforms = new JSONArray()
+                .put(new JSONObject().put("fieldPath", "updatedAt").put("setToServerValue", "REQUEST_TIME"));
+
+            JSONObject write = new JSONObject()
+                .put("update", updateDoc)
+                .put("updateMask", new JSONObject().put("fieldPaths", maskPaths))
+                .put("currentDocument", new JSONObject().put("exists", true))
+                .put("updateTransforms", transforms);
+
+            JSONObject payload = new JSONObject().put("writes", new JSONArray().put(write));
+
+            URL url = new URL(endpoint);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(12000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization", "Bearer " + idToken);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            return new CompletionSyncResult(code >= 200 && code < 300, code, isRegen);
+        } catch (Exception ignored) {
+            return new CompletionSyncResult(false, 0, false);
         } finally {
             if (conn != null) conn.disconnect();
         }
