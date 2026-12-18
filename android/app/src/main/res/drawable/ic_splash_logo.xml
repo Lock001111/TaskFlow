@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <group
+        android:translateX="78"
+        android:translateY="78"
+        android:scaleX="0.2578125"
+        android:scaleY="0.2578125">
+        <!-- Main rounded icon card -->
+        <path
+            android:fillColor="#4F46E5"
+            android:pathData="M116,0 L396,0 A116,116 0 0,1 512,116 L512,396 A116,116 0 0,1 396,512 L116,512 A116,116 0 0,1 0,396 L0,116 A116,116 0 0,1 116,0 Z" />
+        <!-- Clipboard sheet -->
+        <path
+            android:fillColor="#F8FAFC"
+            android:pathData="M140,108 L372,108 A44,44 0 0,1 416,152 L416,376 A44,44 0 0,1 372,420 L140,420 A44,44 0 0,1 96,376 L96,152 A44,44 0 0,1 140,108 Z" />
+        <!-- Top clip bar -->
+        <path
+            android:fillColor="#1E1B4B"
+            android:pathData="M190,74 L322,74 A22,22 0 0,1 344,96 L344,110 A22,22 0 0,1 322,132 L190,132 A22,22 0 0,1 168,110 L168,96 A22,22 0 0,1 190,74 Z" />
+        <!-- Clip pin -->
+        <path
+            android:fillColor="#38BDF8"
+            android:pathData="M256,93 A10,10 0 1,1 255.9,93 Z" />
+        <!-- Checkmark -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M164,252 L218,306 L348,176"
+            android:strokeColor="#10B981"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="38" />
+        <!-- Bottom subtle line -->
+        <path
+            android:fillColor="#CBD5E1"
+            android:pathData="M168,346 L344,346 A12,12 0 0,1 356,358 L356,358 A12,12 0 0,1 344,370 L168,370 A12,12 0 0,1 156,358 L156,358 A12,12 0 0,1 168,346 Z" />
+        <!-- Reminder badge circle -->
+        <path
+            android:fillColor="#F59E0B"
+            android:pathData="M394,80 A46,46 0 1,1 393.9,80 Z" />
+        <!-- Clock hands -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:pathData="M394,102 L394,128 L410,138"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="10" />
+    </group>
+</vector>

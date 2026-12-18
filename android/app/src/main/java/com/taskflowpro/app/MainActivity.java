@@ -1,10 +1,18 @@
 package com.taskflowpro.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginHandle;
@@ -13,14 +21,30 @@ import com.taskflowpro.app.widget.WidgetPrefs;
 import ee.forgr.capacitor.social.login.GoogleProvider;
 import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
 import ee.forgr.capacitor.social.login.SocialLoginPlugin;
+import java.lang.ref.WeakReference;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
+    private View splashOverlayView;
+    private boolean splashDismissed = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable splashTimeoutRunnable = this::dismissSplashOverlay;
+
     private static class WidgetJsBridge {
         private final Context appContext;
+        private final WeakReference<MainActivity> activityRef;
 
-        WidgetJsBridge(Context context) {
-            this.appContext = context.getApplicationContext();
+        WidgetJsBridge(MainActivity activity) {
+            this.appContext = activity.getApplicationContext();
+            this.activityRef = new WeakReference<>(activity);
+        }
+
+        @JavascriptInterface
+        public void notifyAppReady() {
+            MainActivity act = activityRef.get();
+            if (act != null) {
+                act.runOnUiThread(act::dismissSplashOverlay);
+            }
         }
 
         @JavascriptInterface
@@ -64,10 +88,59 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         }
     }
 
+    private void attachSplashOverlay() {
+        try {
+            ViewGroup rootContent = findViewById(android.R.id.content);
+            if (rootContent == null || splashOverlayView != null) return;
+            splashOverlayView = LayoutInflater.from(this).inflate(
+                R.layout.view_native_splash_overlay,
+                rootContent,
+                false
+            );
+            rootContent.addView(splashOverlayView);
+            mainHandler.postDelayed(splashTimeoutRunnable, 7000);
+        } catch (Exception e) {
+            Log.w("TaskFlowSplash", "Failed to attach native splash overlay", e);
+        }
+    }
+
+    private void dismissSplashOverlay() {
+        mainHandler.removeCallbacks(splashTimeoutRunnable);
+        if (splashDismissed || splashOverlayView == null) return;
+        splashDismissed = true;
+        final View overlay = splashOverlayView;
+        overlay.animate()
+            .alpha(0f)
+            .setDuration(260)
+            .setListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    removeOverlayView(overlay);
+                }
+
+                @Override
+                public void onAnimationCancel(Animator animation) {
+                    removeOverlayView(overlay);
+                }
+            })
+            .start();
+    }
+
+    private void removeOverlayView(View overlay) {
+        if (overlay != null && overlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) overlay.getParent()).removeView(overlay);
+        }
+        if (splashOverlayView == overlay) {
+            splashOverlayView = null;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        attachSplashOverlay();
         if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setBackgroundColor(ContextCompat.getColor(this, R.color.splash_bg));
             getBridge().getWebView().addJavascriptInterface(new WidgetJsBridge(this), "AndroidBridge");
         }
         WidgetCloudSyncHelper.ensurePeriodicSyncScheduled(this);

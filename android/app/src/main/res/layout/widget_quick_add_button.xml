@@ -11,15 +11,57 @@
     android:paddingTop="6dp"
     android:paddingBottom="6dp">
 
-    <TextView
-        android:id="@+id/widget_qab_label"
-        android:layout_width="wrap_content"
+    <ImageView
+        android:id="@+id/widget_qab_icon"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:background="@drawable/widget_qab_icon_ring"
+        android:contentDescription="@string/app_name"
+        android:padding="2dp"
+        android:scaleType="fitCenter"
+        android:src="@mipmap/ic_launcher_round" />
+
+    <LinearLayout
+        android:id="@+id/widget_qab_text_wrap"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:gravity="center"
-        android:maxLines="1"
-        android:text="+ Catat"
-        android:textColor="#FFFFFF"
-        android:textSize="13.5sp"
-        android:textStyle="bold" />
+        android:layout_marginStart="8dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_qab_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="+ Catat Cepat"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_qab_sublabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="-1dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/app_name"
+            android:textColor="#DBEAFE"
+            android:textSize="10.5sp" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/widget_qab_plus_badge"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/widget_qab_icon_ring"
+        android:contentDescription="+ Catat Cepat"
+        android:padding="4dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_widget_plus"
+        android:visibility="gone" />
 </LinearLayout>

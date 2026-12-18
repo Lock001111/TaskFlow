@@ -113,6 +113,47 @@ function nextWeekdayDate(targetDay: number): Date {
   return addDays(now, diff);
 }
 
+const TOD_PATTERN = 'pagi|siang|sore|petang|malam';
+
+function resolveHourWithPeriod(rawHour: number, period?: string | null): number {
+  const h = rawHour;
+  if (!period) return ((h % 24) + 24) % 24;
+  const p = period.toLowerCase();
+  if (p === 'pagi') {
+    return h === 12 ? 0 : h;
+  }
+  if (p === 'siang') {
+    return h >= 1 && h <= 5 ? h + 12 : h;
+  }
+  if (p === 'sore' || p === 'petang') {
+    return h >= 1 && h <= 8 ? h + 12 : h;
+  }
+  if (p === 'malam') {
+    if (h === 12) return 0;
+    return h >= 6 && h <= 11 ? h + 12 : h;
+  }
+  return ((h % 24) + 24) % 24;
+}
+
+function formatTimeWithModifier(
+  rawHour: number,
+  period: string | null | undefined,
+  modifier: string | null | undefined,
+  offsetMinutes: number
+): string {
+  const baseH = resolveHourWithPeriod(rawHour, period);
+  let totalMins = baseH * 60;
+  if (modifier && modifier.toLowerCase() === 'kurang') {
+    totalMins -= offsetMinutes;
+  } else {
+    totalMins += offsetMinutes;
+  }
+  totalMins = ((totalMins % 1440) + 1440) % 1440;
+  const hh = Math.floor(totalMins / 60);
+  const mm = totalMins % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
 export function parseQuickTaskInput(
   rawInput: string,
   categories: CategoryGroup[],
@@ -425,38 +466,99 @@ export function parseQuickTaskInput(
     }
   }
 
-  // 6. Time parsing
-  const timeRegex = /(?:^|\s)(?:(?:jam|pukul)\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?=\s|$)/i;
+  // 6. Time parsing (supports HH:MM [tod], H <tod> [lebih/lewat/kurang M menit], H lebih/kurang M <tod>, setengah H <tod>, jam H, standalone tod)
+  const timeRegex = new RegExp(
+    `(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])[:.]([0-5]\\d)(?:\\s+(${TOD_PATTERN}))?(?=\\s|$)`,
+    'i'
+  );
   const timeMatch = working.match(timeRegex);
   if (timeMatch) {
-    const hh = String(Number(timeMatch[1])).padStart(2, '0');
-    const mm = timeMatch[2];
-    parsedTime = `${hh}:${mm}`;
+    parsedTime = formatTimeWithModifier(
+      Number(timeMatch[1]),
+      timeMatch[3],
+      null,
+      Number(timeMatch[2])
+    );
     tokensDetected.push(parsedTime);
     working = working.replace(timeMatch[0], ' ');
   } else {
-    const jamOnlyRegex = /(?:^|\s)(?:jam|pukul)\s+([01]?\d|2[0-3])(?=\s|$)/i;
-    const jamMatch = working.match(jamOnlyRegex);
-    if (jamMatch) {
-      const hh = String(Number(jamMatch[1])).padStart(2, '0');
-      parsedTime = `${hh}:00`;
-      tokensDetected.push(`jam ${hh}:00`);
-      working = working.replace(jamMatch[0], ' ');
+    const hourTodOffsetRegex = new RegExp(
+      `(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])\\s+(${TOD_PATTERN})(?:\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?)?(?=\\s|$)`,
+      'i'
+    );
+    const hourOffsetTodRegex = new RegExp(
+      `(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?\\s+(${TOD_PATTERN})(?=\\s|$)`,
+      'i'
+    );
+    const jamOffsetRegex =
+      /(?:^|\s)(?:jam|pukul)\s+([01]?\d|2[0-3])\s+(lebih|lewat|kurang)\s+([0-5]?\d)(?:\s*(?:menit|mnt))?(?=\s|$)/i;
+    const halfHourRegex = new RegExp(
+      `(?:^|\\s)(?:(?:jam|pukul)\\s+)?setengah\\s+(1[0-2]|[1-9])(?:\\s+(${TOD_PATTERN}))?(?=\\s|$)`,
+      'i'
+    );
+
+    const halfM = working.match(halfHourRegex);
+    const hTodM = !halfM ? working.match(hourTodOffsetRegex) : null;
+    const hOffsetTodM = !halfM && !hTodM ? working.match(hourOffsetTodRegex) : null;
+    const jamOffsetM = !halfM && !hTodM && !hOffsetTodM ? working.match(jamOffsetRegex) : null;
+
+    if (halfM) {
+      const targetH = Number(halfM[1]);
+      const baseH = targetH === 1 ? 12 : targetH - 1;
+      parsedTime = formatTimeWithModifier(baseH, halfM[2], null, 30);
+      tokensDetected.push(`${halfM[0].trim()} (${parsedTime})`);
+      working = working.replace(halfM[0], ' ');
+    } else if (hTodM) {
+      parsedTime = formatTimeWithModifier(
+        Number(hTodM[1]),
+        hTodM[2],
+        hTodM[3],
+        hTodM[4] ? Number(hTodM[4]) : 0
+      );
+      tokensDetected.push(`${hTodM[0].trim()} (${parsedTime})`);
+      working = working.replace(hTodM[0], ' ');
+    } else if (hOffsetTodM) {
+      parsedTime = formatTimeWithModifier(
+        Number(hOffsetTodM[1]),
+        hOffsetTodM[4],
+        hOffsetTodM[2],
+        Number(hOffsetTodM[3])
+      );
+      tokensDetected.push(`${hOffsetTodM[0].trim()} (${parsedTime})`);
+      working = working.replace(hOffsetTodM[0], ' ');
+    } else if (jamOffsetM) {
+      parsedTime = formatTimeWithModifier(
+        Number(jamOffsetM[1]),
+        null,
+        jamOffsetM[2],
+        Number(jamOffsetM[3])
+      );
+      tokensDetected.push(`${jamOffsetM[0].trim()} (${parsedTime})`);
+      working = working.replace(jamOffsetM[0], ' ');
     } else {
-      const todRegex = /(?:^|\s)(pagi|siang|sore|malam)(?=\s|$)/i;
-      const todMatch = working.match(todRegex);
-      if (todMatch) {
-        const tod = todMatch[1].toLowerCase();
-        parsedTime =
-          tod === 'pagi'
-            ? '08:00'
-            : tod === 'siang'
-            ? '12:00'
-            : tod === 'sore'
-            ? '16:00'
-            : '19:30';
-        tokensDetected.push(`${todMatch[1]} (${parsedTime})`);
-        working = working.replace(todMatch[0], ' ');
+      const jamOnlyRegex = /(?:^|\s)(?:jam|pukul)\s+([01]?\d|2[0-3])(?=\s|$)/i;
+      const jamMatch = working.match(jamOnlyRegex);
+      if (jamMatch) {
+        const hh = String(Number(jamMatch[1])).padStart(2, '0');
+        parsedTime = `${hh}:00`;
+        tokensDetected.push(`jam ${hh}:00`);
+        working = working.replace(jamMatch[0], ' ');
+      } else {
+        const todRegex = new RegExp(`(?:^|\\s)(${TOD_PATTERN})(?=\\s|$)`, 'i');
+        const todMatch = working.match(todRegex);
+        if (todMatch) {
+          const tod = todMatch[1].toLowerCase();
+          parsedTime =
+            tod === 'pagi'
+              ? '08:00'
+              : tod === 'siang'
+              ? '12:00'
+              : tod === 'sore' || tod === 'petang'
+              ? '16:00'
+              : '19:30';
+          tokensDetected.push(`${todMatch[1]} (${parsedTime})`);
+          working = working.replace(todMatch[0], ' ');
+        }
       }
     }
   }
@@ -768,9 +870,13 @@ export function validateQuickPresetTrigger(
     .replace(new RegExp(`(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?\\d{1,2}\\s+(?:${MONTH_NAME_PATTERN})(?:\\s*,?\\s*\\d{2,4})?(?=\\s|$)`, 'gi'), ' ')
     .replace(new RegExp(`(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(?:${MONTH_NAME_PATTERN})\\s+\\d{1,2}(?:\\s*,?\\s*\\d{2,4})?(?=\\s|$)`, 'gi'), ' ')
     .replace(/(?:^|\s)(?:tanggal\s+|tgl\s+)?\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?(?=\s|$)/gi, ' ')
-    .replace(/(?:^|\s)(?:(?:jam|pukul)\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?=\s|$)/gi, ' ')
+    .replace(new RegExp(`(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])[:.]([0-5]\\d)(?:\\s+(?:${TOD_PATTERN}))?(?=\\s|$)`, 'gi'), ' ')
+    .replace(new RegExp(`(?:^|\\s)(?:(?:jam|pukul)\\s+)?setengah\\s+(?:1[0-2]|[1-9])(?:\\s+(?:${TOD_PATTERN}))?(?=\\s|$)`, 'gi'), ' ')
+    .replace(new RegExp(`(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])\\s+(?:${TOD_PATTERN})(?:\\s+(?:lebih|lewat|kurang)\\s+[0-5]?\\d(?:\\s*(?:menit|mnt))?)?(?=\\s|$)`, 'gi'), ' ')
+    .replace(new RegExp(`(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])\\s+(?:lebih|lewat|kurang)\\s+[0-5]?\\d(?:\\s*(?:menit|mnt))?\\s+(?:${TOD_PATTERN})(?=\\s|$)`, 'gi'), ' ')
+    .replace(/(?:^|\s)(?:jam|pukul)\s+([01]?\d|2[0-3])\s+(?:lebih|lewat|kurang)\s+[0-5]?\d(?:\s*(?:menit|mnt))?(?=\s|$)/gi, ' ')
     .replace(/(?:^|\s)(?:jam|pukul)\s+([01]?\d|2[0-3])(?=\s|$)/gi, ' ')
-    .replace(/(?:^|\s)(pagi|siang|sore|malam)(?=\s|$)/gi, ' ')
+    .replace(new RegExp(`(?:^|\\s)(?:${TOD_PATTERN})(?=\\s|$)`, 'gi'), ' ')
     .trim();
 
   if (leftover.length > 0 || parsed.tokensDetected.length === 0) {

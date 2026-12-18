@@ -781,10 +781,10 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
         </div>
       </div>
 
-      {/* Embedded Quick Add defaulting to Today */}
+      {/* Embedded Quick Add defaulting to No Deadline / No Reminder */}
       <QuickAddBar
         variant="inline"
-        defaultDatePreset="today"
+        defaultDatePreset="none"
         categories={categories}
         knownTags={knownTags}
         quickPresets={quickPresets}

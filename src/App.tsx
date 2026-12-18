@@ -666,6 +666,15 @@ export default function App() {
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
           void hideNativeSplashScreen();
+          try {
+            (
+              window as unknown as {
+                AndroidBridge?: { notifyAppReady?: () => void };
+              }
+            ).AndroidBridge?.notifyAppReady?.();
+          } catch {
+            // Ignore outside Android native WebView
+          }
         });
       });
       if (isCapacitorNativeRuntime()) {
@@ -5312,10 +5321,13 @@ export default function App() {
           <img
             src={`${import.meta.env.BASE_URL}icon.svg`}
             alt="TaskFlow Pro"
-            className="w-12 h-12 rounded-2xl shadow-md opacity-90"
+            className="w-16 h-16 rounded-2xl shadow-lg animate-pulse"
           />
-          <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 tracking-wide">
+          <span className="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight">
             TaskFlow Pro
+          </span>
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Menyiapkan ruang kerja...
           </span>
         </div>
       </div>

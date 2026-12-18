@@ -24,7 +24,7 @@ const config: CapacitorConfig = {
       launchAutoHide: false,
       launchShowDuration: 450,
       launchFadeOutDuration: 320,
-      backgroundColor: '#4f46e5',
+      backgroundColor: '#f8fafc',
       showSpinner: false,
       androidScaleType: 'CENTER_CROP',
     },

@@ -128,6 +128,43 @@ public final class QuickTaskParser {
         return cal;
     }
 
+    private static final String TOD_PATTERN = "pagi|siang|sore|petang|malam";
+
+    private static int resolveHourWithPeriod(int rawHour, String period) {
+        if (period == null || period.trim().isEmpty()) {
+            return ((rawHour % 24) + 24) % 24;
+        }
+        String p = period.toLowerCase(Locale.ROOT);
+        if ("pagi".equals(p)) {
+            return rawHour == 12 ? 0 : rawHour;
+        }
+        if ("siang".equals(p)) {
+            return (rawHour >= 1 && rawHour <= 5) ? (rawHour + 12) : rawHour;
+        }
+        if ("sore".equals(p) || "petang".equals(p)) {
+            return (rawHour >= 1 && rawHour <= 8) ? (rawHour + 12) : rawHour;
+        }
+        if ("malam".equals(p)) {
+            if (rawHour == 12) return 0;
+            return (rawHour >= 6 && rawHour <= 11) ? (rawHour + 12) : rawHour;
+        }
+        return ((rawHour % 24) + 24) % 24;
+    }
+
+    private static String formatTimeWithModifier(int rawHour, String period, String modifier, int offsetMinutes) {
+        int baseH = resolveHourWithPeriod(rawHour, period);
+        int totalMins = baseH * 60;
+        if (modifier != null && "kurang".equalsIgnoreCase(modifier)) {
+            totalMins -= offsetMinutes;
+        } else {
+            totalMins += offsetMinutes;
+        }
+        totalMins = ((totalMins % 1440) + 1440) % 1440;
+        int hh = totalMins / 60;
+        int mm = totalMins % 60;
+        return String.format(Locale.US, "%02d:%02d", hh, mm);
+    }
+
     private static Pattern buildPhrasePattern(String phrase) {
         return Pattern.compile(
             "(^|[\\s,.;:!?(\\[\\\"'])(" + Pattern.quote(phrase) + ")(?=$|[\\s,.;:!?\\)\\\"'])",
@@ -598,38 +635,95 @@ public final class QuickTaskParser {
             }
         }
 
-        // 6. Time parsing
+        // 6. Time parsing (supports HH:MM [tod], H <tod> [lebih/lewat/kurang M menit], H lebih/kurang M <tod>, setengah H <tod>, jam H, standalone tod)
         String parsedTime = null;
         Matcher timeM = Pattern.compile(
-            "(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])[:.]([0-5]\\d)(?=\\s|$)",
+            "(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])[:.]([0-5]\\d)(?:\\s+(" + TOD_PATTERN + "))?(?=\\s|$)",
             Pattern.CASE_INSENSITIVE
         ).matcher(working);
         if (timeM.find()) {
-            int hh = Integer.parseInt(timeM.group(1));
-            int mm = Integer.parseInt(timeM.group(2));
-            parsedTime = String.format(Locale.US, "%02d:%02d", hh, mm);
+            parsedTime = formatTimeWithModifier(
+                Integer.parseInt(timeM.group(1)),
+                timeM.group(3),
+                null,
+                Integer.parseInt(timeM.group(2))
+            );
             working = working.substring(0, timeM.start()) + " " + working.substring(timeM.end());
         } else {
-            Matcher jamM = Pattern.compile(
-                "(?:^|\\s)(?:jam|pukul)\\s+([01]?\\d|2[0-3])(?=\\s|$)",
+            Matcher halfM = Pattern.compile(
+                "(?:^|\\s)(?:(?:jam|pukul)\\s+)?setengah\\s+(1[0-2]|[1-9])(?:\\s+(" + TOD_PATTERN + "))?(?=\\s|$)",
                 Pattern.CASE_INSENSITIVE
             ).matcher(working);
-            if (jamM.find()) {
-                int hh = Integer.parseInt(jamM.group(1));
-                parsedTime = String.format(Locale.US, "%02d:00", hh);
-                working = working.substring(0, jamM.start()) + " " + working.substring(jamM.end());
+            if (halfM.find()) {
+                int targetH = Integer.parseInt(halfM.group(1));
+                int baseH = (targetH == 1) ? 12 : (targetH - 1);
+                parsedTime = formatTimeWithModifier(baseH, halfM.group(2), null, 30);
+                working = working.substring(0, halfM.start()) + " " + working.substring(halfM.end());
             } else {
-                Matcher todM = Pattern.compile(
-                    "(?:^|\\s)(pagi|siang|sore|malam)(?=\\s|$)",
+                Matcher hTodM = Pattern.compile(
+                    "(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])\\s+(" + TOD_PATTERN + ")(?:\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?)?(?=\\s|$)",
                     Pattern.CASE_INSENSITIVE
                 ).matcher(working);
-                if (todM.find()) {
-                    String tod = todM.group(1).toLowerCase(Locale.ROOT);
-                    if ("pagi".equals(tod)) parsedTime = "08:00";
-                    else if ("siang".equals(tod)) parsedTime = "12:00";
-                    else if ("sore".equals(tod)) parsedTime = "16:00";
-                    else parsedTime = "19:30";
-                    working = working.substring(0, todM.start()) + " " + working.substring(todM.end());
+                if (hTodM.find()) {
+                    int off = hTodM.group(4) != null ? Integer.parseInt(hTodM.group(4)) : 0;
+                    parsedTime = formatTimeWithModifier(
+                        Integer.parseInt(hTodM.group(1)),
+                        hTodM.group(2),
+                        hTodM.group(3),
+                        off
+                    );
+                    working = working.substring(0, hTodM.start()) + " " + working.substring(hTodM.end());
+                } else {
+                    Matcher hOffsetTodM = Pattern.compile(
+                        "(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?\\s+(" + TOD_PATTERN + ")(?=\\s|$)",
+                        Pattern.CASE_INSENSITIVE
+                    ).matcher(working);
+                    if (hOffsetTodM.find()) {
+                        parsedTime = formatTimeWithModifier(
+                            Integer.parseInt(hOffsetTodM.group(1)),
+                            hOffsetTodM.group(4),
+                            hOffsetTodM.group(2),
+                            Integer.parseInt(hOffsetTodM.group(3))
+                        );
+                        working = working.substring(0, hOffsetTodM.start()) + " " + working.substring(hOffsetTodM.end());
+                    } else {
+                        Matcher jamOffsetM = Pattern.compile(
+                            "(?:^|\\s)(?:jam|pukul)\\s+([01]?\\d|2[0-3])\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?(?=\\s|$)",
+                            Pattern.CASE_INSENSITIVE
+                        ).matcher(working);
+                        if (jamOffsetM.find()) {
+                            parsedTime = formatTimeWithModifier(
+                                Integer.parseInt(jamOffsetM.group(1)),
+                                null,
+                                jamOffsetM.group(2),
+                                Integer.parseInt(jamOffsetM.group(3))
+                            );
+                            working = working.substring(0, jamOffsetM.start()) + " " + working.substring(jamOffsetM.end());
+                        } else {
+                            Matcher jamM = Pattern.compile(
+                                "(?:^|\\s)(?:jam|pukul)\\s+([01]?\\d|2[0-3])(?=\\s|$)",
+                                Pattern.CASE_INSENSITIVE
+                            ).matcher(working);
+                            if (jamM.find()) {
+                                int hh = Integer.parseInt(jamM.group(1));
+                                parsedTime = String.format(Locale.US, "%02d:00", hh);
+                                working = working.substring(0, jamM.start()) + " " + working.substring(jamM.end());
+                            } else {
+                                Matcher todM = Pattern.compile(
+                                    "(?:^|\\s)(" + TOD_PATTERN + ")(?=\\s|$)",
+                                    Pattern.CASE_INSENSITIVE
+                                ).matcher(working);
+                                if (todM.find()) {
+                                    String tod = todM.group(1).toLowerCase(Locale.ROOT);
+                                    if ("pagi".equals(tod)) parsedTime = "08:00";
+                                    else if ("siang".equals(tod)) parsedTime = "12:00";
+                                    else if ("sore".equals(tod) || "petang".equals(tod)) parsedTime = "16:00";
+                                    else parsedTime = "19:30";
+                                    working = working.substring(0, todM.start()) + " " + working.substring(todM.end());
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

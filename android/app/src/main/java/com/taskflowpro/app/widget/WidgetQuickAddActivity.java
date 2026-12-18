@@ -368,11 +368,6 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
                     defaultCategory = targetCat;
                 }
             }
-            String filterMode = WidgetPrefs.getFilterMode(this, appWidgetId);
-            if (WidgetPrefs.FILTER_FOCUS.equals(filterMode)) {
-                defaultFocusDate = todayStr();
-                selectedDate = defaultFocusDate;
-            }
         }
 
         refreshScheduleChips();
