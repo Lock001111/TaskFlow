@@ -145,7 +145,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     if (targetEl?.closest('input, textarea, select, [data-no-swipe="true"]')) return;
     const t = e.touches[0];
     // Reserve far-left screen edge for opening mobile navigation drawer
-    if (t.clientX <= 36) return;
+    if (t.clientX <= 24) return;
     hapticFiredRef.current = null;
     touchRef.current = { x: t.clientX, y: t.clientY, lock: null };
   };
@@ -169,6 +169,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     }
 
     if (touchRef.current.lock === 'h') {
+      e.stopPropagation();
       const maxLeft = onMoveToTomorrow ? -105 : 0;
       const clamped = Math.max(maxLeft, Math.min(105, dx));
       if (clamped >= 72 && hapticFiredRef.current !== 'right') {
@@ -232,6 +233,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       )}
 
       <article
+        data-swipe-card={task.status === 'active' ? 'true' : undefined}
         draggable={draggableCard}
         onDragStart={
           draggableCard && onDragStartCard

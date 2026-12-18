@@ -66,7 +66,7 @@ const SwipeableFocusRow: React.FC<SwipeableFocusRowProps> = ({
     if (targetEl?.closest('input, textarea, select, [data-no-swipe="true"]')) return;
     const t = e.touches[0];
     // Reserve far-left edge for navigation drawer gesture
-    if (t.clientX <= 36) return;
+    if (t.clientX <= 24) return;
     hapticFiredRef.current = null;
     touchRef.current = { x: t.clientX, y: t.clientY, lock: null };
   };
@@ -90,6 +90,7 @@ const SwipeableFocusRow: React.FC<SwipeableFocusRowProps> = ({
     }
 
     if (touchRef.current.lock === 'h') {
+      e.stopPropagation();
       const maxLeft = onSwipeLeft ? -105 : 0;
       const clamped = Math.max(maxLeft, Math.min(105, dx));
       if (clamped >= 72 && hapticFiredRef.current !== 'right') {
@@ -126,7 +127,7 @@ const SwipeableFocusRow: React.FC<SwipeableFocusRowProps> = ({
   const radiusClass = compact ? 'rounded-lg' : 'rounded-xl';
 
   return (
-    <div className={`relative overflow-hidden ${radiusClass}`}>
+    <div data-swipe-card="true" className={`relative overflow-hidden ${radiusClass}`}>
       {Math.abs(swipeOffset) > 12 && (
         <div
           className={`absolute inset-0 flex items-center justify-between px-3.5 text-xs font-bold text-white ${radiusClass} pointer-events-none transition-colors ${

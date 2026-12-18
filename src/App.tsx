@@ -5733,6 +5733,12 @@ export default function App() {
     if (!sidebarOpen) {
       if (overlayStackRef.current.length > 0) return;
       if (hasHorizontalScrollAncestor(e.target)) return;
+      const targetEl =
+        e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement;
+      if (touch.clientX > 24 && targetEl?.closest('[data-swipe-card="true"]')) {
+        edgeSwipeRef.current = null;
+        return;
+      }
       // Wide inward zone so user can swipe right comfortably without hitting Android's left-edge Back gesture
       const maxOpenStartX = Math.min(280, Math.round(window.innerWidth * 0.65));
       if (touch.clientX <= maxOpenStartX) {
