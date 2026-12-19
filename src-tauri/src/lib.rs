@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent, Wry};
+use tauri::webview::NewWindowResponse;
+use tauri::{
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry,
+};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
@@ -20,6 +23,29 @@ struct DesktopInfo {
     platform: String,
     autostart_enabled: bool,
     minimize_to_tray: bool,
+}
+
+fn is_allowed_oauth_popup(url: &tauri::Url) -> bool {
+    let raw = url.as_str();
+    if raw.is_empty() || raw == "about:blank" || url.scheme() == "about" {
+        return true;
+    }
+    if let Some(host) = url.host_str() {
+        let h = host.to_ascii_lowercase();
+        if h == "accounts.google.com"
+            || h == "apis.google.com"
+            || h == "firebaseapp.com"
+            || h.ends_with(".firebaseapp.com")
+            || h == "web.app"
+            || h.ends_with(".web.app")
+            || h == "tauri.localhost"
+            || h == "localhost"
+            || h == "127.0.0.1"
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -222,13 +248,38 @@ pub fn run() {
 
             tray_builder.build(app)?;
 
-            // Start minimized to tray when launched automatically at Windows login
+            // Start hidden to tray when launched automatically at Windows login
             let launched_autostart = std::env::args().any(|arg| arg == "--autostart");
-            if launched_autostart {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
-                }
+            let popup_app_handle = app.handle().clone();
+
+            let mut main_builder =
+                WebviewWindowBuilder::new(app.handle(), "main", WebviewUrl::App("index.html".into()))
+                    .title("TaskFlow Pro")
+                    .inner_size(1200.0, 800.0)
+                    .min_inner_size(420.0, 560.0)
+                    .resizable(true)
+                    .fullscreen(false)
+                    .center()
+                    .visible(!launched_autostart)
+                    .on_new_window(move |url, _features| {
+                        // Allow Firebase Auth / Google OAuth popups (including initial about:blank)
+                        // so window.opener postMessage handshake succeeds inside WebView2.
+                        if is_allowed_oauth_popup(&url) {
+                            return NewWindowResponse::Allow;
+                        }
+                        if url.scheme() == "http" || url.scheme() == "https" {
+                            let _ = popup_app_handle
+                                .opener()
+                                .open_url(url.as_str(), None::<&str>);
+                        }
+                        NewWindowResponse::Deny
+                    });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                main_builder = main_builder.icon(icon)?;
             }
+
+            main_builder.build()?;
 
             Ok(())
         })
