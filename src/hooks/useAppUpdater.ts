@@ -82,7 +82,7 @@ export function useAppUpdater({
             const body = isNativeAndroid
               ? `Versi terpasang v${res.currentVersion}. Ketuk untuk mengunduh & memasang APK terbaru.`
               : isDesktopApp
-              ? `Versi desktop terpasang v${res.currentVersion}. Klik untuk mengunduh installer Windows terbaru.`
+              ? `Versi desktop terpasang v${res.currentVersion}. Klik untuk mengunduh & memasang pembaruan Windows terbaru langsung dari aplikasi.`
               : `Versi web aktif v${res.currentVersion}. Klik untuk memilih perbarui sekarang atau abaikan.`;
             const nowIso = new Date().toISOString();
 
@@ -123,14 +123,14 @@ export function useAppUpdater({
               isNativeAndroid
                 ? `TaskFlow Pro v${res.latestVersion} siap dipasang.`
                 : isDesktopApp
-                ? `Installer Windows v${res.latestVersion} siap diunduh.`
+                ? `Pembaruan Windows v${res.latestVersion} siap diunduh & dipasang.`
                 : `Versi v${res.latestVersion} tersedia. Pilih perbarui atau nanti.`,
               'info',
               {
                 actionLabel: isNativeAndroid
                   ? 'Update APK'
                   : isDesktopApp
-                  ? 'Unduh Update'
+                  ? 'Update Desktop'
                   : 'Pilih Update',
                 onAction: () => setApkUpdateModalOpen(true),
                 durationMs: 9000,

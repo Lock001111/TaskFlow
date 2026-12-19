@@ -7,6 +7,15 @@ export interface DesktopInfo {
   minimizeToTray: boolean;
 }
 
+export interface DesktopUpdateStatus {
+  status: 'idle' | 'downloading' | 'installing' | 'error';
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  version: string;
+  error: string | null;
+}
+
 interface TauriCoreLike {
   invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 }
@@ -147,6 +156,84 @@ export async function setDesktopMinimizeToTray(enabled: boolean): Promise<boolea
   }
 }
 
+export async function hideQuickAddWindow(): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('hide_quick_add_window');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function submitQuickAddTask(payloadJson: string): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('submit_quick_add_task', { payloadJson });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function getDesktopUpdateStatus(): Promise<DesktopUpdateStatus | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    return await invoke<DesktopUpdateStatus>('get_desktop_update_status');
+  } catch {
+    return null;
+  }
+}
+
+export async function downloadAndInstallDesktopUpdate(
+  url: string,
+  version: string
+): Promise<{ ok: boolean; error?: string }> {
+  const invoke = getTauriInvoke();
+  if (!invoke) {
+    return { ok: false, error: 'Bridge desktop tidak tersedia.' };
+  }
+  try {
+    await invoke('download_and_install_desktop_update', { url: url.trim(), version: version.trim() });
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err || 'Gagal memulai unduhan pembaruan.'),
+    };
+  }
+}
+
+export async function subscribeDesktopUpdateProgress(
+  onStatus: (status: DesktopUpdateStatus) => void
+): Promise<() => void> {
+  if (!isTauriDesktopRuntime()) return () => {};
+  const listen = getTauriListen();
+  if (!listen) return () => {};
+  try {
+    const unlisten = await listen<DesktopUpdateStatus>(
+      'taskflow://desktop-update-progress',
+      (event) => {
+        if (event?.payload && typeof event.payload.status === 'string') {
+          onStatus(event.payload);
+        }
+      }
+    );
+    return () => {
+      try {
+        unlisten();
+      } catch {
+        // Ignore unlisten error
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}
+
 export async function sendDesktopNotification(title: string, body: string): Promise<boolean> {
   const invoke = getTauriInvoke();
   if (!invoke) return false;
@@ -188,6 +275,53 @@ export async function subscribeDesktopTrayActions(
       ) {
         onAction(payload);
       }
+    });
+    return () => {
+      try {
+        unlisten();
+      } catch {
+        // Ignore unlisten error
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export async function subscribeDesktopQuickAddSubmit(
+  onSubmit: (payloadJson: string) => void
+): Promise<() => void> {
+  if (!isTauriDesktopRuntime()) return () => {};
+  const listen = getTauriListen();
+  if (!listen) return () => {};
+  try {
+    const unlisten = await listen<string>('taskflow://quick-add-submit', (event) => {
+      const raw = String(event?.payload || '').trim();
+      if (raw) {
+        onSubmit(raw);
+      }
+    });
+    return () => {
+      try {
+        unlisten();
+      } catch {
+        // Ignore unlisten error
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export async function subscribeDesktopQuickAddReset(
+  onReset: () => void
+): Promise<() => void> {
+  if (!isTauriDesktopRuntime()) return () => {};
+  const listen = getTauriListen();
+  if (!listen) return () => {};
+  try {
+    const unlisten = await listen<unknown>('taskflow://quick-add-reset', () => {
+      onReset();
     });
     return () => {
       try {

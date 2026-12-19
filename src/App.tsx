@@ -174,6 +174,7 @@ import {
   getStoredMinimizeToTrayPreference,
   isTauriDesktopRuntime,
   setDesktopMinimizeToTray,
+  subscribeDesktopQuickAddSubmit,
   subscribeDesktopTrayActions,
 } from './lib/desktopBridge';
 import {
@@ -3807,6 +3808,7 @@ export default function App() {
     });
 
     let unsubDesktopTray: (() => void) | null = null;
+    let unsubDesktopQuickAdd: (() => void) | null = null;
     if (isTauriDesktopRuntime()) {
       void getDesktopInfo();
       void setDesktopMinimizeToTray(getStoredMinimizeToTrayPreference());
@@ -3833,6 +3835,27 @@ export default function App() {
       }).then((cleanup) => {
         unsubDesktopTray = cleanup;
       });
+      void subscribeDesktopQuickAddSubmit((payloadJson) => {
+        try {
+          const parsedPayload = JSON.parse(payloadJson) as QuickAddSubmitPayload;
+          if (parsedPayload && typeof parsedPayload.title === 'string' && parsedPayload.title.trim()) {
+            runtimeHandlersRef.current.handleQuickCreate(parsedPayload);
+            void dispatchSystemPushNotification(
+              'Tugas Baru Ditambahkan',
+              parsedPayload.title.trim(),
+              `tray_quick_add_${Date.now()}`,
+              false,
+              undefined,
+              undefined,
+              'reminder'
+            );
+          }
+        } catch {
+          // Ignore malformed quick-add payload
+        }
+      }).then((cleanup) => {
+        unsubDesktopQuickAdd = cleanup;
+      });
     }
 
     return () => {
@@ -3843,6 +3866,7 @@ export default function App() {
       if (unsubNativeNotifs) void unsubNativeNotifs();
       if (unsubCapacitorLifecycle) void unsubCapacitorLifecycle();
       if (unsubDesktopTray) unsubDesktopTray();
+      if (unsubDesktopQuickAdd) unsubDesktopQuickAdd();
     };
   }, [closeTopmostOverlay, popTopInlineCancel]);
 
