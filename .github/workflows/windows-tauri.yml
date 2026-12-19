@@ -42,25 +42,16 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Sync version from package.json into Tauri configs
-        shell: pwsh
-        run: |
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          $ver = $pkg.version
-          "APP_VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "VITE_APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "VITE_GITHUB_REPO=${{ github.repository }}" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-          $conf = Get-Content src-tauri/tauri.conf.json -Raw
-          $conf = [regex]::Replace($conf, '"version"\s*:\s*"[^"]+"', "`"version`": `"$ver`"")
-          Set-Content src-tauri/tauri.conf.json $conf -NoNewline
-
-          $cargo = Get-Content src-tauri/Cargo.toml -Raw
-          $cargo = [regex]::Replace($cargo, '(?m)^version\s*=\s*"[^"]+"', "version = `"$ver`"")
-          Set-Content src-tauri/Cargo.toml $cargo -NoNewline
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/sync-tauri-version.mjs
 
       - name: Build Windows NSIS & MSI installers
         shell: pwsh
-        run: npx @tauri-apps/cli@2 build
+        env:
+          RUST_BACKTRACE: 1
+          CARGO_TERM_COLOR: always
+        run: npx --yes @tauri-apps/cli@2 build
 
       - name: Collect Windows installers
         shell: pwsh
@@ -74,7 +65,12 @@ jobs:
           if ($msi) {
             Copy-Item $msi.FullName "windows-release-out/TaskFlowPro-v$($env:APP_VER)-windows.msi"
           }
-          Get-ChildItem windows-release-out
+          $out = @(Get-ChildItem windows-release-out -File -ErrorAction SilentlyContinue)
+          if ($out.Count -eq 0) {
+            Write-Error "Tidak ada installer Windows yang dihasilkan di src-tauri/target/release/bundle/."
+            exit 1
+          }
+          $out
 
       - name: Upload Windows installer artifacts
         uses: actions/upload-artifact@v6
@@ -89,8 +85,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "v$($env:APP_VER)"
-          $files = Get-ChildItem windows-release-out -File | ForEach-Object { $_.FullName }
-          if (-not $files -or $files.Count -eq 0) {
+          $files = @(Get-ChildItem windows-release-out -File | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) {
             Write-Error "Tidak ada installer Windows yang dihasilkan."
             exit 1
           }

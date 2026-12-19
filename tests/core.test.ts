@@ -293,4 +293,14 @@ describe('desktopBridge & version parity', () => {
     assert.equal(tauriConf.version, pkg.version);
     assert.equal(cargoMatch?.[1], pkg.version);
   });
+
+  it('uses valid explicit autostart permissions in Tauri capabilities', () => {
+    const cap = JSON.parse(readFileSync('src-tauri/capabilities/default.json', 'utf8')) as {
+      permissions: string[];
+    };
+    assert.equal(cap.permissions.includes('autostart:default'), false);
+    assert.equal(cap.permissions.includes('autostart:allow-enable'), true);
+    assert.equal(cap.permissions.includes('autostart:allow-disable'), true);
+    assert.equal(cap.permissions.includes('autostart:allow-is-enabled'), true);
+  });
 });
