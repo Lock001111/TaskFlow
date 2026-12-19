@@ -572,6 +572,7 @@ fn send_desktop_notification(
         }
     }
 
+    #[cfg(not(target_os = "windows"))]
     let _ = (task_id, urgent, kind, snooze_minutes, snooze_label, tag);
     app.notification()
         .builder()
