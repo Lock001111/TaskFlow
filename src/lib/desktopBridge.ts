@@ -234,14 +234,87 @@ export async function subscribeDesktopUpdateProgress(
   }
 }
 
-export async function sendDesktopNotification(title: string, body: string): Promise<boolean> {
+export interface DesktopNotificationOptions {
+  taskId?: string;
+  urgent?: boolean;
+  kind?: 'deadline' | 'reminder';
+  snoozeMinutes?: number;
+  snoozeLabel?: string;
+  tag?: string;
+}
+
+export interface DesktopNotificationAction {
+  action: 'complete' | 'snooze' | 'open';
+  taskId: string;
+  kind: 'deadline' | 'reminder';
+  snoozeMinutes: number;
+  tag: string;
+}
+
+export async function sendDesktopNotification(
+  title: string,
+  body: string,
+  options?: DesktopNotificationOptions
+): Promise<boolean> {
   const invoke = getTauriInvoke();
   if (!invoke) return false;
   try {
-    await invoke('send_desktop_notification', { title, body });
+    await invoke('send_desktop_notification', {
+      title,
+      body,
+      taskId: options?.taskId || null,
+      urgent: Boolean(options?.urgent),
+      kind: options?.kind || 'deadline',
+      snoozeMinutes:
+        typeof options?.snoozeMinutes === 'number'
+          ? Math.max(1, Math.min(10080, Math.round(options.snoozeMinutes)))
+          : null,
+      snoozeLabel: options?.snoozeLabel || null,
+      tag: options?.tag || null,
+    });
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function subscribeDesktopNotificationAction(
+  onAction: (payload: DesktopNotificationAction) => void
+): Promise<() => void> {
+  if (!isTauriDesktopRuntime()) return () => {};
+  const listen = getTauriListen();
+  if (!listen) return () => {};
+  try {
+    const unlisten = await listen<DesktopNotificationAction>(
+      'taskflow://notification-action',
+      (event) => {
+        const payload = event?.payload;
+        if (!payload || !payload.taskId) return;
+        if (
+          payload.action === 'complete' ||
+          payload.action === 'snooze' ||
+          payload.action === 'open'
+        ) {
+          onAction({
+            action: payload.action,
+            taskId: String(payload.taskId),
+            kind: payload.kind === 'reminder' ? 'reminder' : 'deadline',
+            snoozeMinutes:
+              typeof payload.snoozeMinutes === 'number' ? payload.snoozeMinutes : 15,
+            tag: String(payload.tag || ''),
+          });
+        }
+      }
+    );
+    return () => {
+      try {
+        unlisten();
+      } catch {
+        // Ignore unlisten error
+      }
+    };
+  } catch {
+    return () => {};
   }
 }
 

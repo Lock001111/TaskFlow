@@ -135,7 +135,6 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   );
   const isCurrentlyDismissed = Boolean(
     !isNativeAndroid &&
-      !isDesktopApp &&
       dismissedWebVersion &&
       dismissedWebVersion === targetVersion
   );
@@ -512,13 +511,27 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
               </>
             ) : isDesktopApp ? (
               <>
+                {hasUpdate && onDismissWebVersion && !isCurrentlyDismissed && (
+                  <button
+                    type="button"
+                    disabled={isDesktopDownloading}
+                    onClick={() => {
+                      onDismissWebVersion(targetVersion);
+                      onClose();
+                    }}
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    Abaikan Versi Ini
+                  </button>
+                )}
+
                 <button
                   type="button"
                   disabled={desktopStatus?.status === 'installing'}
                   onClick={onClose}
                   className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
                 >
-                  Tutup
+                  {hasUpdate ? 'Nanti' : 'Tutup'}
                 </button>
                 {(desktopUrl || updateInfo?.releaseUrl) && (
                   <button

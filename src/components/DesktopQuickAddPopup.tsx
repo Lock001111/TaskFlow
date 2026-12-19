@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BellRing, CalendarClock, Clock, Plus, Sparkles, Tag, X } from 'lucide-react';
+import {
+  BellRing,
+  CalendarClock,
+  Clock,
+  Hash,
+  Plus,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
 import type { CategoryGroup, Priority } from '../types/taskflow';
 import type { QuickAddSubmitPayload } from './QuickAddBar';
 import { parseQuickTaskInput } from '../lib/quickParse';
@@ -7,6 +15,8 @@ import { loadLocalState } from '../lib/storage';
 import {
   addDays,
   formatDisplayDate,
+  getPriorityMeta,
+  getRecurrenceLabel,
   resolveQuickAddDefaultDateTime,
   sanitizeTagList,
   toDateStr,
@@ -36,7 +46,7 @@ export const DesktopQuickAddPopup: React.FC = () => {
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>('deadline');
+  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>('none');
   const [dateValue, setDateValue] = useState(() => toDateStr(new Date()));
   const [timeValue, setTimeValue] = useState('09:00');
   const [category, setCategory] = useState('Umum');
@@ -44,6 +54,7 @@ export const DesktopQuickAddPopup: React.FC = () => {
   const [priority, setPriority] = useState<Priority>('medium');
   const [manualScheduleTouched, setManualScheduleTouched] = useState(false);
   const [manualCategoryTouched, setManualCategoryTouched] = useState(false);
+  const [manualSubcategoryTouched, setManualSubcategoryTouched] = useState(false);
   const [manualPriorityTouched, setManualPriorityTouched] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -89,7 +100,7 @@ export const DesktopQuickAddPopup: React.FC = () => {
   const resetForm = useCallback(() => {
     setTitle('');
     setDescription('');
-    setScheduleMode('deadline');
+    setScheduleMode('none');
     const resolved = resolveQuickAddDefaultDateTime(defaultTimeConfig);
     setDateValue(resolved.date);
     setTimeValue(resolved.time);
@@ -97,6 +108,7 @@ export const DesktopQuickAddPopup: React.FC = () => {
     setPriority('medium');
     setManualScheduleTouched(false);
     setManualCategoryTouched(false);
+    setManualSubcategoryTouched(false);
     setManualPriorityTouched(false);
     setErrorMsg(null);
     setSubmitting(false);
@@ -146,29 +158,58 @@ export const DesktopQuickAddPopup: React.FC = () => {
     [title, categories, knownTags, defaultTimeConfig]
   );
 
+  // Follow parsed category/subcategory unless manually overridden
+  const activeCategoryName = manualCategoryTouched
+    ? category
+    : parsed.category || category || categories[0]?.name || 'Umum';
+
   const selectedCategoryObj = useMemo(
-    () => categories.find((c) => c.name === (manualCategoryTouched ? category : parsed.category || category)),
-    [categories, category, manualCategoryTouched, parsed.category]
+    () => categories.find((c) => c.name === activeCategoryName),
+    [categories, activeCategoryName]
   );
 
-  const activeCategoryName = manualCategoryTouched ? category : parsed.category || category;
-  const activePriority: Priority = manualPriorityTouched ? priority : parsed.priority || priority;
+  const rawActiveSubcategory = manualSubcategoryTouched
+    ? subcategory
+    : parsed.subcategory || '';
+
+  const matchedExistingSub =
+    selectedCategoryObj?.subcategories?.find(
+      (s) => s.toLowerCase() === rawActiveSubcategory.toLowerCase()
+    ) || '';
+
+  const activeSubcategory =
+    matchedExistingSub || (!manualSubcategoryTouched && parsed.subcategory ? parsed.subcategory : '');
+
+  const activePriority: Priority = manualPriorityTouched
+    ? priority
+    : parsed.priority || priority;
+
+  // Default stays 'none' until natural parsing detects a schedule or user manually switches mode
+  const parsedScheduleMode: ScheduleMode =
+    parsed.explicitSchedule === 'reminder' || parsed.hasReminder
+      ? 'reminder'
+      : parsed.explicitSchedule === 'deadline' || parsed.hasDeadline
+      ? 'deadline'
+      : 'none';
+
   const activeScheduleMode: ScheduleMode = manualScheduleTouched
     ? scheduleMode
-    : parsed.hasReminder
-    ? 'reminder'
-    : parsed.hasDeadline
-    ? 'deadline'
-    : parsed.explicitSchedule === 'none'
-    ? 'none'
-    : scheduleMode;
+    : parsedScheduleMode;
 
   const activeDate = manualScheduleTouched
     ? dateValue
     : parsed.dueDate || parsed.reminderDate || dateValue;
+
   const activeTime = manualScheduleTouched
     ? timeValue
     : parsed.dueTime || parsed.reminderTime || timeValue;
+
+  const hasDeadline = activeScheduleMode === 'deadline';
+  const hasReminder = activeScheduleMode === 'reminder';
+  const cleanPreviewTitle = (parsed.title || title).trim() || 'Tugas Baru';
+  const prioMeta = getPriorityMeta(activePriority);
+  const recurrence = parsed.recurrence || 'none';
+  const tags = sanitizeTagList(parsed.tags);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -183,14 +224,11 @@ export const DesktopQuickAddPopup: React.FC = () => {
     setSubmitting(true);
     setErrorMsg(null);
 
-    const hasDeadline = activeScheduleMode === 'deadline';
-    const hasReminder = activeScheduleMode === 'reminder';
-
     const payload: QuickAddSubmitPayload = {
       title: cleanTitle,
       description: description.trim(),
       category: activeCategoryName || categories[0]?.name || 'Umum',
-      subcategory: selectedCategoryObj?.subcategories?.includes(subcategory) ? subcategory : '',
+      subcategory: activeSubcategory,
       priority: activePriority,
       hasDeadline,
       dueDate: hasDeadline ? activeDate || toDateStr(new Date()) : null,
@@ -198,8 +236,8 @@ export const DesktopQuickAddPopup: React.FC = () => {
       hasReminder,
       reminderDate: hasReminder ? activeDate || toDateStr(new Date()) : null,
       reminderTime: hasReminder ? activeTime || '09:00' : null,
-      recurrence: parsed.recurrence || 'none',
-      tags: sanitizeTagList(parsed.tags),
+      recurrence: hasDeadline || hasReminder ? recurrence : 'none',
+      tags,
       needsDetails: false,
     };
 
@@ -214,38 +252,32 @@ export const DesktopQuickAddPopup: React.FC = () => {
 
   const todayStr = toDateStr(new Date());
   const tomorrowStr = toDateStr(addDays(new Date(), 1));
+  const showDateRow = activeScheduleMode !== 'none';
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col select-none">
-      {/* Header */}
-      <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
-            <Plus className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-sm font-bold leading-tight truncate">Catat Tugas Baru</h1>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight truncate">
-              Simpan cepat tanpa membuka jendela utama
-            </p>
-          </div>
+    <div className="h-screen w-full overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col select-none">
+      {/* Compact Header (no duplicate X button — uses native Windows titlebar close) */}
+      <div className="px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2 shrink-0">
+        <div className="w-6.5 h-6.5 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
+          <Zap className="w-3.5 h-3.5" />
         </div>
-        <button
-          type="button"
-          onClick={() => void hideQuickAddWindow()}
-          aria-label="Tutup"
-          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-xs font-extrabold tracking-tight leading-tight truncate">
+            Catat Cepat Tugas Baru
+          </h1>
+          <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-tight truncate">
+            Dukung parsing otomatis tanggal, jam, kategori/subkategori, #tag, &amp; !prioritas
+          </p>
+        </div>
       </div>
 
-      {/* Form */}
-      <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 flex flex-col p-4 gap-3">
-        <div className="space-y-1.5">
-          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-            Judul Tugas
-          </label>
+      {/* Form — designed to fit in one clean view without vertical scroll */}
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        className="flex-1 min-h-0 flex flex-col p-3 gap-2.5"
+      >
+        {/* Title / Smart Input */}
+        <div className="space-y-1 shrink-0">
           <input
             ref={titleInputRef}
             type="text"
@@ -254,47 +286,80 @@ export const DesktopQuickAddPopup: React.FC = () => {
               setTitle(e.target.value);
               if (errorMsg) setErrorMsg(null);
             }}
-            placeholder="Contoh: Kirim laporan besok 14:00 #kerja !tinggi"
+            placeholder='Ketik cepat: "Kirim laporan besok 14:00 #Kerja !tinggi"'
             autoFocus
-            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
-          {parsed.tokensDetected.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10.5px] text-indigo-700 dark:text-indigo-300">
-              <Sparkles className="w-3 h-3 shrink-0" />
-              <span className="font-medium">
-                Terdeteksi: {parsed.tokensDetected.join(' · ')}
-              </span>
-              {parsed.tags.length > 0 && (
-                <span className="inline-flex items-center gap-0.5 text-slate-600 dark:text-slate-300">
-                  <Tag className="w-2.5 h-2.5" />
-                  {parsed.tags.map((t) => `#${t}`).join(' ')}
-                </span>
-              )}
-            </div>
+        </div>
+
+        {/* Full Live Parsing Preview (mirrors QuickAddBar) */}
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] bg-indigo-50/75 dark:bg-indigo-950/35 border border-indigo-200/75 dark:border-indigo-900/60 rounded-lg px-2.5 py-1.5 min-h-[44px] content-center shrink-0">
+          <span className="inline-flex items-center gap-1 font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
+            <Sparkles className="w-3 h-3" />
+            Hasil:
+          </span>
+          <span className="font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[180px]">
+            &ldquo;{cleanPreviewTitle}&rdquo;
+          </span>
+          <span className="text-slate-400">·</span>
+          {hasDeadline && activeDate ? (
+            <span className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300 font-semibold tabular-nums">
+              <CalendarClock className="w-3 h-3 shrink-0" />
+              Deadline: {formatDisplayDate(activeDate, activeTime)}
+            </span>
+          ) : hasReminder && activeDate ? (
+            <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 font-semibold tabular-nums">
+              <BellRing className="w-3 h-3 shrink-0" />
+              Reminder: {formatDisplayDate(activeDate, activeTime)}
+            </span>
+          ) : (
+            <span className="text-slate-500 dark:text-slate-400 font-medium">
+              Tanpa Jadwal
+            </span>
           )}
+          <span className="text-slate-400">·</span>
+          <span className="text-slate-700 dark:text-slate-200 font-medium truncate max-w-[165px]">
+            {activeCategoryName}
+            {activeSubcategory ? ` / ${activeSubcategory}` : ''}
+          </span>
+          <span
+            className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold leading-none ${prioMeta.badgeClass}`}
+          >
+            {prioMeta.label}
+          </span>
+          {recurrence !== 'none' && (
+            <span className="text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+              · {getRecurrenceLabel(recurrence)}
+            </span>
+          )}
+          {tags.map((tg) => (
+            <span
+              key={tg}
+              className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+            >
+              <Hash className="w-2.5 h-2.5" />
+              {tg}
+            </span>
+          ))}
         </div>
 
-        <div className="space-y-1">
-          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-            Catatan (opsional)
-          </label>
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={2}
-            placeholder="Detail singkat tugas..."
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-        </div>
+        {/* Optional Note */}
+        <textarea
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          rows={2}
+          placeholder="Catatan tambahan (opsional)..."
+          className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500 shrink-0"
+        />
 
-        {/* Schedule Mode */}
-        <div className="space-y-2">
+        {/* Schedule Mode Toggle */}
+        <div className="space-y-1.5 shrink-0">
           <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800/80">
             {(
               [
+                { id: 'none', label: 'Tanpa Jadwal', Icon: Clock },
                 { id: 'deadline', label: 'Deadline', Icon: CalendarClock },
                 { id: 'reminder', label: 'Pengingat', Icon: BellRing },
-                { id: 'none', label: 'Tanpa Jadwal', Icon: Clock },
               ] as const
             ).map(({ id, label, Icon }) => {
               const active = activeScheduleMode === id;
@@ -308,7 +373,7 @@ export const DesktopQuickAddPopup: React.FC = () => {
                   }}
                   className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                     active
-                      ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
@@ -319,81 +384,73 @@ export const DesktopQuickAddPopup: React.FC = () => {
             })}
           </div>
 
-          {activeScheduleMode !== 'none' && (
-            <div className="space-y-1.5">
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="date"
-                  value={activeDate}
-                  onChange={(e) => {
-                    setManualScheduleTouched(true);
-                    setDateValue(e.target.value);
-                  }}
-                  className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                <input
-                  type="time"
-                  value={activeTime}
-                  onChange={(e) => {
-                    setManualScheduleTouched(true);
-                    setTimeValue(e.target.value);
-                  }}
-                  className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManualScheduleTouched(true);
-                      setDateValue(todayStr);
-                    }}
-                    className={`px-2 py-1 rounded-md border text-[10.5px] font-semibold cursor-pointer ${
-                      activeDate === todayStr
-                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    Hari Ini
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManualScheduleTouched(true);
-                      setDateValue(tomorrowStr);
-                    }}
-                    className={`px-2 py-1 rounded-md border text-[10.5px] font-semibold cursor-pointer ${
-                      activeDate === tomorrowStr
-                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    Besok
-                  </button>
-                </div>
-                <span className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
-                  {formatDisplayDate(activeDate, activeTime)}
-                </span>
-              </div>
+          {showDateRow && (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="date"
+                value={activeDate}
+                onChange={(e) => {
+                  setManualScheduleTouched(true);
+                  setDateValue(e.target.value);
+                }}
+                className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <input
+                type="time"
+                value={activeTime}
+                onChange={(e) => {
+                  setManualScheduleTouched(true);
+                  setTimeValue(e.target.value);
+                }}
+                className="w-[96px] shrink-0 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setManualScheduleTouched(true);
+                  setDateValue(todayStr);
+                }}
+                className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer shrink-0 ${
+                  activeDate === todayStr
+                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Hari Ini
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualScheduleTouched(true);
+                  setDateValue(tomorrowStr);
+                }}
+                className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer shrink-0 ${
+                  activeDate === tomorrowStr
+                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Besok
+              </button>
             </div>
           )}
         </div>
 
-        {/* Category & Priority */}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+        {/* Category, Subcategory, and Priority on one compact row */}
+        <div className="grid grid-cols-3 gap-2 shrink-0">
+          <div className="space-y-0.5 min-w-0">
+            <label className="block text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
               Kategori
             </label>
             <select
               value={activeCategoryName}
               onChange={(e) => {
                 setManualCategoryTouched(true);
+                setManualSubcategoryTouched(true);
                 setCategory(e.target.value);
                 setSubcategory('');
               }}
-              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               {categories.map((c) => (
                 <option key={c.id || c.name} value={c.name}>
@@ -402,8 +459,39 @@ export const DesktopQuickAddPopup: React.FC = () => {
               ))}
             </select>
           </div>
-          <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+
+          <div className="space-y-0.5 min-w-0">
+            <label className="block text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
+              Subkategori
+            </label>
+            <select
+              value={activeSubcategory}
+              disabled={!selectedCategoryObj || selectedCategoryObj.subcategories.length === 0}
+              onChange={(e) => {
+                setManualSubcategoryTouched(true);
+                setSubcategory(e.target.value);
+              }}
+              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs disabled:opacity-55 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="">
+                {selectedCategoryObj && selectedCategoryObj.subcategories.length > 0
+                  ? 'Tanpa subkategori'
+                  : 'Tidak ada'}
+              </option>
+              {activeSubcategory &&
+                !(selectedCategoryObj?.subcategories || []).includes(activeSubcategory) && (
+                  <option value={activeSubcategory}>{activeSubcategory}</option>
+                )}
+              {(selectedCategoryObj?.subcategories || []).map((sub) => (
+                <option key={sub} value={sub}>
+                  {sub}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-0.5 min-w-0">
+            <label className="block text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
               Prioritas
             </label>
             <select
@@ -412,7 +500,7 @@ export const DesktopQuickAddPopup: React.FC = () => {
                 setManualPriorityTouched(true);
                 setPriority(e.target.value as Priority);
               }}
-              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               <option value="low">Rendah</option>
               <option value="medium">Sedang</option>
@@ -422,34 +510,14 @@ export const DesktopQuickAddPopup: React.FC = () => {
           </div>
         </div>
 
-        {selectedCategoryObj && selectedCategoryObj.subcategories.length > 0 && (
-          <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-              Subkategori (opsional)
-            </label>
-            <select
-              value={subcategory}
-              onChange={(e) => setSubcategory(e.target.value)}
-              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="">Tanpa subkategori</option>
-              {selectedCategoryObj.subcategories.map((sub) => (
-                <option key={sub} value={sub}>
-                  {sub}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
         {errorMsg && (
-          <div className="px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs font-medium text-rose-700 dark:text-rose-300">
+          <div className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-[11px] font-medium text-rose-700 dark:text-rose-300 shrink-0">
             {errorMsg}
           </div>
         )}
 
         {/* Footer */}
-        <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800">
+        <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800 shrink-0">
           <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
             Esc batal · Enter simpan
           </span>
@@ -457,14 +525,14 @@ export const DesktopQuickAddPopup: React.FC = () => {
             <button
               type="button"
               onClick={() => void hideQuickAddWindow()}
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               Batal
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               {submitting ? 'Menyimpan...' : 'Simpan Tugas'}

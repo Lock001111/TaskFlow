@@ -65,14 +65,14 @@ export function useAppUpdater({
         }
 
         if (res.hasUpdate) {
-          const isWebDismissed =
-            !isPackagedApp &&
+          const isVersionDismissed =
+            !isNativeAndroid &&
             !isManual &&
             dismissedWebVersion &&
             dismissedWebVersion === res.latestVersion &&
-            !res.swUpdateReady;
+            (isDesktopApp || !res.swUpdateReady);
 
-          if (!isWebDismissed) {
+          if (!isVersionDismissed) {
             const notifId = `app_update_${res.latestVersion}`;
             const title = isNativeAndroid
               ? `Update Tersedia: TaskFlow Pro v${res.latestVersion}`

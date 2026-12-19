@@ -276,7 +276,14 @@ export async function dispatchSystemPushNotification(
   }
 
   if (isTauriDesktopRuntime()) {
-    const sent = await sendDesktopNotification(title, body);
+    const sent = await sendDesktopNotification(title, body, {
+      taskId,
+      urgent,
+      kind,
+      snoozeMinutes: effectiveSnooze,
+      snoozeLabel: snoozeText,
+      tag,
+    });
     if (sent) return true;
   }
 

@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -38,10 +38,28 @@ impl Default for DesktopUpdateStatus {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct SavedWindowState {
+    maximized: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopNotificationActionPayload {
+    action: String, // "complete" | "snooze" | "open"
+    task_id: String,
+    kind: String,
+    snooze_minutes: u32,
+    tag: String,
+}
+
 struct DesktopState {
     minimize_to_tray: AtomicBool,
     update_in_progress: AtomicBool,
     update_status: Mutex<DesktopUpdateStatus>,
+    last_maximized: AtomicBool,
+    pending_maximize: AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -51,6 +69,50 @@ struct DesktopInfo {
     platform: String,
     autostart_enabled: bool,
     minimize_to_tray: bool,
+}
+
+fn window_state_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join("window-state.json"))
+}
+
+fn load_window_state(app: &AppHandle) -> SavedWindowState {
+    let Some(path) = window_state_path(app) else {
+        return SavedWindowState::default();
+    };
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return SavedWindowState::default();
+    };
+    serde_json::from_str::<SavedWindowState>(&content).unwrap_or_default()
+}
+
+fn save_window_state(app: &AppHandle, maximized: bool) {
+    let Some(path) = window_state_path(app) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(&SavedWindowState { maximized }) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+fn sync_main_window_maximized_state(app: &AppHandle, window: &tauri::Window) {
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    if !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let is_max = window.is_maximized().unwrap_or(false);
+    let state = app.state::<DesktopState>();
+    let prev = state.last_maximized.swap(is_max, Ordering::Relaxed);
+    if prev != is_max {
+        save_window_state(app, is_max);
+    }
 }
 
 fn is_allowed_oauth_popup(url: &tauri::Url) -> bool {
@@ -115,8 +177,15 @@ fn set_and_emit_update_status(app: &AppHandle, status: DesktopUpdateStatus) {
 
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        let should_maximize = app
+            .state::<DesktopState>()
+            .pending_maximize
+            .swap(false, Ordering::Relaxed);
         let _ = window.show();
         let _ = window.unminimize();
+        if should_maximize {
+            let _ = window.maximize();
+        }
         let _ = window.set_focus();
     }
 }
@@ -137,7 +206,7 @@ fn show_quick_add_window(app: &AppHandle) {
         WebviewUrl::App("index.html?window=quick-add".into()),
     )
     .title("Catat Tugas Baru — TaskFlow Pro")
-    .inner_size(460.0, 480.0)
+    .inner_size(520.0, 540.0)
     .resizable(false)
     .maximizable(false)
     .minimizable(false)
@@ -227,10 +296,16 @@ fn download_installer_to_temp(
     url: &str,
     version: &str,
 ) -> Result<(PathBuf, bool), String> {
-    let is_msi = url.to_ascii_lowercase().split('?').next().unwrap_or("").ends_with(".msi");
+    let is_msi = url
+        .to_ascii_lowercase()
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .ends_with(".msi");
     let ext = if is_msi { "msi" } else { "exe" };
     let safe_ver = sanitize_version_for_filename(version);
-    let target_path = std::env::temp_dir().join(format!("TaskFlowPro-v{safe_ver}-windows-setup.{ext}"));
+    let target_path =
+        std::env::temp_dir().join(format!("TaskFlowPro-v{safe_ver}-windows-setup.{ext}"));
 
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
@@ -245,7 +320,10 @@ fn download_installer_to_temp(
         .map_err(|e| format!("Gagal terhubung ke server unduhan: {e}"))?;
 
     if response.status() >= 400 {
-        return Err(format!("Server mengembalikan status HTTP {}.", response.status()));
+        return Err(format!(
+            "Server mengembalikan status HTTP {}.",
+            response.status()
+        ));
     }
 
     let total_bytes: u64 = response
@@ -296,7 +374,6 @@ fn download_installer_to_temp(
     file.flush()
         .map_err(|e| format!("Gagal menyelesaikan penulisan file installer: {e}"))?;
 
-    // Reject tiny HTML error pages
     if downloaded < 100 * 1024 {
         let _ = std::fs::remove_file(&target_path);
         return Err("File installer tidak valid atau berukuran terlalu kecil.".to_string());
@@ -314,7 +391,10 @@ fn download_and_install_desktop_update(
 ) -> Result<(), String> {
     let trimmed_url = url.trim().to_string();
     if !is_allowed_update_url(&trimmed_url) {
-        return Err("URL pembaruan tidak valid. Hanya rilis resmi GitHub (https) yang diizinkan.".to_string());
+        return Err(
+            "URL pembaruan tidak valid. Hanya rilis resmi GitHub (https) yang diizinkan."
+                .to_string(),
+        );
     }
 
     if state
@@ -370,8 +450,6 @@ fn download_and_install_desktop_update(
 
                 match spawn_result {
                     Ok(_) => {
-                        // Give WebView a brief moment to render the "installing" state, then exit
-                        // so Windows releases the lock on the running TaskFlow Pro executable.
                         std::thread::sleep(Duration::from_millis(450));
                         app_handle.exit(0);
                     }
@@ -418,7 +496,83 @@ fn download_and_install_desktop_update(
 }
 
 #[tauri::command]
-fn send_desktop_notification(app: AppHandle, title: String, body: String) -> Result<(), String> {
+fn send_desktop_notification(
+    app: AppHandle,
+    title: String,
+    body: String,
+    task_id: Option<String>,
+    urgent: Option<bool>,
+    kind: Option<String>,
+    snooze_minutes: Option<u32>,
+    snooze_label: Option<String>,
+    tag: Option<String>,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use tauri_winrt_notification::{Duration as ToastDuration, Sound, Toast};
+
+        let app_id = app.config().identifier.clone();
+        let clean_task_id = task_id.clone().unwrap_or_default().trim().to_string();
+        let clean_kind = kind.unwrap_or_else(|| "deadline".to_string());
+        let is_urgent = urgent.unwrap_or(false);
+        let safe_snooze_minutes = snooze_minutes.unwrap_or(15).clamp(1, 10080);
+        let clean_snooze_label = snooze_label
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("Tunda {safe_snooze_minutes} mnt"));
+        let clean_tag = tag.unwrap_or_default();
+
+        let mut toast = Toast::new(&app_id)
+            .title(&title)
+            .text1(&body)
+            .sound(Some(Sound::Default))
+            .duration(if is_urgent {
+                ToastDuration::Long
+            } else {
+                ToastDuration::Short
+            });
+
+        if !clean_task_id.is_empty() {
+            toast = toast
+                .add_button("Tandai Selesai", "complete")
+                .add_button(&clean_snooze_label, "snooze");
+        }
+
+        let app_for_cb = app.clone();
+        let task_id_for_cb = clean_task_id.clone();
+        let kind_for_cb = clean_kind.clone();
+        let tag_for_cb = clean_tag.clone();
+
+        toast = toast.on_activated(move |action_opt| {
+            let action = match action_opt.as_deref() {
+                Some("complete") => "complete",
+                Some("snooze") => "snooze",
+                _ => "open",
+            };
+            if action == "open" {
+                show_main_window(&app_for_cb);
+            }
+            if !task_id_for_cb.is_empty() {
+                let _ = app_for_cb.emit_to(
+                    "main",
+                    "taskflow://notification-action",
+                    DesktopNotificationActionPayload {
+                        action: action.to_string(),
+                        task_id: task_id_for_cb.clone(),
+                        kind: kind_for_cb.clone(),
+                        snooze_minutes: safe_snooze_minutes,
+                        tag: tag_for_cb.clone(),
+                    },
+                );
+            }
+            Ok(())
+        });
+
+        if toast.show().is_ok() {
+            return Ok(());
+        }
+    }
+
+    let _ = (task_id, urgent, kind, snooze_minutes, snooze_label, tag);
     app.notification()
         .builder()
         .title(title)
@@ -445,6 +599,8 @@ pub fn run() {
             minimize_to_tray: AtomicBool::new(true),
             update_in_progress: AtomicBool::new(false),
             update_status: Mutex::new(DesktopUpdateStatus::default()),
+            last_maximized: AtomicBool::new(false),
+            pending_maximize: AtomicBool::new(false),
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
@@ -468,6 +624,11 @@ pub fn run() {
             open_external_url,
         ])
         .setup(|app| {
+            let saved_win_state = load_window_state(app.handle());
+            app.state::<DesktopState>()
+                .last_maximized
+                .store(saved_win_state.maximized, Ordering::Relaxed);
+
             let quick_add_item =
                 MenuItem::with_id(app, "quick_add", "+ Tambah Tugas Baru", true, None::<&str>)?;
             let myday_item =
@@ -522,47 +683,66 @@ pub fn run() {
 
             tray_builder.build(app)?;
 
-            // Start hidden to tray when launched automatically at Windows login
             let launched_autostart = std::env::args().any(|arg| arg == "--autostart");
             let popup_app_handle = app.handle().clone();
 
-            let mut main_builder =
-                WebviewWindowBuilder::new(app.handle(), "main", WebviewUrl::App("index.html".into()))
-                    .title("TaskFlow Pro")
-                    .inner_size(1200.0, 800.0)
-                    .min_inner_size(420.0, 560.0)
-                    .resizable(true)
-                    .fullscreen(false)
-                    .center()
-                    .visible(!launched_autostart)
-                    .on_new_window(move |url, _features| {
-                        // Allow Firebase Auth / Google OAuth popups (including initial about:blank)
-                        // so window.opener postMessage handshake succeeds inside WebView2.
-                        if is_allowed_oauth_popup(&url) {
-                            return NewWindowResponse::Allow;
-                        }
-                        if url.scheme() == "http" || url.scheme() == "https" {
-                            let _ = popup_app_handle
-                                .opener()
-                                .open_url(url.as_str(), None::<&str>);
-                        }
-                        NewWindowResponse::Deny
-                    });
+            if launched_autostart && saved_win_state.maximized {
+                app.state::<DesktopState>()
+                    .pending_maximize
+                    .store(true, Ordering::Relaxed);
+            }
+
+            let mut main_builder = WebviewWindowBuilder::new(
+                app.handle(),
+                "main",
+                WebviewUrl::App("index.html".into()),
+            )
+            .title("TaskFlow Pro")
+            .inner_size(1200.0, 800.0)
+            .min_inner_size(420.0, 560.0)
+            .resizable(true)
+            .fullscreen(false)
+            .center()
+            .visible(!launched_autostart)
+            .on_new_window(move |url, _features| {
+                // Allow Firebase Auth / Google OAuth popups (including initial about:blank)
+                // so window.opener postMessage handshake succeeds inside WebView2.
+                if is_allowed_oauth_popup(&url) {
+                    return NewWindowResponse::Allow;
+                }
+                if url.scheme() == "http" || url.scheme() == "https" {
+                    let _ = popup_app_handle
+                        .opener()
+                        .open_url(url.as_str(), None::<&str>);
+                }
+                NewWindowResponse::Deny
+            });
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 main_builder = main_builder.icon(icon)?;
             }
 
-            main_builder.build()?;
+            let main_window = main_builder.build()?;
+            if !launched_autostart && saved_win_state.maximized {
+                let _ = main_window.maximize();
+            }
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::Resized(_) => {
+                if window.label() == "main" {
+                    sync_main_window_maximized_state(window.app_handle(), window);
+                }
+            }
+            WindowEvent::CloseRequested { api, .. } => {
                 if window.label() == "quick-add" {
                     api.prevent_close();
                     let _ = window.hide();
                     return;
+                }
+                if window.label() == "main" {
+                    sync_main_window_maximized_state(window.app_handle(), window);
                 }
                 let state = window.app_handle().state::<DesktopState>();
                 if state.minimize_to_tray.load(Ordering::Relaxed) {
@@ -570,6 +750,7 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+            _ => {}
         })
         .run(tauri::generate_context!())
         .expect("error while running TaskFlow Pro desktop application");
