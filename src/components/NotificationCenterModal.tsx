@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlarmClock, Bell, BellRing, BrushCleaning, CalendarClock, Check, Clock, Plus, X } from 'lucide-react';
 import type { ActiveSnoozeItem, CategoryGroup, InAppNotification, TaskItem } from '../types/taskflow';
 import { formatSnoozeLabel, resolveTaskSnoozeMinutes } from '../lib/utils';
+import { isTauriDesktopRuntime } from '../lib/desktopBridge';
 import { isCapacitorNativeRuntime } from '../lib/notifications';
 
 interface NotificationCenterModalProps {
@@ -310,6 +311,8 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                           {isAppUpdate
                             ? isCapacitorNativeRuntime()
                               ? 'UPDATE APK'
+                              : isTauriDesktopRuntime()
+                              ? 'UPDATE DESKTOP'
                               : 'UPDATE WEB'
                             : notifKind === 'reminder'
                             ? 'REMINDER'
@@ -336,7 +339,11 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                           }}
                           className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer min-h-[32px]"
                         >
-                          {isCapacitorNativeRuntime() ? 'Lihat & Pasang Update' : 'Pilih Update'}
+                          {isCapacitorNativeRuntime()
+                            ? 'Lihat & Pasang Update'
+                            : isTauriDesktopRuntime()
+                            ? 'Lihat & Unduh Update'
+                            : 'Pilih Update'}
                         </button>
                       ) : (
                         n.taskId &&

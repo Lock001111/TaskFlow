@@ -9,6 +9,7 @@ import {
   SW_NEED_REFRESH_EVENT,
   type AppUpdateInfo,
 } from '../lib/appUpdater';
+import { isTauriDesktopRuntime } from '../lib/desktopBridge';
 import { dispatchSystemPushNotification, isCapacitorNativeRuntime } from '../lib/notifications';
 
 interface UseAppUpdaterOptions {
@@ -39,7 +40,7 @@ export function useAppUpdater({
   const [apkUpdateLastCheckedAt, setApkUpdateLastCheckedAt] = useState<string | null>(null);
   const [apkUpdateError, setApkUpdateError] = useState<string | null>(null);
   const [webSwUpdateAvailable, setWebSwUpdateAvailable] = useState<boolean>(
-    () => !isCapacitorNativeRuntime() && isSwUpdateReady()
+    () => !isCapacitorNativeRuntime() && !isTauriDesktopRuntime() && isSwUpdateReady()
   );
   const [dismissedWebVersion, setDismissedWebVersion] = useState<string>(() =>
     getDismissedWebUpdateVersion()
@@ -49,6 +50,8 @@ export function useAppUpdater({
   const handleCheckApkUpdate = useCallback(
     async (isManual = false) => {
       const isNativeAndroid = isCapacitorNativeRuntime();
+      const isDesktopApp = !isNativeAndroid && isTauriDesktopRuntime();
+      const isPackagedApp = isNativeAndroid || isDesktopApp;
       setApkUpdateChecking(true);
       setApkUpdateError(null);
       try {
@@ -57,13 +60,13 @@ export function useAppUpdater({
         });
         setAvailableApkUpdate(res);
         setApkUpdateLastCheckedAt(new Date().toISOString());
-        if (!isNativeAndroid && res.swUpdateReady) {
+        if (!isPackagedApp && res.swUpdateReady) {
           setWebSwUpdateAvailable(true);
         }
 
         if (res.hasUpdate) {
           const isWebDismissed =
-            !isNativeAndroid &&
+            !isPackagedApp &&
             !isManual &&
             dismissedWebVersion &&
             dismissedWebVersion === res.latestVersion &&
@@ -73,9 +76,13 @@ export function useAppUpdater({
             const notifId = `app_update_${res.latestVersion}`;
             const title = isNativeAndroid
               ? `Update Tersedia: TaskFlow Pro v${res.latestVersion}`
+              : isDesktopApp
+              ? `Update Desktop Tersedia: TaskFlow Pro v${res.latestVersion}`
               : `Update Web Tersedia: TaskFlow Pro v${res.latestVersion}`;
             const body = isNativeAndroid
               ? `Versi terpasang v${res.currentVersion}. Ketuk untuk mengunduh & memasang APK terbaru.`
+              : isDesktopApp
+              ? `Versi desktop terpasang v${res.currentVersion}. Klik untuk mengunduh installer Windows terbaru.`
               : `Versi web aktif v${res.currentVersion}. Klik untuk memilih perbarui sekarang atau abaikan.`;
             const nowIso = new Date().toISOString();
 
@@ -95,7 +102,7 @@ export function useAppUpdater({
               return [entry, ...prev.filter((n) => n.id !== notifId)].slice(0, 80);
             });
 
-            if (isNativeAndroid && !isManual && pushEnabled !== false) {
+            if (isPackagedApp && !isManual && pushEnabled !== false) {
               void dispatchSystemPushNotification(
                 title,
                 body,
@@ -108,13 +115,23 @@ export function useAppUpdater({
             }
 
             showToast(
-              isNativeAndroid ? 'Update APK Tersedia' : 'Update Web Tersedia',
+              isNativeAndroid
+                ? 'Update APK Tersedia'
+                : isDesktopApp
+                ? 'Update Desktop Tersedia'
+                : 'Update Web Tersedia',
               isNativeAndroid
                 ? `TaskFlow Pro v${res.latestVersion} siap dipasang.`
+                : isDesktopApp
+                ? `Installer Windows v${res.latestVersion} siap diunduh.`
                 : `Versi v${res.latestVersion} tersedia. Pilih perbarui atau nanti.`,
               'info',
               {
-                actionLabel: isNativeAndroid ? 'Update APK' : 'Pilih Update',
+                actionLabel: isNativeAndroid
+                  ? 'Update APK'
+                  : isDesktopApp
+                  ? 'Unduh Update'
+                  : 'Pilih Update',
                 onAction: () => setApkUpdateModalOpen(true),
                 durationMs: 9000,
               }
@@ -142,7 +159,7 @@ export function useAppUpdater({
   );
 
   useEffect(() => {
-    if (isCapacitorNativeRuntime()) return;
+    if (isCapacitorNativeRuntime() || isTauriDesktopRuntime()) return;
     const onSwRefresh = () => {
       setWebSwUpdateAvailable(true);
       showToast(
@@ -164,7 +181,7 @@ export function useAppUpdater({
     if (!hydrated || autoUpdateCheckedRef.current) return;
     if (autoCheckApkUpdate === false) return;
     const configuredRepo = normalizeGithubRepo(githubUpdateRepo) || getDefaultConfiguredGithubRepo();
-    if (!configuredRepo && isCapacitorNativeRuntime()) return;
+    if (!configuredRepo && (isCapacitorNativeRuntime() || isTauriDesktopRuntime())) return;
     autoUpdateCheckedRef.current = true;
     const timer = window.setTimeout(() => {
       void handleCheckApkUpdate(false);

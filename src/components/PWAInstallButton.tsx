@@ -8,7 +8,9 @@ export const PWAInstallButton: React.FC<{ variant?: 'topbar' | 'settings' }> = (
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
-  const isCapacitorNative = detectAppRuntimeMode() === 'capacitor-native';
+  const runtimeMode = detectAppRuntimeMode();
+  const isNativeOrDesktop =
+    runtimeMode === 'capacitor-native' || runtimeMode === 'tauri-desktop';
 
   useEffect(() => {
     if (!showIOSGuide) return;
@@ -22,7 +24,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'topbar' | 'settings' }> = (
     return () => window.removeEventListener('keydown', onKey);
   }, [showIOSGuide]);
 
-  if (isCapacitorNative) {
+  if (isNativeOrDesktop) {
     return null;
   }
 

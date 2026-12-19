@@ -11,8 +11,9 @@ import {
   setSwRegistrationRef,
   setSwUpdateExecutor,
 } from './lib/appUpdater';
+import { isTauriDesktopRuntime } from './lib/desktopBridge';
 
-if (Capacitor.isNativePlatform()) {
+if (Capacitor.isNativePlatform() || isTauriDesktopRuntime()) {
   const hadController =
     typeof navigator !== 'undefined' &&
     'serviceWorker' in navigator &&

@@ -1,0 +1,102 @@
+name: Build Windows Desktop (Tauri)
+
+on:
+  push:
+    branches: ['main', 'master']
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'vite.config.ts'
+      - '.github/workflows/windows-tauri.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-tauri:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Sync version from package.json into Tauri configs
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          "APP_VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VITE_APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VITE_GITHUB_REPO=${{ github.repository }}" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw
+          $conf = [regex]::Replace($conf, '"version"\s*:\s*"[^"]+"', "`"version`": `"$ver`"")
+          Set-Content src-tauri/tauri.conf.json $conf -NoNewline
+
+          $cargo = Get-Content src-tauri/Cargo.toml -Raw
+          $cargo = [regex]::Replace($cargo, '(?m)^version\s*=\s*"[^"]+"', "version = `"$ver`"")
+          Set-Content src-tauri/Cargo.toml $cargo -NoNewline
+
+      - name: Build Windows NSIS & MSI installers
+        shell: pwsh
+        run: npx @tauri-apps/cli@2 build
+
+      - name: Collect Windows installers
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path windows-release-out | Out-Null
+          $exe = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $msi = Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($exe) {
+            Copy-Item $exe.FullName "windows-release-out/TaskFlowPro-v$($env:APP_VER)-windows-setup.exe"
+          }
+          if ($msi) {
+            Copy-Item $msi.FullName "windows-release-out/TaskFlowPro-v$($env:APP_VER)-windows.msi"
+          }
+          Get-ChildItem windows-release-out
+
+      - name: Upload Windows installer artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: TaskFlowPro-windows-desktop
+          path: windows-release-out/*
+          retention-days: 30
+
+      - name: Publish Windows installers to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v$($env:APP_VER)"
+          $files = Get-ChildItem windows-release-out -File | ForEach-Object { $_.FullName }
+          if (-not $files -or $files.Count -eq 0) {
+            Write-Error "Tidak ada installer Windows yang dihasilkan."
+            exit 1
+          }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title "TaskFlow Pro $tag" --notes "Build installer Windows Desktop (Tauri) otomatis untuk TaskFlow Pro $tag (build #${{ github.run_number }})."
+          }

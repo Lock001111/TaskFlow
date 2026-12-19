@@ -124,7 +124,7 @@ function syncFallbackFiles(newVersion) {
   if (fs.existsSync(TYPES_PATH)) {
     const prev = fs.readFileSync(TYPES_PATH, 'utf8');
     const next = prev.replace(
-      /(export const APP_VERSION = import\.meta\.env\.VITE_APP_VERSION \|\| ')([^']+)(';)/,
+      /(export const APP_VERSION =[\s\S]*?\|\|\s*')([^']+)(';)/,
       `$1${newVersion}$3`
     );
     if (next !== prev) {
@@ -140,6 +140,24 @@ function syncFallbackFiles(newVersion) {
     );
     if (next !== prev) {
       fs.writeFileSync(VITE_CFG_PATH, next, 'utf8');
+    }
+  }
+
+  const tauriConfPath = path.join(ROOT, 'src-tauri', 'tauri.conf.json');
+  if (fs.existsSync(tauriConfPath)) {
+    const raw = fs.readFileSync(tauriConfPath, 'utf8');
+    const next = raw.replace(/("version"\s*:\s*")([^"]+)(")/, `$1${newVersion}$3`);
+    if (next !== raw) {
+      fs.writeFileSync(tauriConfPath, next, 'utf8');
+    }
+  }
+
+  const cargoTomlPath = path.join(ROOT, 'src-tauri', 'Cargo.toml');
+  if (fs.existsSync(cargoTomlPath)) {
+    const raw = fs.readFileSync(cargoTomlPath, 'utf8');
+    const next = raw.replace(/(\[package\][\s\S]*?^version\s*=\s*")([^"]+)(")/m, `$1${newVersion}$3`);
+    if (next !== raw) {
+      fs.writeFileSync(cargoTomlPath, next, 'utf8');
     }
   }
 }

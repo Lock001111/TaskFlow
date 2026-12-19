@@ -21,6 +21,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import firebaseOAuthConfig from '../../firebase-oauth-config.json';
+import { isTauriDesktopRuntime } from './desktopBridge';
 
 export const app = getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(firebaseConfig);
 const dbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
@@ -229,6 +230,28 @@ function formatNativeGoogleAuthError(error: unknown): Error {
   return error instanceof Error ? error : new Error(message);
 }
 
+function formatDesktopGoogleAuthError(error: unknown): Error {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const message = error instanceof Error ? error.message : String(error);
+  if (code === 'auth/unauthorized-domain' || message.includes('unauthorized-domain')) {
+    return new Error(
+      'Domain desktop "tauri.localhost" belum diizinkan di Firebase Console. Buka Authentication → Settings → Authorized domains lalu tambahkan "tauri.localhost".'
+    );
+  }
+  if (code === 'auth/popup-blocked' || message.includes('popup-blocked')) {
+    return new Error(
+      'Jendela login Google diblokir oleh WebView Windows. Izinkan pop-up atau coba ulangi beberapa saat lagi.'
+    );
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return new Error('Login Google dibatalkan.');
+  }
+  return error instanceof Error ? error : new Error(message);
+}
+
 export async function googleSignIn(): Promise<{ user: User; accessToken: string | null }> {
   try {
     isSigningIn = true;
@@ -259,6 +282,9 @@ export async function googleSignIn(): Promise<{ user: User; accessToken: string 
   } catch (error) {
     if (Capacitor.isNativePlatform()) {
       throw formatNativeGoogleAuthError(error);
+    }
+    if (isTauriDesktopRuntime()) {
+      throw formatDesktopGoogleAuthError(error);
     }
     throw error;
   } finally {
@@ -300,13 +326,20 @@ export async function connectGoogleCalendar(): Promise<{ user: User; accessToken
     }
   }
 
-  const result = await signInWithPopup(calendarAuth, calendarProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (!credential?.accessToken) {
-    throw new Error('Gagal mendapatkan token akses Google Calendar dari autentikasi Google.');
+  try {
+    const result = await signInWithPopup(calendarAuth, calendarProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('Gagal mendapatkan token akses Google Calendar dari autentikasi Google.');
+    }
+    cachedAccessToken = credential.accessToken;
+    return { user: result.user, accessToken: cachedAccessToken };
+  } catch (error) {
+    if (isTauriDesktopRuntime()) {
+      throw formatDesktopGoogleAuthError(error);
+    }
+    throw error;
   }
-  cachedAccessToken = credential.accessToken;
-  return { user: result.user, accessToken: cachedAccessToken };
 }
 
 export function getCalendarAccessToken(): string | null {

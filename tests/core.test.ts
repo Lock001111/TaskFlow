@@ -17,6 +17,8 @@ import {
   partitionDueSnoozes,
   upsertActiveSnooze,
 } from '../src/lib/snoozeLogic.ts';
+import { readFileSync } from 'node:fs';
+import { isTauriDesktopRuntime } from '../src/lib/desktopBridge.ts';
 import type { CategoryGroup } from '../src/types/taskflow.ts';
 
 const SAMPLE_CATEGORIES: CategoryGroup[] = [
@@ -272,5 +274,23 @@ describe('snoozeLogic (Persistent Snooze State Machine)', () => {
       res.stillPending.map((x) => x.id),
       ['pend']
     );
+  });
+});
+
+describe('desktopBridge & version parity', () => {
+  it('returns false for isTauriDesktopRuntime outside Tauri WebView', () => {
+    assert.equal(isTauriDesktopRuntime(), false);
+  });
+
+  it('keeps package.json, tauri.conf.json, and Cargo.toml versions synchronized', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
+    const tauriConf = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')) as {
+      version: string;
+    };
+    const cargo = readFileSync('src-tauri/Cargo.toml', 'utf8');
+    const cargoMatch = /^version\s*=\s*"([^"]+)"/m.exec(cargo);
+    assert.ok(pkg.version);
+    assert.equal(tauriConf.version, pkg.version);
+    assert.equal(cargoMatch?.[1], pkg.version);
   });
 });

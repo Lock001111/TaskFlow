@@ -1,9 +1,10 @@
 import { APP_VERSION } from '../types/taskflow';
+import { getCachedDesktopVersion, isTauriDesktopRuntime } from './desktopBridge';
 import { isCapacitorNativeRuntime } from './notifications';
 
 export interface AppUpdateInfo {
   repo: string;
-  runtime: 'android' | 'web';
+  runtime: 'android' | 'desktop' | 'web';
   currentVersion: string;
   latestVersion: string;
   hasUpdate: boolean;
@@ -14,6 +15,9 @@ export interface AppUpdateInfo {
   apkDownloadUrl: string | null;
   apkFileName: string | null;
   apkSizeBytes: number | null;
+  desktopDownloadUrl?: string | null;
+  desktopFileName?: string | null;
+  desktopSizeBytes?: number | null;
   webServerVersion?: string | null;
   webServerUpdateAvailable?: boolean;
   swUpdateReady?: boolean;
@@ -84,7 +88,9 @@ export function isSwUpdateReady(): boolean {
 }
 
 export async function checkWebServiceWorkerUpdate(): Promise<boolean> {
-  if (typeof window === 'undefined' || isCapacitorNativeRuntime()) return false;
+  if (typeof window === 'undefined' || isCapacitorNativeRuntime() || isTauriDesktopRuntime()) {
+    return false;
+  }
   try {
     if (swRegistrationRef) {
       await swRegistrationRef.update();
@@ -251,6 +257,10 @@ export function getEffectiveInstalledVersion(): string {
       // Ignore native version read failure
     }
   }
+  if (typeof window !== 'undefined' && isTauriDesktopRuntime()) {
+    const cached = getCachedDesktopVersion();
+    if (cached) return stripVersionPrefix(cached);
+  }
   return stripVersionPrefix(APP_VERSION) || '1.0.0';
 }
 
@@ -258,7 +268,9 @@ export async function fetchLiveWebServerVersion(): Promise<{
   version: string;
   builtAt?: string;
 } | null> {
-  if (typeof window === 'undefined' || isCapacitorNativeRuntime()) return null;
+  if (typeof window === 'undefined' || isCapacitorNativeRuntime() || isTauriDesktopRuntime()) {
+    return null;
+  }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 5000);
   try {
@@ -337,13 +349,18 @@ export async function checkLatestApkRelease(
 ): Promise<AppUpdateInfo> {
   const repo = normalizeGithubRepo(repoOverride) || getDefaultConfiguredGithubRepo();
   const isNativeAndroid = isCapacitorNativeRuntime();
-  const runtime: 'android' | 'web' = isNativeAndroid ? 'android' : 'web';
+  const isDesktopApp = !isNativeAndroid && isTauriDesktopRuntime();
+  const runtime: 'android' | 'desktop' | 'web' = isNativeAndroid
+    ? 'android'
+    : isDesktopApp
+    ? 'desktop'
+    : 'web';
   const currentVersion = getEffectiveInstalledVersion();
   const throwIfNoRepo = options?.throwIfNoRepo !== false;
 
   let webServerVersion: string | null = null;
   let swUpdateReady = false;
-  if (!isNativeAndroid) {
+  if (!isNativeAndroid && !isDesktopApp) {
     const [liveWeb, swReady] = await Promise.all([
       fetchLiveWebServerVersion(),
       checkWebServiceWorkerUpdate(),
@@ -353,11 +370,12 @@ export async function checkLatestApkRelease(
   }
   const webServerUpdateAvailable = Boolean(
     !isNativeAndroid &&
+      !isDesktopApp &&
       (swUpdateReady || (webServerVersion && compareSemver(webServerVersion, currentVersion) > 0))
   );
 
   if (!repo) {
-    if (!isNativeAndroid && (webServerUpdateAvailable || !throwIfNoRepo)) {
+    if (!isNativeAndroid && !isDesktopApp && (webServerUpdateAvailable || !throwIfNoRepo)) {
       const targetWebVer =
         webServerVersion && compareSemver(webServerVersion, currentVersion) > 0
           ? webServerVersion
@@ -444,6 +462,21 @@ export async function checkLatestApkRelease(
           typeof a.browser_download_url === 'string'
       );
 
+    const desktopExe = assets.find(
+      (a) =>
+        typeof a.name === 'string' &&
+        a.name.toLowerCase().endsWith('.exe') &&
+        typeof a.browser_download_url === 'string'
+    );
+    const desktopInstaller =
+      desktopExe ||
+      assets.find(
+        (a) =>
+          typeof a.name === 'string' &&
+          a.name.toLowerCase().endsWith('.msi') &&
+          typeof a.browser_download_url === 'string'
+      );
+
     const hasNewerVersion = compareSemver(latestVersion, currentVersion) > 0;
     const hasUpdate = hasNewerVersion || webServerUpdateAvailable;
     const releaseUrl =
@@ -464,6 +497,9 @@ export async function checkLatestApkRelease(
       apkDownloadUrl: anyApk?.browser_download_url || null,
       apkFileName: anyApk?.name || null,
       apkSizeBytes: typeof anyApk?.size === 'number' ? anyApk.size : null,
+      desktopDownloadUrl: desktopInstaller?.browser_download_url || null,
+      desktopFileName: desktopInstaller?.name || null,
+      desktopSizeBytes: typeof desktopInstaller?.size === 'number' ? desktopInstaller.size : null,
       webServerVersion,
       webServerUpdateAvailable,
       swUpdateReady,

@@ -1,0 +1,202 @@
+export type DesktopTrayAction = 'quick-add' | 'myday' | 'calendar' | 'sync';
+
+export interface DesktopInfo {
+  version: string;
+  platform: string;
+  autostartEnabled: boolean;
+  minimizeToTray: boolean;
+}
+
+interface TauriCoreLike {
+  invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+}
+
+interface TauriEventLike {
+  listen?: <T = unknown>(
+    event: string,
+    handler: (event: { payload: T }) => void
+  ) => Promise<() => void>;
+}
+
+interface TauriGlobalLike {
+  core?: TauriCoreLike;
+  event?: TauriEventLike;
+}
+
+interface TauriWindow extends Window {
+  __TAURI__?: TauriGlobalLike;
+  __TAURI_INTERNALS__?: TauriCoreLike;
+}
+
+const MINIMIZE_TO_TRAY_STORAGE_KEY = 'TaskFlowPro_DesktopMinimizeToTray_v1';
+const DESKTOP_VERSION_CACHE_KEY = 'TaskFlowPro_DesktopVersion_v1';
+
+let cachedDesktopVersion: string | null = null;
+
+function getTauriInvoke(): TauriCoreLike['invoke'] | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as TauriWindow;
+  if (typeof w.__TAURI__?.core?.invoke === 'function') {
+    return w.__TAURI__.core.invoke;
+  }
+  if (typeof w.__TAURI_INTERNALS__?.invoke === 'function') {
+    return w.__TAURI_INTERNALS__.invoke;
+  }
+  return null;
+}
+
+function getTauriListen(): TauriEventLike['listen'] | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as TauriWindow;
+  if (typeof w.__TAURI__?.event?.listen === 'function') {
+    return w.__TAURI__.event.listen;
+  }
+  return null;
+}
+
+export function isTauriDesktopRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as TauriWindow;
+  return Boolean(w.__TAURI_INTERNALS__ || w.__TAURI__?.core?.invoke);
+}
+
+export function getCachedDesktopVersion(): string | null {
+  if (cachedDesktopVersion) return cachedDesktopVersion;
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = (window.localStorage.getItem(DESKTOP_VERSION_CACHE_KEY) || '').trim();
+    if (raw && /^\d+(\.\d+)+/.test(raw)) {
+      cachedDesktopVersion = raw;
+      return raw;
+    }
+  } catch {
+    // Ignore storage read failure
+  }
+  return null;
+}
+
+export function getStoredMinimizeToTrayPreference(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(MINIMIZE_TO_TRAY_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveStoredMinimizeToTrayPreference(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MINIMIZE_TO_TRAY_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage write failure
+  }
+}
+
+export async function getDesktopInfo(): Promise<DesktopInfo | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    const info = await invoke<DesktopInfo>('get_desktop_info');
+    if (info?.version) {
+      cachedDesktopVersion = info.version.trim();
+      try {
+        window.localStorage.setItem(DESKTOP_VERSION_CACHE_KEY, cachedDesktopVersion);
+      } catch {
+        // Ignore storage write failure
+      }
+    }
+    return info;
+  } catch {
+    return null;
+  }
+}
+
+export async function getDesktopAutostart(): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    return Boolean(await invoke<boolean>('get_autostart_enabled'));
+  } catch {
+    return false;
+  }
+}
+
+export async function setDesktopAutostart(enabled: boolean): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('set_autostart_enabled', { enabled });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function setDesktopMinimizeToTray(enabled: boolean): Promise<boolean> {
+  saveStoredMinimizeToTrayPreference(enabled);
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('set_minimize_to_tray', { enabled });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function sendDesktopNotification(title: string, body: string): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('send_desktop_notification', { title, body });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function openDesktopExternalUrl(url: string): Promise<boolean> {
+  const trimmed = String(url || '').trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('open_external_url', { url: trimmed });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function subscribeDesktopTrayActions(
+  onAction: (action: DesktopTrayAction) => void
+): Promise<() => void> {
+  if (!isTauriDesktopRuntime()) return () => {};
+  const listen = getTauriListen();
+  if (!listen) return () => {};
+  try {
+    const unlisten = await listen<string>('taskflow://tray-action', (event) => {
+      const payload = String(event?.payload || '').trim();
+      if (
+        payload === 'quick-add' ||
+        payload === 'myday' ||
+        payload === 'calendar' ||
+        payload === 'sync'
+      ) {
+        onAction(payload);
+      }
+    });
+    return () => {
+      try {
+        unlisten();
+      } catch {
+        // Ignore unlisten error
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}

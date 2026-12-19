@@ -170,6 +170,13 @@ import {
   type NativePendingWidgetCompletion,
 } from './lib/nativeBridge';
 import {
+  getDesktopInfo,
+  getStoredMinimizeToTrayPreference,
+  isTauriDesktopRuntime,
+  setDesktopMinimizeToTray,
+  subscribeDesktopTrayActions,
+} from './lib/desktopBridge';
+import {
   addDays,
   collectKnownTags,
   computeNextDueDate,
@@ -1417,7 +1424,7 @@ export default function App() {
       setOverlayStack(nextStack);
     }
 
-    if (!isCapacitorNativeRuntime()) {
+    if (!isCapacitorNativeRuntime() && !isTauriDesktopRuntime()) {
       const isHome =
         nextStack.length === 0 && inlineCancelCount === 0 && currentView === 'tasks';
       if (!isHome) {
@@ -3799,6 +3806,35 @@ export default function App() {
       unsubCapacitorLifecycle = cleanup;
     });
 
+    let unsubDesktopTray: (() => void) | null = null;
+    if (isTauriDesktopRuntime()) {
+      void getDesktopInfo();
+      void setDesktopMinimizeToTray(getStoredMinimizeToTrayPreference());
+      void subscribeDesktopTrayActions((action) => {
+        if (action === 'quick-add') {
+          launchedFromWidgetRef.current = null;
+          setQuickSheetInitial({ title: '', description: '' });
+          setQuickSheetOpen(true);
+        } else if (action === 'myday') {
+          setCurrentView('myday');
+        } else if (action === 'calendar') {
+          setCurrentView('calendar');
+        } else if (action === 'sync') {
+          if (auth.currentUser) {
+            void refreshFirestoreConnection();
+          }
+          void runUrgentCheckRef.current();
+          runtimeHandlersRef.current.showToast(
+            'Sinkronisasi Dimulai',
+            'Memeriksa pembaruan data dan jadwal pengingat...',
+            'info'
+          );
+        }
+      }).then((cleanup) => {
+        unsubDesktopTray = cleanup;
+      });
+    }
+
     return () => {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', onSwMessage);
@@ -3806,6 +3842,7 @@ export default function App() {
       if (unsubFcm) unsubFcm();
       if (unsubNativeNotifs) void unsubNativeNotifs();
       if (unsubCapacitorLifecycle) void unsubCapacitorLifecycle();
+      if (unsubDesktopTray) unsubDesktopTray();
     };
   }, [closeTopmostOverlay, popTopInlineCancel]);
 
@@ -5676,8 +5713,10 @@ export default function App() {
                 ) : null}
               </button>
 
-              {((isCapacitorNativeRuntime() && availableApkUpdate?.hasUpdate) ||
+              {(((isCapacitorNativeRuntime() || isTauriDesktopRuntime()) &&
+                availableApkUpdate?.hasUpdate) ||
                 (!isCapacitorNativeRuntime() &&
+                  !isTauriDesktopRuntime() &&
                   (webSwUpdateAvailable ||
                     (availableApkUpdate?.hasUpdate &&
                       dismissedWebVersion !== availableApkUpdate.latestVersion)))) && (
@@ -5687,22 +5726,26 @@ export default function App() {
                   title={
                     isCapacitorNativeRuntime()
                       ? `Update APK v${availableApkUpdate?.latestVersion} tersedia`
+                      : isTauriDesktopRuntime()
+                      ? `Update Desktop v${availableApkUpdate?.latestVersion} tersedia`
                       : `Update Web v${availableApkUpdate?.latestVersion || APP_VERSION} tersedia — klik untuk memilih perbarui atau abaikan`
                   }
                   aria-label={
                     isCapacitorNativeRuntime()
                       ? `Update APK v${availableApkUpdate?.latestVersion} tersedia`
+                      : isTauriDesktopRuntime()
+                      ? `Update Desktop v${availableApkUpdate?.latestVersion} tersedia`
                       : `Update Web v${availableApkUpdate?.latestVersion || APP_VERSION} tersedia`
                   }
                   className="relative inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-xs font-bold cursor-pointer min-h-[40px]"
                 >
-                  {isCapacitorNativeRuntime() ? (
+                  {isCapacitorNativeRuntime() || isTauriDesktopRuntime() ? (
                     <Download className="w-4 h-4 shrink-0" />
                   ) : (
                     <Sparkles className="w-4 h-4 shrink-0" />
                   )}
                   <span className="hidden md:inline tabular-nums">
-                    {isCapacitorNativeRuntime()
+                    {isCapacitorNativeRuntime() || isTauriDesktopRuntime()
                       ? `v${availableApkUpdate?.latestVersion}`
                       : `Update${availableApkUpdate?.latestVersion ? ` v${availableApkUpdate.latestVersion}` : ''}`}
                   </span>

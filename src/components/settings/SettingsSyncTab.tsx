@@ -1,7 +1,14 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Download, LogOut, RefreshCw, Smartphone } from 'lucide-react';
+import { Download, LogOut, Monitor, RefreshCw, Smartphone } from 'lucide-react';
 import type { WorkspaceSettings } from '../../types/taskflow';
+import {
+  getDesktopAutostart,
+  getDesktopInfo,
+  getStoredMinimizeToTrayPreference,
+  setDesktopAutostart,
+  setDesktopMinimizeToTray,
+} from '../../lib/desktopBridge';
 import { detectAppRuntimeMode, getStoredWidgetSnapshot } from '../../lib/nativeBridge';
 import { getEffectiveInstalledVersion, type AppUpdateInfo } from '../../lib/appUpdater';
 import { GoogleSignInButton } from '../GoogleSignInButton';
@@ -33,7 +40,53 @@ export const SettingsSyncTab: React.FC<SettingsSyncTabProps> = ({
   onOpenApkUpdateModal,
 }) => {
   const runtimeMode = detectAppRuntimeMode();
+  const isDesktopApp = runtimeMode === 'tauri-desktop';
   const snap = getStoredWidgetSnapshot();
+  const [autostartEnabled, setAutostartEnabled] = useState(false);
+  const [minimizeToTray, setMinimizeToTray] = useState<boolean>(() =>
+    getStoredMinimizeToTrayPreference()
+  );
+  const [desktopBusy, setDesktopBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isDesktopApp) return;
+    let active = true;
+    const syncDesktopState = () => {
+      void getDesktopInfo().then((info) => {
+        if (!active || !info) return;
+        setAutostartEnabled(Boolean(info.autostartEnabled));
+        setMinimizeToTray(Boolean(info.minimizeToTray));
+      });
+    };
+    syncDesktopState();
+    const onFocus = () => {
+      void getDesktopAutostart().then((val) => {
+        if (active) setAutostartEnabled(val);
+      });
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [isDesktopApp]);
+
+  const handleToggleAutostart = async () => {
+    if (desktopBusy) return;
+    setDesktopBusy(true);
+    const next = !autostartEnabled;
+    const ok = await setDesktopAutostart(next);
+    if (ok) {
+      setAutostartEnabled(next);
+    }
+    setDesktopBusy(false);
+  };
+
+  const handleToggleMinimizeToTray = async () => {
+    const next = !minimizeToTray;
+    setMinimizeToTray(next);
+    await setDesktopMinimizeToTray(next);
+  };
 
   return (
     <div className="space-y-4">
@@ -93,19 +146,75 @@ export const SettingsSyncTab: React.FC<SettingsSyncTabProps> = ({
         </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              Instalasi Aplikasi Mandiri (PWA)
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              Pasang TaskFlow Pro di Windows, Mac, Android, atau iOS agar dapat diakses cepat dan tetap bekerja saat offline.
-            </p>
+      {isDesktopApp ? (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <Monitor className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                Aplikasi Desktop Windows (System Tray)
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                TaskFlow Pro tetap aktif di area notifikasi Windows (sebelah jam) sehingga pengingat, snooze, dan sinkronisasi terus berjalan meski jendela ditutup.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+              Mode: Windows Desktop (Tauri)
+            </span>
           </div>
-          <PWAInstallButton variant="settings" />
+
+          <div className="space-y-2">
+            <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Sembunyikan ke System Tray saat tombol X ditekan
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Jika dimatikan, menutup jendela akan langsung keluar dari aplikasi.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={minimizeToTray}
+                onChange={() => void handleToggleMinimizeToTray()}
+                className="w-4 h-4 accent-indigo-600 cursor-pointer shrink-0"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Mulai otomatis saat Windows menyala (Autostart)
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Aplikasi langsung berjalan senyap di System Tray saat login Windows.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={autostartEnabled}
+                disabled={desktopBusy}
+                onChange={() => void handleToggleAutostart()}
+                className="w-4 h-4 accent-indigo-600 cursor-pointer shrink-0 disabled:opacity-50"
+              />
+            </label>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Instalasi Aplikasi Mandiri (PWA)
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                Pasang TaskFlow Pro di Windows, Mac, Android, atau iOS agar dapat diakses cepat dan tetap bekerja saat offline.
+              </p>
+            </div>
+            <PWAInstallButton variant="settings" />
+          </div>
+        </div>
+      )}
 
       {/* Native Companion & Android Widget Bridge Readiness */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
@@ -125,6 +234,8 @@ export const SettingsSyncTab: React.FC<SettingsSyncTabProps> = ({
             Mode:{' '}
             {runtimeMode === 'capacitor-native'
               ? 'Android Native (Capacitor)'
+              : runtimeMode === 'tauri-desktop'
+              ? 'Windows Desktop (Tauri)'
               : runtimeMode === 'pwa-standalone'
               ? 'PWA Standalone'
               : 'PWA Browser'}

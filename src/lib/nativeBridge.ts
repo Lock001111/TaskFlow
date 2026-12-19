@@ -16,7 +16,13 @@ import {
   uid,
 } from './utils';
 
-export type AppRuntimeMode = 'capacitor-native' | 'pwa-standalone' | 'pwa-browser';
+import { isTauriDesktopRuntime } from './desktopBridge';
+
+export type AppRuntimeMode =
+  | 'capacitor-native'
+  | 'tauri-desktop'
+  | 'pwa-standalone'
+  | 'pwa-browser';
 
 export interface WidgetFocusTaskItem {
   id: string;
@@ -106,6 +112,7 @@ interface CapacitorLikeWindow extends Window {
 export function detectAppRuntimeMode(): AppRuntimeMode {
   if (typeof window === 'undefined') return 'pwa-browser';
   if (Capacitor.isNativePlatform()) return 'capacitor-native';
+  if (isTauriDesktopRuntime()) return 'tauri-desktop';
   if (
     window.matchMedia?.('(display-mode: standalone)').matches ||
     (window.navigator as { standalone?: boolean }).standalone === true

@@ -11,6 +11,7 @@ import type {
   NotificationTemplate,
   TaskItem,
 } from '../types/taskflow';
+import { isTauriDesktopRuntime, sendDesktopNotification } from './desktopBridge';
 import { app } from './firebase';
 import {
   formatDisplayDate,
@@ -180,6 +181,9 @@ export async function checkNativeNotificationPermission(): Promise<NotificationP
       return 'default';
     }
   }
+  if (isTauriDesktopRuntime()) {
+    return 'granted';
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -197,6 +201,9 @@ export async function requestPushNotificationPermission(): Promise<NotificationP
     } catch {
       return 'denied';
     }
+  }
+  if (isTauriDesktopRuntime()) {
+    return 'granted';
   }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
@@ -266,6 +273,11 @@ export async function dispatchSystemPushNotification(
     } catch {
       return false;
     }
+  }
+
+  if (isTauriDesktopRuntime()) {
+    const sent = await sendDesktopNotification(title, body);
+    if (sent) return true;
   }
 
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
@@ -708,7 +720,7 @@ export async function registerBackgroundPushAndFcm(
     };
   }
 
-  if (isCapacitorNativeRuntime()) {
+  if (isCapacitorNativeRuntime() || isTauriDesktopRuntime()) {
     return {
       permission,
       periodicSyncRegistered: true,
@@ -785,7 +797,7 @@ export async function registerBackgroundPushAndFcm(
 export async function subscribeForegroundFcm(
   onPayload: (title: string, body: string, taskId?: string) => void
 ): Promise<() => void> {
-  if (isCapacitorNativeRuntime()) return () => {};
+  if (isCapacitorNativeRuntime() || isTauriDesktopRuntime()) return () => {};
   const supported = await isMessagingSupported().catch(() => false);
   if (!supported) return () => {};
   try {

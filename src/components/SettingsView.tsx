@@ -105,6 +105,7 @@ import {
   normalizeGithubRepo,
   type AppUpdateInfo,
 } from '../lib/appUpdater';
+import { isTauriDesktopRuntime } from '../lib/desktopBridge';
 import { isCapacitorNativeRuntime } from '../lib/notifications';
 import { HashtagManagerPanel } from './HashtagManagerModal';
 import { SettingsSyncTab } from './settings/SettingsSyncTab';
@@ -924,7 +925,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <section className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-slate-800">
               <div className="pb-1">
                 <span className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                  4. {isCapacitorNativeRuntime() ? 'Aplikasi & Pembaruan APK' : 'Versi Web App & Pembaruan GitHub'}
+                  4.{' '}
+                  {isCapacitorNativeRuntime()
+                    ? 'Aplikasi & Pembaruan APK'
+                    : isTauriDesktopRuntime()
+                    ? 'Aplikasi Windows & Pembaruan Desktop'
+                    : 'Versi Web App & Pembaruan GitHub'}
                 </span>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
                   <Smartphone className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
@@ -933,12 +939,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             {(() => {
               const isNativeAndroid = isCapacitorNativeRuntime();
+              const isDesktopApp = !isNativeAndroid && isTauriDesktopRuntime();
               const installedVer = getEffectiveInstalledVersion();
               const defaultRepo = getDefaultConfiguredGithubRepo();
               const configuredRepo = normalizeGithubRepo(settings.githubUpdateRepo) || defaultRepo;
               const autoCheckEnabled = settings.autoCheckApkUpdate !== false;
               const hasUpdate = Boolean(
-                availableApkUpdate?.hasUpdate || (!isNativeAndroid && webSwUpdateAvailable)
+                availableApkUpdate?.hasUpdate ||
+                  (!isNativeAndroid && !isDesktopApp && webSwUpdateAvailable)
               );
               const latestVer = availableApkUpdate?.latestVersion || installedVer;
 
@@ -951,10 +959,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           <Smartphone className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                           {isNativeAndroid
                             ? 'Pembaruan Aplikasi & APK (GitHub Release)'
+                            : isDesktopApp
+                            ? 'Pembaruan Aplikasi Windows (GitHub Release)'
                             : 'Pembaruan Web App & Sinkronisasi Versi GitHub'}
                         </h3>
                         <span className="px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
-                          {isNativeAndroid ? 'Terpasang' : 'Versi Web'}: v{installedVer}
+                          {isNativeAndroid || isDesktopApp ? 'Terpasang' : 'Versi Web'}: v{installedVer}
                         </span>
                         {hasUpdate && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10.5px] font-bold tabular-nums">
@@ -966,6 +976,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
                         {isNativeAndroid
                           ? 'Periksa dan pasang APK versi terbaru langsung dari aplikasi tanpa mengunduh manual lewat browser.'
+                          : isDesktopApp
+                          ? 'Periksa dan unduh installer Windows (.exe / .msi) terbaru dari GitHub Release untuk memperbarui aplikasi desktop.'
                           : 'Periksa update versi terbaru dari GitHub atau server web dan pilih apakah ingin memperbarui web sekarang atau menundanya.'}
                       </p>
                     </div>
