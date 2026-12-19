@@ -11,7 +11,8 @@
     "apk:bump": "node scripts/auto-version-apk.mjs --force",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@capacitor/android": "^8.3.8",

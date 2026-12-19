@@ -24,11 +24,9 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
-  FolderOpen,
   GripVertical,
   Hash,
   ListOrdered,
-  LogOut,
   Pencil,
   Pin,
   Plus,
@@ -42,7 +40,6 @@ import {
   Sun,
   Tag,
   Trash2,
-  Upload,
   X,
   Zap,
 } from 'lucide-react';
@@ -101,10 +98,7 @@ import {
   resolveQuickAddDefaultDateTime,
   sortSubcategoriesAlpha,
 } from '../lib/utils';
-import {
-  detectAppRuntimeMode,
-  getStoredWidgetSnapshot,
-} from '../lib/nativeBridge';
+import { detectAppRuntimeMode } from '../lib/nativeBridge';
 import {
   getDefaultConfiguredGithubRepo,
   getEffectiveInstalledVersion,
@@ -112,9 +106,11 @@ import {
   type AppUpdateInfo,
 } from '../lib/appUpdater';
 import { isCapacitorNativeRuntime } from '../lib/notifications';
-import { GoogleSignInButton } from './GoogleSignInButton';
-import { PWAInstallButton } from './PWAInstallButton';
 import { HashtagManagerPanel } from './HashtagManagerModal';
+import { SettingsSyncTab } from './settings/SettingsSyncTab';
+import { SettingsCalendarTab } from './settings/SettingsCalendarTab';
+import { SettingsExportTab } from './settings/SettingsExportTab';
+import { SettingsBackupTab } from './settings/SettingsBackupTab';
 
 interface SettingsViewProps {
   activeTab: SettingsTab;
@@ -481,316 +477,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="p-3.5 sm:p-5 space-y-4 sm:space-y-5">
         {/* TAB 1: CLOUD SYNC & PWA */}
         {activeTab === 'sync' && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Sinkronisasi Cloud Real-Time
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                    Masuk dengan akun Google Anda agar seluruh tugas, riwayat, kategori, dan pengaturan langsung tersinkron otomatis antar PC dan HP secara real-time.
-                  </p>
-                </div>
-                {user ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={onForceCloudSync}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer min-h-[36px]"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      Sync Sekarang
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onGoogleSignOut}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-semibold cursor-pointer min-h-[36px]"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      Keluar
-                    </button>
-                  </div>
-                ) : (
-                  <GoogleSignInButton onClick={onGoogleSignIn} disabled={isSigningIn} />
-                )}
-              </div>
-
-              <div className="px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  Status:{' '}
-                  {user ? (
-                    <strong className="text-emerald-600 dark:text-emerald-400">
-                      Terhubung sebagai {user.email || user.displayName}
-                    </strong>
-                  ) : (
-                    <strong className="text-slate-600 dark:text-slate-400">
-                      Penyimpanan Lokal (Offline-First)
-                    </strong>
-                  )}
-                </div>
-                <div className="text-slate-500 dark:text-slate-400 tabular-nums">
-                  Terakhir sync:{' '}
-                  {settings.lastSyncAt
-                    ? new Date(settings.lastSyncAt).toLocaleString('id-ID')
-                    : '-'}
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Instalasi Aplikasi Mandiri (PWA)
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                    Pasang TaskFlow Pro di Windows, Mac, Android, atau iOS agar dapat diakses cepat dan tetap bekerja saat offline.
-                  </p>
-                </div>
-                <PWAInstallButton variant="settings" />
-              </div>
-            </div>
-
-            {/* Native Companion & Android Widget Bridge Readiness */}
-            {(() => {
-              const runtimeMode = detectAppRuntimeMode();
-              const snap = getStoredWidgetSnapshot();
-              return (
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                        <Smartphone className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                        Kesiapan Native Companion & Widget Android
-                      </h3>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                        {runtimeMode === 'capacitor-native'
-                          ? 'Aplikasi berjalan di mode Android Hybrid (Capacitor). Tersedia 3 pilihan Widget Layar Utama (Daftar Tugas, Fokus Ringkas, & Catat Cepat) dengan opsi filter, tema terang/gelap, dan tombol + Catat Cepat.'
-                          : 'Bridge snapshot fokus harian & antrean quick-capture sudah aktif untuk 3 pilihan Widget Android (Daftar Tugas, Fokus Ringkas, & Catat Cepat).'}
-                      </p>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
-                      Mode:{' '}
-                      {runtimeMode === 'capacitor-native'
-                        ? 'Android Native (Capacitor)'
-                        : runtimeMode === 'pwa-standalone'
-                        ? 'PWA Standalone'
-                        : 'PWA Browser'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-                      <div className="text-[11px] text-slate-500">Fokus Hari Ini</div>
-                      <div className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                        {snap ? snap.todayActiveCount : 0} tugas
-                      </div>
-                    </div>
-                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-                      <div className="text-[11px] text-slate-500">Terlambat</div>
-                      <div className="font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-                        {snap ? snap.overdueCount : 0} tugas
-                      </div>
-                    </div>
-                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-                      <div className="text-[11px] text-slate-500">Inbox Cepat</div>
-                      <div className="font-bold text-amber-600 dark:text-amber-400 tabular-nums">
-                        {snap ? snap.inboxPendingCount : 0} tugas
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-bold text-slate-800 dark:text-slate-100">
-                  Versi Aplikasi TaskFlow Pro
-                </span>
-                <span className="px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
-                  v{getEffectiveInstalledVersion()}
-                </span>
-                {availableApkUpdate?.hasUpdate && (
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10.5px] font-bold tabular-nums">
-                    Baru: v{availableApkUpdate.latestVersion}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {availableApkUpdate?.hasUpdate && onOpenApkUpdateModal ? (
-                  <button
-                    type="button"
-                    onClick={onOpenApkUpdateModal}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
-                  >
-                    <Download className="w-3 h-3" />
-                    Update v{availableApkUpdate.latestVersion}
-                  </button>
-                ) : (
-                  onCheckApkUpdate && (
-                    <button
-                      type="button"
-                      disabled={apkUpdateChecking}
-                      onClick={() => onCheckApkUpdate(true)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 disabled:opacity-50 cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3 h-3 ${apkUpdateChecking ? 'animate-spin' : ''}`} />
-                      Cek Update
-                    </button>
-                  )
-                )}
-              </div>
-            </div>
-          </div>
+          <SettingsSyncTab
+            user={user}
+            isSigningIn={isSigningIn}
+            settings={settings}
+            availableApkUpdate={availableApkUpdate}
+            apkUpdateChecking={apkUpdateChecking}
+            onGoogleSignIn={onGoogleSignIn}
+            onGoogleSignOut={onGoogleSignOut}
+            onForceCloudSync={onForceCloudSync}
+            onCheckApkUpdate={onCheckApkUpdate}
+            onOpenApkUpdateModal={onOpenApkUpdateModal}
+          />
         )}
 
         {/* TAB 2: GOOGLE CALENDAR */}
         {activeTab === 'calendar' && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Integrasi Google Calendar
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                    Tampilkan agenda Google Calendar di Kalender TaskFlow Pro, kirim tugas berbatas waktu ke kalender Anda, atau ubah acara kalender menjadi tugas.
-                  </p>
-                </div>
-                {isCalendarConnected ? (
-                  <button
-                    type="button"
-                    onClick={onRefreshCalendars}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Muat Ulang Kalender
-                  </button>
-                ) : (
-                  <GoogleSignInButton
-                    onClick={onConnectGoogleCalendar}
-                    disabled={isSigningIn}
-                    label="Hubungkan Google Calendar"
-                  />
-                )}
-              </div>
-
-              {isCalendarConnected && (
-                <div className="space-y-3 pt-2">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                      Kalender Tujuan Saat Mengirim Tugas
-                    </label>
-                    <select
-                      value={settings.targetCalendarId || 'primary'}
-                      onChange={(e) => onSetTargetCalendar(e.target.value)}
-                      className="w-full max-w-md px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs text-slate-900 dark:text-slate-100"
-                    >
-                      {calendars
-                        .filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer')
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.summary} {c.primary ? '(Utama)' : ''}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">
-                      Kalender yang Ditampilkan di Tampilan Jadwal:
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {calendars.map((c) => {
-                        const checked = (settings.selectedCalendarIds || ['primary']).includes(
-                          c.id
-                        );
-                        return (
-                          <label
-                            key={c.id}
-                            className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer text-xs"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => onToggleCalendarSelection(c.id)}
-                              className="rounded border-slate-300 text-indigo-600"
-                            />
-                            <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: c.backgroundColor || '#4f46e5' }}
-                            />
-                            <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
-                              {c.summary} {c.primary ? '(Utama)' : ''}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Two-Way Sync & Per-Category Calendar Mapping */}
-                  <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-3">
-                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={settings.twoWayCalendarSync !== false}
-                        onChange={(e) =>
-                          onUpdateSettings({ twoWayCalendarSync: e.target.checked })
-                        }
-                        className="rounded border-slate-300 text-indigo-600"
-                      />
-                      <span>
-                        Aktifkan mode perbandingan sinkronisasi 2 arah (deteksi perubahan tanggal/judul dari Google Calendar)
-                      </span>
-                    </label>
-
-                    <div className="space-y-2">
-                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                        Pemetaan Kalender Target per Kategori (Opsional):
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {settings.categories.map((cat) => (
-                          <div
-                            key={cat.id}
-                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                          >
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100 truncate">
-                              <span
-                                className="w-2.5 h-2.5 rounded-full shrink-0"
-                                style={{ backgroundColor: cat.color }}
-                              />
-                              {cat.name}
-                            </span>
-                            <select
-                              value={settings.categoryCalendarMap?.[cat.name] || ''}
-                              onChange={(e) => {
-                                const nextMap = { ...(settings.categoryCalendarMap || {}) };
-                                if (e.target.value) nextMap[cat.name] = e.target.value;
-                                else delete nextMap[cat.name];
-                                onUpdateSettings({ categoryCalendarMap: nextMap });
-                              }}
-                              className="w-full sm:w-auto sm:max-w-[180px] px-2.5 py-1.5 sm:py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-base sm:text-[11px]"
-                            >
-                              <option value="">Default Target</option>
-                              {calendars
-                                .filter((c) => c.accessRole === 'owner' || c.accessRole === 'writer')
-                                .map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.summary}
-                                  </option>
-                                ))}
-                            </select>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+          <SettingsCalendarTab
+            isCalendarConnected={isCalendarConnected}
+            isSigningIn={isSigningIn}
+            calendars={calendars}
+            settings={settings}
+            onRefreshCalendars={onRefreshCalendars}
+            onConnectGoogleCalendar={onConnectGoogleCalendar}
+            onSetTargetCalendar={onSetTargetCalendar}
+            onToggleCalendarSelection={onToggleCalendarSelection}
+            onUpdateSettings={onUpdateSettings}
+          />
         )}
 
         {/* TAB 1: GENERAL (PRODUCTIVITY TOOLS, QUICK ADD, FLOATING TOOLBAR & APK UPDATE) */}
@@ -3245,474 +2958,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* TAB 5: EXPORT & IMPORT */}
         {activeTab === 'export' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Ekspor Excel (.xlsx) & PDF
-              </h3>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Judul Laporan
-                </label>
-                <input
-                  type="text"
-                  value={exportTitle}
-                  onChange={(e) => setExportTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Cakupan Data
-                </label>
-                <select
-                  value={exportScope}
-                  onChange={(e) => setExportScope(e.target.value as ExportScope)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
-                >
-                  <option value="all_with_history">Semua Tugas + Riwayat Selesai</option>
-                  <option value="active_only">Hanya Tugas Aktif</option>
-                  <option value="filtered">Sesuai Filter Saat Ini</option>
-                  <option value="history_only">Hanya Riwayat Selesai</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Nama Pembuat
-                </label>
-                <input
-                  type="text"
-                  value={exportAuthor}
-                  onChange={(e) => setExportAuthor(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
-                />
-              </div>
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenExportPreview('excel', exportTitle, exportScope, exportAuthor)
-                  }
-                  className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Preview & Ekspor Excel
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenExportPreview('pdf', exportTitle, exportScope, exportAuthor)
-                  }
-                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Preview & Ekspor PDF
-                </button>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Impor Tugas dari Excel (.xlsx)
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Impor daftar tugas secara massal dari file Excel hasil ekspor TaskFlow Pro atau menggunakan template resmi.
-              </p>
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={onDownloadExcelTemplate}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Unduh Template
-                </button>
-                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  Pilih File Excel (.xlsx)
-                  <input
-                    type="file"
-                    accept=".xlsx"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      if (f) onImportExcelFile(f);
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-          </div>
+          <SettingsExportTab
+            exportTitle={exportTitle}
+            setExportTitle={setExportTitle}
+            exportScope={exportScope}
+            setExportScope={setExportScope}
+            exportAuthor={exportAuthor}
+            setExportAuthor={setExportAuthor}
+            onOpenExportPreview={onOpenExportPreview}
+            onDownloadExcelTemplate={onDownloadExcelTemplate}
+            onImportExcelFile={onImportExcelFile}
+          />
         )}
 
         {/* TAB 6: BACKUP & RESTORE */}
         {activeTab === 'backup' && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  Backup Otomatis & File Lokal (.json)
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => onRunFullBackup('Manual', true)}
-                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Backup Sekarang (Internal + File)
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                    Penjadwalan Otomatis
-                  </label>
-                  <select
-                    value={settings.autoBackupEnabled ? 'true' : 'false'}
-                    onChange={(e) =>
-                      onUpdateSettings({
-                        autoBackupEnabled: e.target.value === 'true',
-                        lastAutoBackupAt:
-                          e.target.value === 'true' && !settings.lastAutoBackupAt
-                            ? new Date().toISOString()
-                            : settings.lastAutoBackupAt,
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
-                  >
-                    <option value="false">Nonaktif</option>
-                    <option value="true">Aktif (Terjadwal)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                    Interval Backup
-                  </label>
-                  <select
-                    value={settings.autoBackupIntervalMinutes || 60}
-                    onChange={(e) =>
-                      onUpdateSettings({
-                        autoBackupIntervalMinutes: Number(e.target.value) || 60,
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
-                  >
-                    <option value={15}>Setiap 15 Menit</option>
-                    <option value={60}>Setiap 1 Jam</option>
-                    <option value={360}>Setiap 6 Jam</option>
-                    <option value={1440}>Harian (24 Jam)</option>
-                    <option value={10080}>Mingguan (7 Hari)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
-                <div>
-                  <div className="font-bold">Folder Backup Lokal</div>
-                  <div className="text-slate-500 dark:text-slate-400">
-                    {settings.backupFolderName
-                      ? `Folder: "${settings.backupFolderName}"`
-                      : 'Default: Folder Downloads'}
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={onPickBackupFolder}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold cursor-pointer min-h-[36px]"
-                  >
-                    <FolderOpen className="w-3.5 h-3.5" />
-                    Pilih Folder
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onClearBackupFolder}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer min-h-[36px]"
-                  >
-                    Reset
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.autoBackupWriteLocal !== false}
-                    onChange={(e) =>
-                      onUpdateSettings({ autoBackupWriteLocal: e.target.checked })
-                    }
-                  />
-                  <span>Simpan file .json lokal saat jadwal otomatis berjalan</span>
-                </label>
-
-                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  Restore dari File JSON
-                  <input
-                    type="file"
-                    accept=".json"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      if (f) onImportJsonBackup(f);
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-
-            {/* Auto-Archive & Trash Shortcut */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-1 flex-1 min-w-[220px]">
-                <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                  Pengarsipan Otomatis Riwayat & Tempat Sampah
-                </h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Pindahkan riwayat selesai yang sudah lama ke tab Arsip agar aplikasi tetap ringan.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={settings.autoArchiveDays ?? 180}
-                  onChange={(e) =>
-                    onUpdateSettings({ autoArchiveDays: Number(e.target.value) })
-                  }
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs min-h-[36px]"
-                >
-                  <option value={0}>Arsip Otomatis: Nonaktif</option>
-                  <option value={90}>Arsipkan &gt; 90 Hari</option>
-                  <option value={180}>Arsipkan &gt; 180 Hari</option>
-                  <option value={365}>Arsipkan &gt; 365 Hari</option>
-                </select>
-                {onRunAutoArchiveNow && (
-                  <button
-                    type="button"
-                    onClick={onRunAutoArchiveNow}
-                    className="px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-semibold cursor-pointer min-h-[36px]"
-                  >
-                    Arsipkan Sekarang
-                  </button>
-                )}
-                {onOpenTrash && (
-                  <button
-                    type="button"
-                    onClick={onOpenTrash}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer min-h-[36px]"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Tempat Sampah ({trashedCount})
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    Snapshot Backup Internal ({internalBackups.length}/10)
-                  </h4>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Simpan salinan cadangan otomatis di penyimpanan aplikasi tanpa mengunduh file berulang kali.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onRunFullBackup('Snapshot Cepat', false)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold cursor-pointer min-h-[36px]"
-                >
-                  + Buat Snapshot
-                </button>
-              </div>
-
-              {/* Pengaturan Snapshot Otomatis Internal */}
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 space-y-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                      Snapshot Otomatis Internal
-                    </label>
-                    <select
-                      value={settings.autoSnapshotEnabled ? 'true' : 'false'}
-                      onChange={(e) =>
-                        onUpdateSettings({
-                          autoSnapshotEnabled: e.target.value === 'true',
-                          lastAutoSnapshotAt:
-                            e.target.value === 'true' && !settings.lastAutoSnapshotAt
-                              ? new Date().toISOString()
-                              : settings.lastAutoSnapshotAt,
-                        })
-                      }
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs"
-                    >
-                      <option value="false">Nonaktif</option>
-                      <option value="true">Aktif (Otomatis Terjadwal)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                      Periode Snapshot Otomatis
-                    </label>
-                    <select
-                      value={settings.autoSnapshotIntervalMinutes || 1440}
-                      onChange={(e) =>
-                        onUpdateSettings({
-                          autoSnapshotIntervalMinutes: Number(e.target.value) || 1440,
-                        })
-                      }
-                      disabled={!settings.autoSnapshotEnabled}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base sm:text-xs disabled:opacity-60"
-                    >
-                      <option value={15}>Setiap 15 Menit</option>
-                      <option value={30}>Setiap 30 Menit</option>
-                      <option value={60}>Setiap 1 Jam</option>
-                      <option value={360}>Setiap 6 Jam</option>
-                      <option value={720}>Setiap 12 Jam</option>
-                      <option value={1440}>Harian (24 Jam)</option>
-                      <option value={10080}>Mingguan (7 Hari)</option>
-                    </select>
-                  </div>
-                </div>
-                {settings.autoSnapshotEnabled && (
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    {settings.lastAutoSnapshotAt
-                      ? `Snapshot otomatis terakhir: ${new Date(settings.lastAutoSnapshotAt).toLocaleString('id-ID')}`
-                      : 'Menunggu jadwal snapshot otomatis pertama.'}
-                  </div>
-                )}
-              </div>
-
-              {/* Mobile Snapshot Cards (< md) */}
-              <div className="md:hidden space-y-2">
-                {internalBackups.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 py-6 text-center text-xs text-slate-500">
-                    Belum ada snapshot backup.
-                  </div>
-                ) : (
-                  internalBackups.map((b, i) => (
-                    <div
-                      key={`mb_${b.id}`}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2 text-xs">
-                        <div className="min-w-0">
-                          <div className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                            #{i + 1} · {b.trigger}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                            {new Date(b.createdAt).toLocaleString('id-ID')}
-                          </div>
-                        </div>
-                        <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10.5px] font-semibold tabular-nums shrink-0">
-                          {b.sizeLabel}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
-                        <span className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
-                          {b.taskCount} Tugas, {b.historyCount} Riwayat
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onRestoreInternalBackup(b.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer min-h-[34px]"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            Restore
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDownloadInternalBackup(b.id)}
-                            aria-label="Unduh Snapshot"
-                            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteInternalBackup(b.id)}
-                            aria-label="Hapus Snapshot"
-                            className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              <div className="hidden md:block rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400">
-                      <th className="py-2 px-3 text-left">#</th>
-                      <th className="py-2 px-3 text-left">Waktu Backup</th>
-                      <th className="py-2 px-3 text-left">Pemicu</th>
-                      <th className="py-2 px-3 text-left">Isi Data</th>
-                      <th className="py-2 px-3 text-left">Ukuran</th>
-                      <th className="py-2 px-3 text-left">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {internalBackups.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="py-6 text-center text-slate-500">
-                          Belum ada snapshot backup.
-                        </td>
-                      </tr>
-                    ) : (
-                      internalBackups.map((b, i) => (
-                        <tr key={b.id}>
-                          <td className="py-2 px-3 font-bold tabular-nums">#{i + 1}</td>
-                          <td className="py-2 px-3 tabular-nums">
-                            {new Date(b.createdAt).toLocaleString('id-ID')}
-                          </td>
-                          <td className="py-2 px-3 font-semibold text-indigo-600 dark:text-indigo-400">
-                            {b.trigger}
-                          </td>
-                          <td className="py-2 px-3 tabular-nums">
-                            {b.taskCount} Tugas, {b.historyCount} Riwayat
-                          </td>
-                          <td className="py-2 px-3 tabular-nums">{b.sizeLabel}</td>
-                          <td className="py-2 px-3">
-                            <div className="flex gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => onRestoreInternalBackup(b.id)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 text-white font-semibold cursor-pointer"
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                Restore
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDownloadInternalBackup(b.id)}
-                                className="p-1.5 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteInternalBackup(b.id)}
-                                className="p-1.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
+          <SettingsBackupTab
+            settings={settings}
+            internalBackups={internalBackups}
+            trashedCount={trashedCount}
+            onUpdateSettings={onUpdateSettings}
+            onRunFullBackup={onRunFullBackup}
+            onPickBackupFolder={onPickBackupFolder}
+            onClearBackupFolder={onClearBackupFolder}
+            onRestoreInternalBackup={onRestoreInternalBackup}
+            onDownloadInternalBackup={onDownloadInternalBackup}
+            onDeleteInternalBackup={onDeleteInternalBackup}
+            onImportJsonBackup={onImportJsonBackup}
+            onOpenTrash={onOpenTrash}
+            onRunAutoArchiveNow={onRunAutoArchiveNow}
+          />
         )}
       </div>
     </div>

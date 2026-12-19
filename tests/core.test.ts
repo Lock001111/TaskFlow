@@ -1,0 +1,276 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseQuickTaskInput } from '../src/lib/quickParse.ts';
+import {
+  computeNextDueDate,
+  formatSnoozeLabel,
+  isValidDateStr,
+  isValidTimeStr,
+  resolveTaskSnoozeMinutes,
+} from '../src/lib/utils.ts';
+import {
+  clampSnoozeMinutes,
+  cleanSnoozeBaseTitle,
+  createActiveSnoozeItem,
+  extendActiveSnooze,
+  mergeActiveSnoozes,
+  partitionDueSnoozes,
+  upsertActiveSnooze,
+} from '../src/lib/snoozeLogic.ts';
+import type { CategoryGroup } from '../src/types/taskflow.ts';
+
+const SAMPLE_CATEGORIES: CategoryGroup[] = [
+  {
+    id: 'cat_work',
+    name: 'Kerja',
+    color: '#4f46e5',
+    subcategories: ['Rapat', 'Laporan'],
+    snoozeMinutes: 30,
+    subcategorySnoozeMinutes: { Rapat: 10 },
+    tags: ['kantor'],
+  },
+  {
+    id: 'cat_home',
+    name: 'Pribadi',
+    color: '#10b981',
+    subcategories: ['Belanja'],
+  },
+];
+
+describe('quickParse (Indonesian Quick-Add Parser)', () => {
+  it('parses natural time-of-day phrases accurately', () => {
+    const res1 = parseQuickTaskInput('Rapat tim 3 sore', SAMPLE_CATEGORIES);
+    assert.equal(res1.dueTime, '15:00');
+    assert.equal(res1.hasDeadline, true);
+    assert.equal(res1.explicitSchedule, 'deadline');
+
+    const res2 = parseQuickTaskInput('Telepon klien 3 sore lebih 15 menit', SAMPLE_CATEGORIES);
+    assert.equal(res2.dueTime, '15:15');
+
+    const res3 = parseQuickTaskInput('Minum obat 8 pagi', SAMPLE_CATEGORIES);
+    assert.equal(res3.dueTime, '08:00');
+
+    const res4 = parseQuickTaskInput('Evaluasi harian 7 malam', SAMPLE_CATEGORIES);
+    assert.equal(res4.dueTime, '19:00');
+
+    const res5 = parseQuickTaskInput('Berangkat jam 7 kurang 15', SAMPLE_CATEGORIES);
+    assert.equal(res5.dueTime, '06:45');
+
+    const res6 = parseQuickTaskInput('Cek email setengah 9 pagi', SAMPLE_CATEGORIES);
+    assert.equal(res6.dueTime, '08:30');
+  });
+
+  it('distinguishes reminder-only, deadline, no-deadline, and unspecified schedules', () => {
+    const rem = parseQuickTaskInput('ingatkan bayar listrik besok 09:00', SAMPLE_CATEGORIES);
+    assert.equal(rem.explicitSchedule, 'reminder');
+    assert.equal(rem.hasReminder, true);
+    assert.equal(rem.hasDeadline, false);
+    assert.equal(rem.reminderTime, '09:00');
+
+    const noDl = parseQuickTaskInput('Rapikan arsip tanpa deadline', SAMPLE_CATEGORIES);
+    assert.equal(noDl.explicitSchedule, 'none');
+    assert.equal(noDl.hasDeadline, false);
+    assert.equal(noDl.hasReminder, false);
+
+    const unspec = parseQuickTaskInput('Beli kopi', SAMPLE_CATEGORIES);
+    assert.equal(unspec.explicitSchedule, 'unspecified');
+    assert.equal(unspec.hasDeadline, false);
+    assert.equal(unspec.hasReminder, false);
+    assert.equal(unspec.title, 'Beli Kopi');
+  });
+
+  it('extracts priority, category/subcategory, tags, and recurrence while keeping clean title', () => {
+    const res = parseQuickTaskInput(
+      'kirim rekap bulanan !tinggi #Kerja/Laporan #keuangan 2026-05-15 14:30',
+      SAMPLE_CATEGORIES
+    );
+    assert.equal(res.priority, 'high');
+    assert.equal(res.category, 'Kerja');
+    assert.equal(res.subcategory, 'Laporan');
+    assert.equal(res.recurrence, 'monthly');
+    assert.equal(res.dueDate, '2026-05-15');
+    assert.equal(res.dueTime, '14:30');
+    assert.ok(res.tags.includes('keuangan'));
+    assert.ok(res.tags.includes('kantor'));
+    assert.equal(res.title, 'Kirim Rekap');
+  });
+});
+
+describe('utils (Recurrence, Date Validation, Snooze Resolution)', () => {
+  it('validates ISO date strings and HH:mm time strings', () => {
+    assert.equal(isValidDateStr('2026-02-28'), true);
+    assert.equal(isValidDateStr('2026-02-29'), false);
+    assert.equal(isValidDateStr('2024-02-29'), true);
+    assert.equal(isValidDateStr('15-05-2026'), false);
+    assert.equal(isValidTimeStr('00:00'), true);
+    assert.equal(isValidTimeStr('23:59'), true);
+    assert.equal(isValidTimeStr('24:00'), false);
+    assert.equal(isValidTimeStr('9:05'), false);
+  });
+
+  it('computes recurring next due dates including month-end & leap-year clamping', () => {
+    assert.equal(computeNextDueDate('2026-05-10', 'daily'), '2026-05-11');
+    assert.equal(computeNextDueDate('2026-05-10', 'weekly'), '2026-05-17');
+    assert.equal(computeNextDueDate('2026-01-31', 'monthly'), '2026-02-28');
+    assert.equal(computeNextDueDate('2024-01-31', 'monthly'), '2024-02-29');
+    assert.equal(computeNextDueDate('2024-02-29', 'yearly'), '2025-02-28');
+    assert.equal(computeNextDueDate('2026-05-01', 'custom', 3, 'days'), '2026-05-04');
+    assert.equal(computeNextDueDate('2026-05-01', 'custom', 2, 'weeks'), '2026-05-15');
+    assert.equal(computeNextDueDate('2026-01-31', 'custom', 3, 'months'), '2026-04-30');
+    assert.equal(computeNextDueDate('invalid', 'daily'), null);
+  });
+
+  it('formats snooze labels clearly in Indonesian', () => {
+    assert.equal(formatSnoozeLabel(15), '15m');
+    assert.equal(formatSnoozeLabel(60), '1 Jam');
+    assert.equal(formatSnoozeLabel(90), '1j 30m');
+    assert.equal(formatSnoozeLabel(1440), 'Besok (24j)');
+    assert.equal(formatSnoozeLabel(2880), '2 Hari');
+  });
+
+  it('resolves snooze minutes with precedence: task > subcategory > category > global', () => {
+    const globals = { deadlineSnoozeMinutes: 15, reminderSnoozeMinutes: 60 };
+    assert.equal(
+      resolveTaskSnoozeMinutes(
+        { category: 'Kerja', subcategory: 'Rapat', snoozeMinutes: 5 },
+        SAMPLE_CATEGORIES,
+        globals,
+        'deadline'
+      ),
+      5
+    );
+    assert.equal(
+      resolveTaskSnoozeMinutes(
+        { category: 'Kerja', subcategory: 'Rapat' },
+        SAMPLE_CATEGORIES,
+        globals,
+        'deadline'
+      ),
+      10
+    );
+    assert.equal(
+      resolveTaskSnoozeMinutes(
+        { category: 'Kerja', subcategory: 'Laporan' },
+        SAMPLE_CATEGORIES,
+        globals,
+        'deadline'
+      ),
+      30
+    );
+    assert.equal(
+      resolveTaskSnoozeMinutes(
+        { category: 'Pribadi', subcategory: 'Belanja' },
+        SAMPLE_CATEGORIES,
+        globals,
+        'reminder'
+      ),
+      60
+    );
+  });
+});
+
+describe('snoozeLogic (Persistent Snooze State Machine)', () => {
+  const BASE_MS = Date.parse('2026-05-10T10:00:00.000Z');
+
+  it('clamps snooze durations and strips duplicate Tunda prefixes', () => {
+    assert.equal(clampSnoozeMinutes(0, 15), 15);
+    assert.equal(clampSnoozeMinutes(-5, 20), 20);
+    assert.equal(clampSnoozeMinutes(99999, 15), 10080);
+    assert.equal(clampSnoozeMinutes(14.6, 15), 15);
+    assert.equal(cleanSnoozeBaseTitle('Tunda 15m: Tunda 1 Jam: Bayar WiFi'), 'Tunda 1 Jam: Bayar WiFi');
+    assert.equal(cleanSnoozeBaseTitle('Tunda 15m: Bayar WiFi'), 'Bayar WiFi');
+    assert.equal(cleanSnoozeBaseTitle('   '), 'Pengingat Tugas');
+  });
+
+  it('upserts by taskId keeping earliest wakeAt sorted first', () => {
+    const a1 = createActiveSnoozeItem(
+      { id: 's1', taskId: 't1', title: 'Tugas 1', kind: 'deadline', minutes: 30 },
+      BASE_MS
+    );
+    const b1 = createActiveSnoozeItem(
+      { id: 's2', taskId: 't2', title: 'Tugas 2', kind: 'reminder', minutes: 10 },
+      BASE_MS
+    );
+    const a2 = createActiveSnoozeItem(
+      { id: 's3', taskId: 't1', title: 'Tugas 1', kind: 'deadline', minutes: 5 },
+      BASE_MS
+    );
+    const list1 = upsertActiveSnooze([], a1);
+    const list2 = upsertActiveSnooze(list1, b1);
+    assert.deepEqual(
+      list2.map((x) => x.id),
+      ['s2', 's1']
+    );
+    const list3 = upsertActiveSnooze(list2, a2);
+    assert.deepEqual(
+      list3.map((x) => x.id),
+      ['s3', 's2']
+    );
+  });
+
+  it('extends an active snooze relative to max(now, wakeAt)', () => {
+    const item = createActiveSnoozeItem(
+      { id: 's1', taskId: 't1', title: 'Follow Up', kind: 'deadline', minutes: 15 },
+      BASE_MS
+    );
+    const { nextList, updated } = extendActiveSnooze([item], 's1', 20, BASE_MS + 5 * 60000);
+    assert.ok(updated);
+    assert.equal(updated.minutes, 35);
+    assert.equal(updated.wakeAt, new Date(BASE_MS + 35 * 60000).toISOString());
+    assert.equal(nextList[0].wakeAt, updated.wakeAt);
+  });
+
+  it('merges primary and secondary lists keeping latest wakeAt per task', () => {
+    const older = createActiveSnoozeItem(
+      { id: 'old', taskId: 't1', title: 'A', kind: 'deadline', minutes: 10 },
+      BASE_MS
+    );
+    const newer = createActiveSnoozeItem(
+      { id: 'new', taskId: 't1', title: 'A', kind: 'deadline', minutes: 45 },
+      BASE_MS
+    );
+    const merged = mergeActiveSnoozes([older], [newer]);
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].id, 'new');
+  });
+
+  it('partitions due snoozes and drops completed or trashed tasks', () => {
+    const dueItem = createActiveSnoozeItem(
+      { id: 'due', taskId: 't_active', title: 'Aktif Jatuh Tempo', kind: 'deadline', minutes: 5 },
+      BASE_MS
+    );
+    const pendingItem = createActiveSnoozeItem(
+      { id: 'pend', taskId: 't_active2', title: 'Masih Nanti', kind: 'reminder', minutes: 60 },
+      BASE_MS
+    );
+    const completedItem = createActiveSnoozeItem(
+      { id: 'done', taskId: 't_done', title: 'Sudah Selesai', kind: 'deadline', minutes: 5 },
+      BASE_MS
+    );
+    const trashedItem = createActiveSnoozeItem(
+      { id: 'trash', taskId: 't_trash', title: 'Di Sampah', kind: 'deadline', minutes: 5 },
+      BASE_MS
+    );
+
+    const res = partitionDueSnoozes(
+      [dueItem, pendingItem, completedItem, trashedItem],
+      [
+        { id: 't_active', status: 'active' },
+        { id: 't_active2', status: 'active' },
+        { id: 't_done', status: 'completed' },
+      ],
+      new Set(['t_trash']),
+      BASE_MS + 10 * 60000
+    );
+
+    assert.equal(res.droppedStale, true);
+    assert.deepEqual(
+      res.dueItems.map((x) => x.id),
+      ['due']
+    );
+    assert.deepEqual(
+      res.stillPending.map((x) => x.id),
+      ['pend']
+    );
+  });
+});

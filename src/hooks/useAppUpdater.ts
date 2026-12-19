@@ -1,0 +1,187 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { InAppNotification } from '../types/taskflow';
+import {
+  checkLatestApkRelease,
+  getDefaultConfiguredGithubRepo,
+  getDismissedWebUpdateVersion,
+  isSwUpdateReady,
+  normalizeGithubRepo,
+  SW_NEED_REFRESH_EVENT,
+  type AppUpdateInfo,
+} from '../lib/appUpdater';
+import { dispatchSystemPushNotification, isCapacitorNativeRuntime } from '../lib/notifications';
+
+interface UseAppUpdaterOptions {
+  hydrated: boolean;
+  autoCheckApkUpdate?: boolean;
+  githubUpdateRepo?: string;
+  pushEnabled?: boolean;
+  setInAppNotifications: React.Dispatch<React.SetStateAction<InAppNotification[]>>;
+  showToast: (
+    title: string,
+    msg?: string,
+    type?: 'info' | 'success' | 'warning' | 'danger',
+    options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+  ) => void;
+}
+
+export function useAppUpdater({
+  hydrated,
+  autoCheckApkUpdate,
+  githubUpdateRepo,
+  pushEnabled,
+  setInAppNotifications,
+  showToast,
+}: UseAppUpdaterOptions) {
+  const [apkUpdateModalOpen, setApkUpdateModalOpen] = useState(false);
+  const [availableApkUpdate, setAvailableApkUpdate] = useState<AppUpdateInfo | null>(null);
+  const [apkUpdateChecking, setApkUpdateChecking] = useState(false);
+  const [apkUpdateLastCheckedAt, setApkUpdateLastCheckedAt] = useState<string | null>(null);
+  const [apkUpdateError, setApkUpdateError] = useState<string | null>(null);
+  const [webSwUpdateAvailable, setWebSwUpdateAvailable] = useState<boolean>(
+    () => !isCapacitorNativeRuntime() && isSwUpdateReady()
+  );
+  const [dismissedWebVersion, setDismissedWebVersion] = useState<string>(() =>
+    getDismissedWebUpdateVersion()
+  );
+  const autoUpdateCheckedRef = useRef(false);
+
+  const handleCheckApkUpdate = useCallback(
+    async (isManual = false) => {
+      const isNativeAndroid = isCapacitorNativeRuntime();
+      setApkUpdateChecking(true);
+      setApkUpdateError(null);
+      try {
+        const res = await checkLatestApkRelease(githubUpdateRepo, {
+          throwIfNoRepo: isManual,
+        });
+        setAvailableApkUpdate(res);
+        setApkUpdateLastCheckedAt(new Date().toISOString());
+        if (!isNativeAndroid && res.swUpdateReady) {
+          setWebSwUpdateAvailable(true);
+        }
+
+        if (res.hasUpdate) {
+          const isWebDismissed =
+            !isNativeAndroid &&
+            !isManual &&
+            dismissedWebVersion &&
+            dismissedWebVersion === res.latestVersion &&
+            !res.swUpdateReady;
+
+          if (!isWebDismissed) {
+            const notifId = `app_update_${res.latestVersion}`;
+            const title = isNativeAndroid
+              ? `Update Tersedia: TaskFlow Pro v${res.latestVersion}`
+              : `Update Web Tersedia: TaskFlow Pro v${res.latestVersion}`;
+            const body = isNativeAndroid
+              ? `Versi terpasang v${res.currentVersion}. Ketuk untuk mengunduh & memasang APK terbaru.`
+              : `Versi web aktif v${res.currentVersion}. Klik untuk memilih perbarui sekarang atau abaikan.`;
+            const nowIso = new Date().toISOString();
+
+            setInAppNotifications((prev) => {
+              const exists = prev.some((n) => n.id === notifId);
+              if (exists && !isManual) return prev;
+              const entry: InAppNotification = {
+                id: notifId,
+                title,
+                body,
+                taskId: 'app_update',
+                urgent: true,
+                kind: 'app_update',
+                createdAt: nowIso,
+                read: false,
+              };
+              return [entry, ...prev.filter((n) => n.id !== notifId)].slice(0, 80);
+            });
+
+            if (isNativeAndroid && !isManual && pushEnabled !== false) {
+              void dispatchSystemPushNotification(
+                title,
+                body,
+                notifId,
+                false,
+                undefined,
+                undefined,
+                'reminder'
+              );
+            }
+
+            showToast(
+              isNativeAndroid ? 'Update APK Tersedia' : 'Update Web Tersedia',
+              isNativeAndroid
+                ? `TaskFlow Pro v${res.latestVersion} siap dipasang.`
+                : `Versi v${res.latestVersion} tersedia. Pilih perbarui atau nanti.`,
+              'info',
+              {
+                actionLabel: isNativeAndroid ? 'Update APK' : 'Pilih Update',
+                onAction: () => setApkUpdateModalOpen(true),
+                durationMs: 9000,
+              }
+            );
+          }
+
+          if (isManual) {
+            setApkUpdateModalOpen(true);
+          }
+        } else if (isManual) {
+          showToast('Aplikasi Sudah Terbaru', `Anda sudah memakai v${res.currentVersion}.`, 'success');
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal memeriksa pembaruan aplikasi.';
+        setApkUpdateError(msg);
+        if (isManual) {
+          showToast('Gagal Cek Update', msg, 'warning');
+          setApkUpdateModalOpen(true);
+        }
+      } finally {
+        setApkUpdateChecking(false);
+      }
+    },
+    [dismissedWebVersion, githubUpdateRepo, pushEnabled, setInAppNotifications, showToast]
+  );
+
+  useEffect(() => {
+    if (isCapacitorNativeRuntime()) return;
+    const onSwRefresh = () => {
+      setWebSwUpdateAvailable(true);
+      showToast(
+        'Pembaruan Web Siap',
+        'Versi web baru telah diunduh di latar belakang. Pilih perbarui atau nanti.',
+        'info',
+        {
+          actionLabel: 'Pilih Update',
+          onAction: () => setApkUpdateModalOpen(true),
+          durationMs: 10000,
+        }
+      );
+    };
+    window.addEventListener(SW_NEED_REFRESH_EVENT, onSwRefresh);
+    return () => window.removeEventListener(SW_NEED_REFRESH_EVENT, onSwRefresh);
+  }, [showToast]);
+
+  useEffect(() => {
+    if (!hydrated || autoUpdateCheckedRef.current) return;
+    if (autoCheckApkUpdate === false) return;
+    const configuredRepo = normalizeGithubRepo(githubUpdateRepo) || getDefaultConfiguredGithubRepo();
+    if (!configuredRepo && isCapacitorNativeRuntime()) return;
+    autoUpdateCheckedRef.current = true;
+    const timer = window.setTimeout(() => {
+      void handleCheckApkUpdate(false);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, autoCheckApkUpdate, githubUpdateRepo, handleCheckApkUpdate]);
+
+  return {
+    apkUpdateModalOpen,
+    setApkUpdateModalOpen,
+    availableApkUpdate,
+    apkUpdateChecking,
+    apkUpdateLastCheckedAt,
+    apkUpdateError,
+    webSwUpdateAvailable,
+    dismissedWebVersion,
+    setDismissedWebVersion,
+    handleCheckApkUpdate,
+  };
+}
