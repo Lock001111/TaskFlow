@@ -143,7 +143,7 @@ function syncFallbackFiles(newVersion) {
     }
   }
 
-  const tauriConfPath = path.join(ROOT, 'src-tauri', 'tauri.conf.json');
+  const tauriConfPath = path.join(ROOT_DIR, 'src-tauri', 'tauri.conf.json');
   if (fs.existsSync(tauriConfPath)) {
     const raw = fs.readFileSync(tauriConfPath, 'utf8');
     const next = raw.replace(/("version"\s*:\s*")([^"]+)(")/, `$1${newVersion}$3`);
@@ -152,7 +152,7 @@ function syncFallbackFiles(newVersion) {
     }
   }
 
-  const cargoTomlPath = path.join(ROOT, 'src-tauri', 'Cargo.toml');
+  const cargoTomlPath = path.join(ROOT_DIR, 'src-tauri', 'Cargo.toml');
   if (fs.existsSync(cargoTomlPath)) {
     const raw = fs.readFileSync(cargoTomlPath, 'utf8');
     const next = raw.replace(/(\[package\][\s\S]*?^version\s*=\s*")([^"]+)(")/m, `$1${newVersion}$3`);
