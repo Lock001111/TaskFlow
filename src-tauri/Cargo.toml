@@ -1,6 +1,6 @@
 [package]
 name = "taskflow-pro"
-version = "1.2.25"
+version = "1.2.26"
 description = "TaskFlow Pro — Workspace manajemen tugas dengan pengingat dan sinkronisasi real-time"
 authors = ["TaskFlow Pro"]
 edition = "2021"
