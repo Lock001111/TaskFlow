@@ -483,6 +483,8 @@ const ALLOWED_WORKSPACE_DOC_KEYS = new Set<string>([
   'tasksCollapseQuickPresets',
   'fcmEnabled',
   'fcmVapidKey',
+  'fcmToken',
+  'fcmDeviceId',
   'categories',
   'managedTags',
   'notificationTemplates',
@@ -502,6 +504,13 @@ const ALLOWED_WORKSPACE_DOC_KEYS = new Set<string>([
   'quickCategoryFilters',
   'autoSnapshotEnabled',
   'autoSnapshotIntervalMinutes',
+  'lastAutoSnapshotAt',
+  'autoBackupEnabled',
+  'autoBackupIntervalMinutes',
+  'autoBackupWriteLocal',
+  'lastAutoBackupAt',
+  'backupFolderName',
+  'lastSyncAt',
   'autoCheckApkUpdate',
   'githubUpdateRepo',
   'notificationsClearedAt',
@@ -509,6 +518,7 @@ const ALLOWED_WORKSPACE_DOC_KEYS = new Set<string>([
   'syncedSentNotifKeys',
   'activeSnoozes',
   'pinnedHeaders',
+  'sentNotifications',
   'createdAt',
   'updatedAt',
 ]);
@@ -670,23 +680,23 @@ async function repairOrCreateWorkspaceDoc(
   const repairedNotifFields = notifOverrides
     ? notifOverrides
     : repairLegacyNotifFieldsFromExisting(existingData);
-  const updatePayload: Record<string, unknown> = {
+  const cleanDocPayload: Record<string, unknown> = {
     ...baseFields,
     ...repairedNotifFields,
+    ownerId: userId,
+    createdAt: existingCreatedAt,
     updatedAt: serverTimestamp(),
   };
-  if (existingData.ownerId !== userId) {
-    updatePayload.ownerId = userId;
+
+  try {
+    await setDoc(ref, cleanDocPayload);
+  } catch {
+    await updateDoc(ref, {
+      ...baseFields,
+      ...repairedNotifFields,
+      updatedAt: serverTimestamp(),
+    });
   }
-  if (!(existingData.createdAt instanceof Timestamp)) {
-    updatePayload.createdAt = existingCreatedAt;
-  }
-  for (const existingKey of Object.keys(existingData)) {
-    if (!ALLOWED_WORKSPACE_DOC_KEYS.has(existingKey)) {
-      updatePayload[existingKey] = deleteField();
-    }
-  }
-  await updateDoc(ref, updatePayload);
 }
 
 export async function ensureWorkspaceDoc(

@@ -142,6 +142,42 @@
         "activeSnoozes": {
           "type": "array"
         },
+        "fcmToken": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "fcmDeviceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastAutoSnapshotAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "autoBackupEnabled": {
+          "type": "boolean"
+        },
+        "autoBackupIntervalMinutes": {
+          "type": "integer"
+        },
+        "autoBackupWriteLocal": {
+          "type": "boolean"
+        },
+        "lastAutoBackupAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "backupFolderName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "lastSyncAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "sentNotifications": {
+          "type": "object"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

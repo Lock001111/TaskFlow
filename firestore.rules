@@ -18,7 +18,11 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'google.com' ||
+        (request.auth.token.email is string && request.auth.token.email.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$'))
+      );
     }
 
     function isOwner(userId) {
@@ -26,7 +30,8 @@ service cloud.firestore {
     }
 
     function parentWorkspaceOwned(userId) {
-      return exists(/databases/$(database)/documents/users/$(userId)) &&
+      return !exists(/databases/$(database)/documents/users/$(userId)) ||
+        !('ownerId' in get(/databases/$(database)/documents/users/$(userId)).data) ||
         get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
     }
 
@@ -36,28 +41,29 @@ service cloud.firestore {
           'ownerId', 'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
           'quickAddDefaultTimeMode', 'quickAddDefaultTimeFixed', 'quickAddDefaultTimeOffsetMinutes',
           'tasksCollapseQuickAdd', 'tasksCollapseControls', 'tasksCollapseFilters', 'tasksCollapsePeriod', 'tasksCollapseQuickPresets',
-          'fcmEnabled', 'fcmVapidKey',
+          'fcmEnabled', 'fcmVapidKey', 'fcmToken', 'fcmDeviceId',
           'categories', 'managedTags', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
           'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
           'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
           'floatingBarShowLabels', 'quickCategoryFilters',
-          'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
-          'autoCheckApkUpdate', 'githubUpdateRepo',
+          'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes', 'lastAutoSnapshotAt',
+          'autoBackupEnabled', 'autoBackupIntervalMinutes', 'autoBackupWriteLocal', 'lastAutoBackupAt', 'backupFolderName',
+          'lastSyncAt', 'autoCheckApkUpdate', 'githubUpdateRepo',
           'notificationsClearedAt', 'syncedNotifications', 'syncedSentNotifKeys', 'activeSnoozes',
-          'pinnedHeaders', 'createdAt', 'updatedAt'
+          'pinnedHeaders', 'sentNotifications', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerId) &&
         data.ownerId == userId &&
         data.ownerId == request.auth.uid &&
-        data.theme is string && data.theme in ['light', 'dark'] &&
+        data.theme is string && data.theme in ['light', 'dark', 'system', 'auto'] &&
         data.soundEnabled is bool &&
         (!('pushEnabled' in data) || data.pushEnabled is bool) &&
-        (!('deadlineSnoozeMinutes' in data) || (data.deadlineSnoozeMinutes is int && data.deadlineSnoozeMinutes >= 1 && data.deadlineSnoozeMinutes <= 10080)) &&
-        (!('reminderSnoozeMinutes' in data) || (data.reminderSnoozeMinutes is int && data.reminderSnoozeMinutes >= 1 && data.reminderSnoozeMinutes <= 10080)) &&
+        (!('deadlineSnoozeMinutes' in data) || ((data.deadlineSnoozeMinutes is int || data.deadlineSnoozeMinutes is number) && data.deadlineSnoozeMinutes >= 1 && data.deadlineSnoozeMinutes <= 10080)) &&
+        (!('reminderSnoozeMinutes' in data) || ((data.reminderSnoozeMinutes is int || data.reminderSnoozeMinutes is number) && data.reminderSnoozeMinutes >= 1 && data.reminderSnoozeMinutes <= 10080)) &&
         (!('quickAddDefaultTimeMode' in data) || (data.quickAddDefaultTimeMode is string && data.quickAddDefaultTimeMode in ['fixed', 'now', 'plus_1h', 'plus_2h', 'plus_3h', 'custom_offset'])) &&
         (!('quickAddDefaultTimeFixed' in data) || (data.quickAddDefaultTimeFixed is string && data.quickAddDefaultTimeFixed.size() <= 10)) &&
-        (!('quickAddDefaultTimeOffsetMinutes' in data) || (data.quickAddDefaultTimeOffsetMinutes is int && data.quickAddDefaultTimeOffsetMinutes >= 1 && data.quickAddDefaultTimeOffsetMinutes <= 1440)) &&
+        (!('quickAddDefaultTimeOffsetMinutes' in data) || ((data.quickAddDefaultTimeOffsetMinutes is int || data.quickAddDefaultTimeOffsetMinutes is number) && data.quickAddDefaultTimeOffsetMinutes >= 1 && data.quickAddDefaultTimeOffsetMinutes <= 1440)) &&
         (!('tasksCollapseQuickAdd' in data) || data.tasksCollapseQuickAdd is bool) &&
         (!('tasksCollapseControls' in data) || data.tasksCollapseControls is bool) &&
         (!('tasksCollapseFilters' in data) || data.tasksCollapseFilters is bool) &&
@@ -65,6 +71,8 @@ service cloud.firestore {
         (!('tasksCollapseQuickPresets' in data) || data.tasksCollapseQuickPresets is bool) &&
         (!('fcmEnabled' in data) || data.fcmEnabled is bool) &&
         (!('fcmVapidKey' in data) || (data.fcmVapidKey is string && data.fcmVapidKey.size() <= 256)) &&
+        (!('fcmToken' in data) || data.fcmToken == null || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+        (!('fcmDeviceId' in data) || data.fcmDeviceId == null || (data.fcmDeviceId is string && data.fcmDeviceId.size() <= 128)) &&
         data.categories is list && data.categories.size() <= 50 &&
         (data.categories.size() == 0 || data.categories[0] is map) &&
         (!('managedTags' in data) || (data.managedTags is list && data.managedTags.size() <= 100 && (data.managedTags.size() == 0 || data.managedTags[0] is string))) &&
@@ -76,7 +84,7 @@ service cloud.firestore {
         (!('targetCalendarId' in data) || (data.targetCalendarId is string && data.targetCalendarId.size() <= 256)) &&
         (!('categoryCalendarMap' in data) || data.categoryCalendarMap is map) &&
         (!('twoWayCalendarSync' in data) || data.twoWayCalendarSync is bool) &&
-        (!('autoArchiveDays' in data) || (data.autoArchiveDays is int && data.autoArchiveDays >= 0 && data.autoArchiveDays <= 3650)) &&
+        (!('autoArchiveDays' in data) || ((data.autoArchiveDays is int || data.autoArchiveDays is number) && data.autoArchiveDays >= 0 && data.autoArchiveDays <= 3650)) &&
         (!('defaultTaskDensity' in data) || (data.defaultTaskDensity is string && data.defaultTaskDensity in ['normal', 'compact'])) &&
         (!('defaultTaskViewMode' in data) || (data.defaultTaskViewMode is string && data.defaultTaskViewMode in ['list', 'kanban'])) &&
         (!('floatingBarEnabled' in data) || data.floatingBarEnabled is bool) &&
@@ -85,14 +93,22 @@ service cloud.firestore {
         (!('floatingBarShowLabels' in data) || data.floatingBarShowLabels is bool) &&
         (!('quickCategoryFilters' in data) || (data.quickCategoryFilters is list && data.quickCategoryFilters.size() <= 30 && (data.quickCategoryFilters.size() == 0 || data.quickCategoryFilters[0] is map))) &&
         (!('autoSnapshotEnabled' in data) || data.autoSnapshotEnabled is bool) &&
-        (!('autoSnapshotIntervalMinutes' in data) || (data.autoSnapshotIntervalMinutes is int && data.autoSnapshotIntervalMinutes >= 5 && data.autoSnapshotIntervalMinutes <= 43200)) &&
+        (!('autoSnapshotIntervalMinutes' in data) || ((data.autoSnapshotIntervalMinutes is int || data.autoSnapshotIntervalMinutes is number) && data.autoSnapshotIntervalMinutes >= 5 && data.autoSnapshotIntervalMinutes <= 43200)) &&
+        (!('lastAutoSnapshotAt' in data) || data.lastAutoSnapshotAt == null || (data.lastAutoSnapshotAt is string && data.lastAutoSnapshotAt.size() <= 40)) &&
+        (!('autoBackupEnabled' in data) || data.autoBackupEnabled is bool) &&
+        (!('autoBackupIntervalMinutes' in data) || ((data.autoBackupIntervalMinutes is int || data.autoBackupIntervalMinutes is number) && data.autoBackupIntervalMinutes >= 5 && data.autoBackupIntervalMinutes <= 43200)) &&
+        (!('autoBackupWriteLocal' in data) || data.autoBackupWriteLocal is bool) &&
+        (!('lastAutoBackupAt' in data) || data.lastAutoBackupAt == null || (data.lastAutoBackupAt is string && data.lastAutoBackupAt.size() <= 40)) &&
+        (!('backupFolderName' in data) || (data.backupFolderName is string && data.backupFolderName.size() <= 120)) &&
+        (!('lastSyncAt' in data) || data.lastSyncAt == null || (data.lastSyncAt is string && data.lastSyncAt.size() <= 40)) &&
         (!('autoCheckApkUpdate' in data) || data.autoCheckApkUpdate is bool) &&
         (!('githubUpdateRepo' in data) || (data.githubUpdateRepo is string && data.githubUpdateRepo.size() <= 160)) &&
-        (!('notificationsClearedAt' in data) || data.notificationsClearedAt == null || (data.notificationsClearedAt is string && data.notificationsClearedAt.size() <= 40)) &&
+        (!('notificationsClearedAt' in data) || data.notificationsClearedAt == null || (data.notificationsClearedAt is string && data.notificationsClearedAt.size() <= 40) || data.notificationsClearedAt is timestamp) &&
         (!('syncedNotifications' in data) || (data.syncedNotifications is list && data.syncedNotifications.size() <= 40 && (data.syncedNotifications.size() == 0 || data.syncedNotifications[0] is map))) &&
         (!('syncedSentNotifKeys' in data) || (data.syncedSentNotifKeys is list && data.syncedSentNotifKeys.size() <= 100 && (data.syncedSentNotifKeys.size() == 0 || data.syncedSentNotifKeys[0] is string))) &&
         (!('activeSnoozes' in data) || (data.activeSnoozes is list && data.activeSnoozes.size() <= 40 && (data.activeSnoozes.size() == 0 || data.activeSnoozes[0] is map))) &&
-        (!('pinnedHeaders' in data) || data.pinnedHeaders is map) &&
+        (!('pinnedHeaders' in data) || data.pinnedHeaders is map || data.pinnedHeaders is bool) &&
+        (!('sentNotifications' in data) || data.sentNotifications is map) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -125,16 +141,16 @@ service cloud.firestore {
         (!('reminderTime' in data) || data.reminderTime == null || (data.reminderTime is string && data.reminderTime.size() <= 10)) &&
         (!('tags' in data) || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || data.tags[0] is string))) &&
         data.recurrence is string && data.recurrence in ['none', 'daily', 'weekly', 'monthly', 'yearly', 'custom'] &&
-        (!('customIntervalValue' in data) || (data.customIntervalValue is int && data.customIntervalValue >= 1 && data.customIntervalValue <= 3650)) &&
+        (!('customIntervalValue' in data) || ((data.customIntervalValue is int || data.customIntervalValue is number) && data.customIntervalValue >= 1 && data.customIntervalValue <= 3650)) &&
         (!('customIntervalUnit' in data) || (data.customIntervalUnit is string && data.customIntervalUnit in ['days', 'weeks', 'months', 'years'])) &&
         (!('autoRegenerate' in data) || data.autoRegenerate is bool) &&
         (!('resetSubtasksOnRepeat' in data) || data.resetSubtasksOnRepeat is bool) &&
         (!('notifyOffsets' in data) || (data.notifyOffsets is list && data.notifyOffsets.size() <= 20 && (data.notifyOffsets.size() == 0 || data.notifyOffsets[0] is string))) &&
         (!('customNotifs' in data) || (data.customNotifs is list && data.customNotifs.size() <= 15 && (data.customNotifs.size() == 0 || data.customNotifs[0] is map))) &&
-        (!('snoozeMinutes' in data) || data.snoozeMinutes == null || (data.snoozeMinutes is int && data.snoozeMinutes >= 1 && data.snoozeMinutes <= 10080)) &&
+        (!('snoozeMinutes' in data) || data.snoozeMinutes == null || ((data.snoozeMinutes is int || data.snoozeMinutes is number) && data.snoozeMinutes >= 1 && data.snoozeMinutes <= 10080)) &&
         (!('subtasks' in data) || (data.subtasks is list && data.subtasks.size() <= 100 && (data.subtasks.size() == 0 || data.subtasks[0] is map))) &&
         data.status is string && data.status in ['active', 'completed'] &&
-        data.cycleCount is int && data.cycleCount >= 1 && data.cycleCount <= 100000 &&
+        ((data.cycleCount is int || data.cycleCount is number) && data.cycleCount >= 1 && data.cycleCount <= 100000) &&
         (!('googleCalendarEventId' in data) || (data.googleCalendarEventId is string && data.googleCalendarEventId.size() <= 256)) &&
         (!('googleCalendarId' in data) || (data.googleCalendarId is string && data.googleCalendarId.size() <= 256)) &&
         (!('googleCalendarUpdatedAt' in data) || (data.googleCalendarUpdatedAt is string && data.googleCalendarUpdatedAt.size() <= 40)) &&
@@ -172,16 +188,16 @@ service cloud.firestore {
         (!('reminderTime' in data) || data.reminderTime == null || (data.reminderTime is string && data.reminderTime.size() <= 10)) &&
         (!('tags' in data) || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || data.tags[0] is string))) &&
         data.recurrence is string && data.recurrence in ['none', 'daily', 'weekly', 'monthly', 'yearly', 'custom'] &&
-        (!('customIntervalValue' in data) || (data.customIntervalValue is int && data.customIntervalValue >= 1 && data.customIntervalValue <= 3650)) &&
+        (!('customIntervalValue' in data) || ((data.customIntervalValue is int || data.customIntervalValue is number) && data.customIntervalValue >= 1 && data.customIntervalValue <= 3650)) &&
         (!('customIntervalUnit' in data) || (data.customIntervalUnit is string && data.customIntervalUnit in ['days', 'weeks', 'months', 'years'])) &&
         (!('autoRegenerate' in data) || data.autoRegenerate is bool) &&
         (!('resetSubtasksOnRepeat' in data) || data.resetSubtasksOnRepeat is bool) &&
         (!('notifyOffsets' in data) || (data.notifyOffsets is list && data.notifyOffsets.size() <= 20 && (data.notifyOffsets.size() == 0 || data.notifyOffsets[0] is string))) &&
         (!('customNotifs' in data) || (data.customNotifs is list && data.customNotifs.size() <= 15 && (data.customNotifs.size() == 0 || data.customNotifs[0] is map))) &&
-        (!('snoozeMinutes' in data) || data.snoozeMinutes == null || (data.snoozeMinutes is int && data.snoozeMinutes >= 1 && data.snoozeMinutes <= 10080)) &&
+        (!('snoozeMinutes' in data) || data.snoozeMinutes == null || ((data.snoozeMinutes is int || data.snoozeMinutes is number) && data.snoozeMinutes >= 1 && data.snoozeMinutes <= 10080)) &&
         (!('subtasks' in data) || (data.subtasks is list && data.subtasks.size() <= 100 && (data.subtasks.size() == 0 || data.subtasks[0] is map))) &&
         data.status is string && data.status in ['active', 'completed'] &&
-        data.cycleCount is int && data.cycleCount >= 1 && data.cycleCount <= 100000 &&
+        ((data.cycleCount is int || data.cycleCount is number) && data.cycleCount >= 1 && data.cycleCount <= 100000) &&
         (!('googleCalendarEventId' in data) || (data.googleCalendarEventId is string && data.googleCalendarEventId.size() <= 256)) &&
         (!('googleCalendarId' in data) || (data.googleCalendarId is string && data.googleCalendarId.size() <= 256)) &&
         (!('googleCalendarUpdatedAt' in data) || (data.googleCalendarUpdatedAt is string && data.googleCalendarUpdatedAt.size() <= 40)) &&
@@ -215,9 +231,9 @@ service cloud.firestore {
         (!('dueTime' in data) || data.dueTime == null || (data.dueTime is string && data.dueTime.size() <= 10)) &&
         (!('tags' in data) || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || data.tags[0] is string))) &&
         (!('recurrence' in data) || (data.recurrence is string && data.recurrence.size() <= 20)) &&
-        (!('customIntervalValue' in data) || (data.customIntervalValue is int && data.customIntervalValue >= 1 && data.customIntervalValue <= 3650)) &&
+        (!('customIntervalValue' in data) || ((data.customIntervalValue is int || data.customIntervalValue is number) && data.customIntervalValue >= 1 && data.customIntervalValue <= 3650)) &&
         (!('customIntervalUnit' in data) || (data.customIntervalUnit is string && data.customIntervalUnit.size() <= 20)) &&
-        (!('cycleCount' in data) || (data.cycleCount is int && data.cycleCount >= 1 && data.cycleCount <= 100000)) &&
+        (!('cycleCount' in data) || ((data.cycleCount is int || data.cycleCount is number) && data.cycleCount >= 1 && data.cycleCount <= 100000)) &&
         (!('subtasksSummary' in data) || (data.subtasksSummary is string && data.subtasksSummary.size() <= 40)) &&
         (!('subtasksSnapshot' in data) || (data.subtasksSnapshot is list && data.subtasksSnapshot.size() <= 100 && (data.subtasksSnapshot.size() == 0 || data.subtasksSnapshot[0] is map))) &&
         data.completedAt is string && data.completedAt.size() <= 40 &&
@@ -266,30 +282,32 @@ service cloud.firestore {
           'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
           'quickAddDefaultTimeMode', 'quickAddDefaultTimeFixed', 'quickAddDefaultTimeOffsetMinutes',
           'tasksCollapseQuickAdd', 'tasksCollapseControls', 'tasksCollapseFilters', 'tasksCollapsePeriod', 'tasksCollapseQuickPresets',
-          'fcmEnabled', 'fcmVapidKey',
+          'fcmEnabled', 'fcmVapidKey', 'fcmToken', 'fcmDeviceId',
           'categories', 'managedTags', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
           'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
           'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
           'floatingBarShowLabels', 'quickCategoryFilters',
-          'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
-          'autoCheckApkUpdate', 'githubUpdateRepo',
-          'pinnedHeaders', 'syncedNotifications', 'notificationsClearedAt', 'syncedSentNotifKeys', 'activeSnoozes', 'updatedAt'
+          'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes', 'lastAutoSnapshotAt',
+          'autoBackupEnabled', 'autoBackupIntervalMinutes', 'autoBackupWriteLocal', 'lastAutoBackupAt', 'backupFolderName',
+          'lastSyncAt', 'autoCheckApkUpdate', 'githubUpdateRepo',
+          'pinnedHeaders', 'sentNotifications', 'syncedNotifications', 'notificationsClearedAt', 'syncedSentNotifKeys', 'activeSnoozes', 'updatedAt'
         ]) &&
         incoming().diff(existing()).changedKeys().hasOnly([
           'ownerId', 'createdAt',
           'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
           'quickAddDefaultTimeMode', 'quickAddDefaultTimeFixed', 'quickAddDefaultTimeOffsetMinutes',
           'tasksCollapseQuickAdd', 'tasksCollapseControls', 'tasksCollapseFilters', 'tasksCollapsePeriod', 'tasksCollapseQuickPresets',
-          'fcmEnabled', 'fcmVapidKey',
+          'fcmEnabled', 'fcmVapidKey', 'fcmToken', 'fcmDeviceId',
           'categories', 'managedTags', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
           'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
           'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
           'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
           'floatingBarShowLabels', 'quickCategoryFilters',
-          'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
-          'autoCheckApkUpdate', 'githubUpdateRepo',
-          'pinnedHeaders', 'syncedNotifications', 'notificationsClearedAt', 'syncedSentNotifKeys', 'activeSnoozes', 'updatedAt'
+          'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes', 'lastAutoSnapshotAt',
+          'autoBackupEnabled', 'autoBackupIntervalMinutes', 'autoBackupWriteLocal', 'lastAutoBackupAt', 'backupFolderName',
+          'lastSyncAt', 'autoCheckApkUpdate', 'githubUpdateRepo',
+          'pinnedHeaders', 'sentNotifications', 'syncedNotifications', 'notificationsClearedAt', 'syncedSentNotifKeys', 'activeSnoozes', 'updatedAt'
         ]);
       allow delete: if false;
 
