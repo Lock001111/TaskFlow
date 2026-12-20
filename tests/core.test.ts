@@ -1,12 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseQuickTaskInput } from '../src/lib/quickParse.ts';
+import { parseQuickTaskInput, validateQuickPresetTrigger } from '../src/lib/quickParse.ts';
 import {
+  addDays,
   computeNextDueDate,
   formatSnoozeLabel,
   isValidDateStr,
   isValidTimeStr,
   resolveTaskSnoozeMinutes,
+  toDateStr,
 } from '../src/lib/utils.ts';
 import {
   clampSnoozeMinutes,
@@ -95,6 +97,36 @@ describe('quickParse (Indonesian Quick-Add Parser)', () => {
     assert.ok(res.tags.includes('keuangan'));
     assert.ok(res.tags.includes('kantor'));
     assert.equal(res.title, 'Kirim Rekap');
+  });
+
+  it('distinguishes besok + weekday from standalone besok', () => {
+    const now = new Date();
+    const tomorrow = toDateStr(addDays(now, 1));
+    const diffTue = (2 - now.getDay() + 7) % 7 || 7;
+    const expectedTuesday = toDateStr(addDays(now, diffTue));
+
+    const solo = parseQuickTaskInput('Bayar internet besok 09:00', SAMPLE_CATEGORIES);
+    assert.equal(solo.dueDate, tomorrow);
+    assert.equal(solo.title, 'Bayar Internet');
+
+    const combo = parseQuickTaskInput('Diskusi proyek besok selasa 10:00', SAMPLE_CATEGORIES);
+    assert.equal(combo.dueDate, expectedTuesday);
+    assert.equal(combo.dueTime, '10:00');
+    assert.equal(combo.title, 'Diskusi Proyek');
+
+    const withBareSub = parseQuickTaskInput('Rapat tim besok selasa 10:00', SAMPLE_CATEGORIES);
+    assert.equal(withBareSub.category, 'Kerja');
+    assert.equal(withBareSub.subcategory, 'Rapat');
+    assert.equal(withBareSub.dueDate, expectedTuesday);
+    assert.equal(withBareSub.title, 'Tim');
+
+    const presetCheck = validateQuickPresetTrigger(
+      'besok selasa 09:00',
+      'deadline',
+      SAMPLE_CATEGORIES,
+      []
+    );
+    assert.equal(presetCheck.valid, true);
   });
 });
 

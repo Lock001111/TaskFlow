@@ -525,18 +525,34 @@ export async function syncNotificationsToCloud(
 ): Promise<void> {
   const path = `users/${userId}`;
   const ref = doc(db, 'users', userId);
+  const payload = {
+    syncedNotifications: sanitizeInAppNotificationsForCloud(notifications),
+    notificationsClearedAt: clearedAt ? clearedAt.slice(0, 40) : null,
+    syncedSentNotifKeys: sanitizeSentNotifKeysForCloud(sentNotifications),
+    ...(activeSnoozes !== undefined
+      ? { activeSnoozes: sanitizeActiveSnoozesForCloud(activeSnoozes) }
+      : {}),
+    updatedAt: serverTimestamp(),
+  };
   try {
     await ensureWorkspaceDoc(userId, settings);
-    await updateDoc(ref, {
-      syncedNotifications: sanitizeInAppNotificationsForCloud(notifications),
-      notificationsClearedAt: clearedAt ? clearedAt.slice(0, 40) : null,
-      syncedSentNotifKeys: sanitizeSentNotifKeysForCloud(sentNotifications),
-      ...(activeSnoozes !== undefined
-        ? { activeSnoozes: sanitizeActiveSnoozesForCloud(activeSnoozes) }
-        : {}),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(ref, payload);
   } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    const msg = err instanceof Error ? err.message : String(err || '');
+    if (code === 'not-found' || msg.toLowerCase().includes('no document to update')) {
+      try {
+        ensuredWorkspaceUids.delete(userId);
+        await ensureWorkspaceDoc(userId, settings);
+        await updateDoc(ref, payload);
+        return;
+      } catch (retryErr) {
+        handleFirestoreError(retryErr, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }

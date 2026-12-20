@@ -51,6 +51,9 @@ const WEEKDAY_MAP: Record<string, number> = {
   saturday: 6,
 };
 
+const WEEKDAY_PATTERN =
+  "senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday";
+
 const MONTH_NAME_MAP: Record<string, number> = {
   jan: 1,
   januari: 1,
@@ -361,8 +364,11 @@ export function parseQuickTaskInput(
 
   const nextWeekRegex = /(?:^|\s)(minggu depan|pekan depan|next week)(?=\s|$)/i;
   const nextWeekMatch = working.match(nextWeekRegex);
-  const sundayTomorrowRegex = /(?:^|\s)(minggu besok|besok minggu|hari minggu)(?=\s|$)/i;
-  const sundayTomorrowMatch = working.match(sundayTomorrowRegex);
+  const weekdayComboRegex = new RegExp(
+    `(?:^|\\s)(?:(?:besok|tomorrow)\\s+(?:hari\\s+)?(${WEEKDAY_PATTERN})|(${WEEKDAY_PATTERN})\\s+(?:depan|ini|besok)|hari\\s+(${WEEKDAY_PATTERN}))(?=\\s|$)`,
+    'i'
+  );
+  const weekdayComboMatch = working.match(weekdayComboRegex);
   const relDateRegex = /(?:^|\s)(hari ini|today|besok|tomorrow|lusa|akhir pekan|weekend)(?=\s|$)/i;
   const relMatch = working.match(relDateRegex);
 
@@ -370,10 +376,19 @@ export function parseQuickTaskInput(
     parsedDate = toDateStr(addDays(today, 7));
     tokensDetected.push(nextWeekMatch[1]);
     working = working.replace(nextWeekMatch[0], ' ');
-  } else if (sundayTomorrowMatch) {
-    parsedDate = toDateStr(nextWeekdayDate(0));
-    tokensDetected.push(sundayTomorrowMatch[1]);
-    working = working.replace(sundayTomorrowMatch[0], ' ');
+  } else if (weekdayComboMatch) {
+    const matchedDay = (
+      weekdayComboMatch[1] ||
+      weekdayComboMatch[2] ||
+      weekdayComboMatch[3] ||
+      ''
+    ).toLowerCase();
+    const dayIdx = WEEKDAY_MAP[matchedDay];
+    if (dayIdx !== undefined) {
+      parsedDate = toDateStr(nextWeekdayDate(dayIdx));
+      tokensDetected.push(weekdayComboMatch[0].trim());
+      working = working.replace(weekdayComboMatch[0], ' ');
+    }
   } else if (relMatch) {
     const kw = relMatch[1].toLowerCase();
     if (kw === 'hari ini' || kw === 'today') parsedDate = toDateStr(today);
@@ -392,7 +407,7 @@ export function parseQuickTaskInput(
       tokensDetected.push(`${nDaysMatch[1]} hari lagi`);
       working = working.replace(nDaysMatch[0], ' ');
     } else {
-      const wdRegex = /(?:^|\s)(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:depan|ini|besok))?(?=\s|$)/i;
+      const wdRegex = new RegExp(`(?:^|\\s)(${WEEKDAY_PATTERN})(?=\\s|$)`, 'i');
       const wdMatch = working.match(wdRegex);
       if (wdMatch) {
         const dayIdx = WEEKDAY_MAP[wdMatch[1].toLowerCase()];
@@ -862,10 +877,17 @@ export function validateQuickPresetTrigger(
     .replace(/(?:^|\s)#([^\s#]+)(?=\s|$)/g, ' ')
     .replace(/(?:^|\s)(?:setiap hari|tiap hari|harian|daily|setiap minggu|tiap minggu|mingguan|weekly|setiap bulan|tiap bulan|bulanan|monthly|setiap tahun|tiap tahun|tahunan|yearly)(?=\s|$)/gi, ' ')
     .replace(/(?:^|\s)(tanpa deadline|tanpa batas waktu|tanpa batas|fleksibel|ingatkan|ingatin|reminder|pengingat|remind|deadline|batas waktu|jatuh tempo)(?=\s|$)/gi, ' ')
-    .replace(/(?:^|\s)(minggu depan|pekan depan|next week|minggu besok|besok minggu|hari minggu)(?=\s|$)/gi, ' ')
+    .replace(/(?:^|\s)(minggu depan|pekan depan|next week)(?=\s|$)/gi, ' ')
+    .replace(
+      new RegExp(
+        `(?:^|\\s)(?:(?:besok|tomorrow)\\s+(?:hari\\s+)?(?:${WEEKDAY_PATTERN})|(?:${WEEKDAY_PATTERN})\\s+(?:depan|ini|besok)|hari\\s+(?:${WEEKDAY_PATTERN}))(?=\\s|$)`,
+        'gi'
+      ),
+      ' '
+    )
     .replace(/(?:^|\s)(hari ini|today|besok|tomorrow|lusa|akhir pekan|weekend)(?=\s|$)/gi, ' ')
     .replace(/(?:^|\s)\d{1,3}\s*hari(?:\s+lagi)?(?=\s|$)/gi, ' ')
-    .replace(/(?:^|\s)(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:depan|ini|besok))?(?=\s|$)/gi, ' ')
+    .replace(new RegExp(`(?:^|\\s)(?:${WEEKDAY_PATTERN})(?=\\s|$)`, 'gi'), ' ')
     .replace(/(?:^|\s)\d{4}-\d{1,2}-\d{1,2}(?=\s|$)/g, ' ')
     .replace(new RegExp(`(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?\\d{1,2}\\s+(?:${MONTH_NAME_PATTERN})(?:\\s*,?\\s*\\d{2,4})?(?=\\s|$)`, 'gi'), ' ')
     .replace(new RegExp(`(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(?:${MONTH_NAME_PATTERN})\\s+\\d{1,2}(?:\\s*,?\\s*\\d{2,4})?(?=\\s|$)`, 'gi'), ' ')

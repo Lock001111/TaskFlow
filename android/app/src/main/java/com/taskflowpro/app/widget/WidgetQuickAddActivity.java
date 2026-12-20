@@ -273,11 +273,14 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
             chipPick.setText("📅 Pilih Tanggal");
         }
 
-        btnKindDeadline.setBackgroundResource(!isReminderMode ? activeBg : inactiveBg);
-        btnKindDeadline.setTextColor(!isReminderMode ? activeText : inactiveText);
+        boolean isDeadlineActive = !isNone && !isReminderMode;
+        boolean isReminderActive = !isNone && isReminderMode;
 
-        btnKindReminder.setBackgroundResource(isReminderMode ? activeBg : inactiveBg);
-        btnKindReminder.setTextColor(isReminderMode ? activeText : inactiveText);
+        btnKindDeadline.setBackgroundResource(isDeadlineActive ? activeBg : inactiveBg);
+        btnKindDeadline.setTextColor(isDeadlineActive ? activeText : inactiveText);
+
+        btnKindReminder.setBackgroundResource(isReminderActive ? activeBg : inactiveBg);
+        btnKindReminder.setTextColor(isReminderActive ? activeText : inactiveText);
 
         btnTime.setBackgroundResource(fieldBg);
         btnTime.setTextColor(isNone ? mutedText : headingText);
@@ -432,6 +435,9 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         btnKindDeadline.setOnClickListener((v) -> {
             userOverrodeKind = true;
             isReminderMode = false;
+            if (selectedDate == null || selectedDate.isEmpty()) {
+                selectedDate = todayStr();
+            }
             refreshScheduleChips();
             updateLivePreview();
         });

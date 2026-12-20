@@ -36,6 +36,8 @@ public final class QuickTaskParser {
         "januari|january|jan|februari|february|feb|maret|march|mar|april|apr|mei|may|"
         + "juni|june|jun|juli|july|jul|agustus|august|agu|agt|aug|september|sept|sep|"
         + "oktober|october|okt|oct|november|nov|nop|desember|december|des|dec";
+    private static final String WEEKDAY_PATTERN =
+        "senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday";
 
     static {
         WEEKDAY_MAP.put("minggu", Calendar.SUNDAY);
@@ -506,8 +508,8 @@ public final class QuickTaskParser {
             "(?:^|\\s)(minggu depan|pekan depan|next week)(?=\\s|$)",
             Pattern.CASE_INSENSITIVE
         ).matcher(working);
-        Matcher sundayTomorrowM = Pattern.compile(
-            "(?:^|\\s)(minggu besok|besok minggu|hari minggu)(?=\\s|$)",
+        Matcher weekdayComboM = Pattern.compile(
+            "(?:^|\\s)(?:(?:besok|tomorrow)\\s+(?:hari\\s+)?(" + WEEKDAY_PATTERN + ")|(" + WEEKDAY_PATTERN + ")\\s+(?:depan|ini|besok)|hari\\s+(" + WEEKDAY_PATTERN + "))(?=\\s|$)",
             Pattern.CASE_INSENSITIVE
         ).matcher(working);
         Matcher relM = Pattern.compile(
@@ -520,9 +522,15 @@ public final class QuickTaskParser {
             c.add(Calendar.DAY_OF_MONTH, 7);
             parsedDate = toDateStr(c);
             working = working.substring(0, nextWeekM.start()) + " " + working.substring(nextWeekM.end());
-        } else if (sundayTomorrowM.find()) {
-            parsedDate = toDateStr(nextWeekday(Calendar.SUNDAY));
-            working = working.substring(0, sundayTomorrowM.start()) + " " + working.substring(sundayTomorrowM.end());
+        } else if (weekdayComboM.find()) {
+            String dayName = weekdayComboM.group(1) != null
+                ? weekdayComboM.group(1)
+                : (weekdayComboM.group(2) != null ? weekdayComboM.group(2) : weekdayComboM.group(3));
+            Integer calDay = dayName != null ? WEEKDAY_MAP.get(dayName.toLowerCase(Locale.ROOT)) : null;
+            if (calDay != null) {
+                parsedDate = toDateStr(nextWeekday(calDay));
+                working = working.substring(0, weekdayComboM.start()) + " " + working.substring(weekdayComboM.end());
+            }
         } else if (relM.find()) {
             String kw = relM.group(1).toLowerCase(Locale.ROOT);
             if ("hari ini".equals(kw) || "today".equals(kw)) {
@@ -552,7 +560,7 @@ public final class QuickTaskParser {
                 working = working.substring(0, nDaysM.start()) + " " + working.substring(nDaysM.end());
             } else {
                 Matcher wdM = Pattern.compile(
-                    "(?:^|\\s)(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\\s+(?:depan|ini|besok))?(?=\\s|$)",
+                    "(?:^|\\s)(" + WEEKDAY_PATTERN + ")(?=\\s|$)",
                     Pattern.CASE_INSENSITIVE
                 ).matcher(working);
                 if (wdM.find()) {

@@ -508,14 +508,27 @@ export default function App() {
       promise.catch((err) => {
         console.error(`${context}:`, err);
         setCloudStatus('error');
+        const errMsg = err instanceof Error ? err.message : String(err || '');
+        const lowerErr = errMsg.toLowerCase();
+        const isOffline =
+          (typeof navigator !== 'undefined' && !navigator.onLine) ||
+          lowerErr.includes('offline') ||
+          lowerErr.includes('unavailable') ||
+          lowerErr.includes('network');
+        const isPermission =
+          lowerErr.includes('permission') || lowerErr.includes('insufficient');
+        const isQuota = lowerErr.includes('quota') || lowerErr.includes('resource-exhausted');
+        const detail = isOffline
+          ? 'Koneksi offline. Perubahan tersimpan lokal dan akan disinkronkan saat online.'
+          : isPermission
+          ? 'Izin tulis Firestore ditolak sementara. Perubahan tetap tersimpan lokal.'
+          : isQuota
+          ? 'Kuota harian Firestore tercapai. Perubahan tetap tersimpan lokal.'
+          : 'Perubahan tetap tersimpan lokal dan akan disinkronkan saat koneksi & izin pulih.';
         const now = Date.now();
         if (now - lastCloudErrorToastRef.current > 8000) {
           lastCloudErrorToastRef.current = now;
-          showToast(
-            'Sinkronisasi Cloud Tertunda',
-            'Perubahan tetap tersimpan lokal dan akan disinkronkan saat koneksi & izin pulih.',
-            'warning'
-          );
+          showToast('Sinkronisasi Cloud Tertunda', detail, 'warning');
         }
       });
     },
@@ -5363,7 +5376,7 @@ export default function App() {
         {/* Sidebar */}
         <aside
           data-active-sidebar={sidebarOpen ? 'true' : undefined}
-          className={`fixed lg:sticky top-0 left-0 z-[45] lg:z-20 h-screen w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 px-3 py-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-[calc(0.625rem+env(safe-area-inset-bottom))] flex flex-col gap-2.5 overflow-y-auto transition-transform duration-200 ${
+          className={`fixed lg:sticky top-0 left-0 z-[45] lg:z-20 h-screen w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 px-3 py-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-[calc(0.625rem+env(safe-area-inset-bottom))] flex flex-col gap-2 overflow-y-auto transition-transform duration-200 ${
             sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
           }`}
         >
@@ -5374,18 +5387,18 @@ export default function App() {
               setCurrentView('tasks');
               setSidebarOpen(false);
             }}
-            className="flex items-center gap-2.5 p-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors text-left cursor-pointer shrink-0"
+            className="flex items-center gap-2.5 p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors text-left cursor-pointer shrink-0"
           >
             <img
               src={`${import.meta.env.BASE_URL}icon.svg`}
               alt="TaskFlow Pro"
-              className="w-8.5 h-8.5 rounded-xl shrink-0 shadow-xs"
+              className="w-9 h-9 rounded-xl shrink-0 shadow-xs"
             />
             <div className="min-w-0">
-              <div className="text-sm font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight">
+              <div className="text-[15px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight">
                 TaskFlow Pro
               </div>
-              <div className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums leading-tight truncate">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums leading-tight truncate">
                 Smart Reminder &amp; Sync · v{APP_VERSION}
               </div>
             </div>
@@ -5393,38 +5406,38 @@ export default function App() {
 
           {/* Navigation */}
           <nav className="space-y-0.5 shrink-0">
-            <div className="px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            <div className="px-3 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
               Menu Utama
             </div>
             {[
               {
                 id: 'myday' as AppView,
                 label: 'Fokus Hari Ini',
-                icon: <Sun className="w-4 h-4" />,
+                icon: <Sun className="w-[18px] h-[18px]" />,
                 count: stats.todayFocus,
               },
               {
                 id: 'tasks' as AppView,
                 label: 'Daftar Tugas',
-                icon: <ClipboardList className="w-4 h-4" />,
+                icon: <ClipboardList className="w-[18px] h-[18px]" />,
                 count: stats.active,
               },
               {
                 id: 'calendar' as AppView,
                 label: 'Kalender Jadwal',
-                icon: <CalendarIcon className="w-4 h-4" />,
+                icon: <CalendarIcon className="w-[18px] h-[18px]" />,
                 count: stats.monthTasks,
               },
               {
                 id: 'history' as AppView,
                 label: 'Riwayat & Analitik',
-                icon: <History className="w-4 h-4" />,
+                icon: <History className="w-[18px] h-[18px]" />,
                 count: stats.completed,
               },
               {
                 id: 'settings' as AppView,
                 label: 'Pengaturan',
-                icon: <Settings className="w-4 h-4" />,
+                icon: <Settings className="w-[18px] h-[18px]" />,
               },
             ].map((item) => {
               const active = currentView === item.id;
@@ -5437,7 +5450,7 @@ export default function App() {
                     setCurrentView(item.id);
                     setSidebarOpen(false);
                   }}
-                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
                       : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
@@ -5449,7 +5462,7 @@ export default function App() {
                   </span>
                   {item.count !== undefined && (
                     <span
-                      className={`text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-md leading-none ${
+                      className={`text-xs font-bold tabular-nums px-2 py-0.5 rounded-md leading-none ${
                         active
                           ? 'bg-indigo-600 text-white'
                           : 'text-slate-500 dark:text-slate-400'
@@ -5465,7 +5478,7 @@ export default function App() {
 
           {/* Workspace Quick Tools */}
           <div className="space-y-0.5 shrink-0">
-            <div className="px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            <div className="px-3 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
               Alat Produktivitas
             </div>
             <button
@@ -5474,13 +5487,13 @@ export default function App() {
                 setHashtagProgressOpen(true);
                 setSidebarOpen(false);
               }}
-              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13.5px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer whitespace-nowrap"
             >
               <span className="flex items-center gap-2.5">
-                <Hash className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <Hash className="w-[18px] h-[18px] text-emerald-600 dark:text-emerald-400" />
                 <span>Progress #Hashtag</span>
               </span>
-              <span className="text-[11px] font-bold tabular-nums text-slate-400">
+              <span className="text-xs font-bold tabular-nums text-slate-400">
                 {knownTags.length}
               </span>
             </button>
@@ -5490,14 +5503,14 @@ export default function App() {
                 setDigestModalOpen(true);
                 setSidebarOpen(false);
               }}
-              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13.5px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer whitespace-nowrap"
             >
               <span className="flex items-center gap-2.5">
-                <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <Sparkles className="w-[18px] h-[18px] text-indigo-600 dark:text-indigo-400" />
                 <span>Ringkasan Harian</span>
               </span>
               {stats.overdue > 0 && (
-                <span className="text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 leading-none">
+                <span className="text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 leading-none">
                   {stats.overdue}
                 </span>
               )}
@@ -5508,10 +5521,10 @@ export default function App() {
                 setTrashModalOpen(true);
                 setSidebarOpen(false);
               }}
-              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13.5px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer whitespace-nowrap"
             >
               <span className="flex items-center gap-2.5">
-                <Trash2 className="w-4 h-4 text-rose-500" />
+                <Trash2 className="w-[18px] h-[18px] text-rose-500" />
                 <span>Tempat Sampah</span>
               </span>
               {trashedTasks.length > 0 && (
@@ -5523,7 +5536,7 @@ export default function App() {
           </div>
 
           {/* Backup Mini Info */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-2.5 space-y-0.5 text-xs shrink-0">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 space-y-0.5 text-xs shrink-0">
             <div className="flex items-center justify-between font-bold text-slate-800 dark:text-slate-200">
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -5533,7 +5546,7 @@ export default function App() {
                 {internalBackups.length}/{MAX_INTERNAL_BACKUPS}
               </span>
             </div>
-            <div className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
               {settings.autoSnapshotEnabled
                 ? `Snapshot: ${
                     (settings.autoSnapshotIntervalMinutes || 1440) >= 1440
