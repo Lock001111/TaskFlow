@@ -105,7 +105,7 @@ import {
   normalizeGithubRepo,
   type AppUpdateInfo,
 } from '../lib/appUpdater';
-import { isTauriDesktopRuntime } from '../lib/desktopBridge';
+import { isTauriDesktopRuntime, restartDesktopAsAdmin } from '../lib/desktopBridge';
 import { isCapacitorNativeRuntime } from '../lib/notifications';
 import { HashtagManagerPanel } from './HashtagManagerModal';
 import { SettingsSyncTab } from './settings/SettingsSyncTab';
@@ -1075,6 +1075,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  {isDesktopApp && (
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 min-w-0 flex-1">
+                        <strong>Mode Administrator Windows:</strong> Jika TaskFlow Pro dipasang di <code>C:\Program Files</code>, Anda dapat menjalankan ulang sebagai Administrator atau mencentang <em>&ldquo;Run this program as an administrator&rdquo;</em> pada Properties shortcut agar update otomatis selalu berhasil.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void restartDesktopAsAdmin()}
+                        className="px-2.5 py-1.5 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:border-amber-500 cursor-pointer shrink-0"
+                      >
+                        Mulai Ulang sebagai Admin (Run as Admin)
+                      </button>
+                    </div>
+                  )}
 
                   {!isNativeAndroid && dismissedWebVersion && (
                     <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/25 text-[11px] text-amber-800 dark:text-amber-200">

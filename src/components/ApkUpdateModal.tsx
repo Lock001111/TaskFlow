@@ -28,6 +28,8 @@ import {
   getDesktopUpdateStatus,
   isTauriDesktopRuntime,
   openDesktopExternalUrl,
+  openDesktopInstallerFolder,
+  restartDesktopAsAdmin,
   subscribeDesktopUpdateProgress,
   type DesktopUpdateStatus,
 } from '../lib/desktopBridge';
@@ -330,6 +332,12 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
                   </div>
                 )}
 
+                {isDesktopApp && hasUpdate && desktopUrl && (
+                  <div className="rounded-lg border border-indigo-200/80 dark:border-indigo-800/80 bg-indigo-50/70 dark:bg-indigo-950/30 px-2.5 py-2 text-[11px] text-indigo-900 dark:text-indigo-300 leading-relaxed">
+                    💡 <strong>Info Program Files:</strong> Pemasang update kini otomatis meminta izin Administrator (UAC Windows) saat dijalankan agar penulisan file ke <code>C:\Program Files</code> berhasil tanpa perlu menutup aplikasi secara manual.
+                  </div>
+                )}
+
                 {isDesktopApp && hasUpdate && !desktopUrl && (
                   <div className="rounded-lg border border-amber-200 dark:border-amber-800/80 bg-amber-50/90 dark:bg-amber-950/35 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
                     Installer Windows (<strong>.exe / .msi</strong>) untuk{' '}
@@ -465,9 +473,27 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
               )}
 
               {desktopStatus.status === 'error' && desktopStatus.error && (
-                <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{desktopStatus.error}</span>
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{desktopStatus.error}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void openDesktopInstallerFolder(desktopStatus.version || targetVersion)}
+                      className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 cursor-pointer"
+                    >
+                      Buka Lokasi Installer (.exe)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void restartDesktopAsAdmin()}
+                      className="px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:border-amber-500 cursor-pointer"
+                    >
+                      Mulai Ulang sebagai Admin (Run as Admin)
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

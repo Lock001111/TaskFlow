@@ -520,18 +520,44 @@ fn download_and_install_desktop_update(
                     },
                 );
 
-                // Launch installer in passive in-place update mode so existing files are overwritten
-                // without triggering an interactive "Uninstall before installing" prompt.
-                let spawn_result = if is_msi {
-                    Command::new("msiexec")
-                        .arg("/i")
-                        .arg(&installer_path)
-                        .arg("/passive")
-                        .spawn()
-                } else {
-                    Command::new(&installer_path)
-                        .args(["/P", "/UPDATE", "/R"])
-                        .spawn()
+                // Launch installer with administrator elevation so updates to C:\Program Files succeed
+                // without access denied permission errors even if the app was opened without admin rights.
+                let spawn_result = {
+                    #[cfg(target_os = "windows")]
+                    {
+                        let ps_cmd = if is_msi {
+                            format!(
+                                "Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i \"{}\" /passive' -Verb RunAs",
+                                installer_path.to_string_lossy().replace('\'', "''")
+                            )
+                        } else {
+                            format!(
+                                "Start-Process -FilePath '{}' -Verb RunAs",
+                                installer_path.to_string_lossy().replace('\'', "''")
+                            )
+                        };
+                        match Command::new("powershell")
+                            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
+                            .spawn()
+                        {
+                            Ok(child) => Ok(child),
+                            Err(_) => {
+                                if is_msi {
+                                    Command::new("msiexec")
+                                        .arg("/i")
+                                        .arg(&installer_path)
+                                        .arg("/passive")
+                                        .spawn()
+                                } else {
+                                    Command::new(&installer_path).spawn()
+                                }
+                            }
+                        }
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        Command::new(&installer_path).spawn()
+                    }
                 };
 
                 match spawn_result {
@@ -669,6 +695,64 @@ fn send_desktop_notification(
 }
 
 #[tauri::command]
+fn open_installer_folder(version: String) -> Result<(), String> {
+    let safe_ver = sanitize_version_for_filename(&version);
+    let temp_dir = std::env::temp_dir();
+    let exe_file = temp_dir.join(format!("TaskFlowPro-v{safe_ver}-windows-setup.exe"));
+    let msi_file = temp_dir.join(format!("TaskFlowPro-v{safe_ver}-windows-setup.msi"));
+
+    let target = if exe_file.exists() {
+        exe_file
+    } else if msi_file.exists() {
+        msi_file
+    } else {
+        temp_dir
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        if target.is_file() {
+            let _ = Command::new("explorer")
+                .arg(format!("/select,{}", target.to_string_lossy()))
+                .spawn();
+        } else {
+            let _ = Command::new("explorer")
+                .arg(target.to_string_lossy().as_ref())
+                .spawn();
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn restart_desktop_as_admin(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(exe_path) = std::env::current_exe() {
+            let ps_cmd = format!(
+                "Start-Process -FilePath '{}' -Verb RunAs",
+                exe_path.to_string_lossy().replace('\'', "''")
+            );
+            let _ = Command::new("powershell")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
+                .spawn();
+            std::thread::sleep(Duration::from_millis(300));
+            app.exit(0);
+            return Ok(());
+        }
+        Err("Gagal mendeteksi lokasi file eksekusi aplikasi.".to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Restart sebagai Administrator hanya didukung pada sistem operasi Windows.".to_string())
+    }
+}
+
+#[tauri::command]
 fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
     let trimmed = url.trim();
     if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
@@ -708,6 +792,8 @@ pub fn run() {
             get_desktop_update_status,
             check_github_release,
             download_and_install_desktop_update,
+            open_installer_folder,
+            restart_desktop_as_admin,
             send_desktop_notification,
             open_external_url,
         ])

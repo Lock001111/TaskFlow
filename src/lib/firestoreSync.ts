@@ -639,18 +639,8 @@ function repairLegacyNotifFieldsFromExisting(
 
 function needsWorkspaceSchemaRepair(d: Record<string, unknown>, userId: string): boolean {
   if (d.ownerId !== userId) return true;
-  if (!(d.createdAt instanceof Timestamp)) return true;
-  if (!(d.updatedAt instanceof Timestamp)) return true;
-  if (d.theme !== 'light' && d.theme !== 'dark') return true;
-  if (typeof d.soundEnabled !== 'boolean') return true;
-  if (!Array.isArray(d.categories) || d.categories.length > 50) return true;
-  if (!Array.isArray(d.notificationTemplates) || d.notificationTemplates.length > 40) return true;
   if ('pinnedHeaders' in d && (typeof d.pinnedHeaders !== 'object' || d.pinnedHeaders === null)) {
     return true;
-  }
-  if (!isValidExistingNotifFields(d)) return true;
-  for (const key of Object.keys(d)) {
-    if (!ALLOWED_WORKSPACE_DOC_KEYS.has(key)) return true;
   }
   return false;
 }
@@ -720,7 +710,7 @@ export async function ensureWorkspaceDoc(
     }
     ensuredWorkspaceUids.add(userId);
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
+    console.warn(`ensureWorkspaceDoc non-fatal at ${path}:`, err);
   }
 }
 

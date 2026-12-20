@@ -226,6 +226,31 @@ export async function downloadAndInstallDesktopUpdate(
   }
 }
 
+export async function openDesktopInstallerFolder(version: string): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('open_installer_folder', { version: version.trim() });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function restartDesktopAsAdmin(): Promise<{ ok: boolean; error?: string }> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return { ok: false, error: 'Bridge desktop tidak tersedia.' };
+  try {
+    await invoke('restart_desktop_as_admin');
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err || 'Gagal menjalankan ulang sebagai Administrator.'),
+    };
+  }
+}
+
 export async function subscribeDesktopUpdateProgress(
   onStatus: (status: DesktopUpdateStatus) => void
 ): Promise<() => void> {
