@@ -330,6 +330,23 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
                   </div>
                 )}
 
+                {isDesktopApp && hasUpdate && !desktopUrl && (
+                  <div className="rounded-lg border border-amber-200 dark:border-amber-800/80 bg-amber-50/90 dark:bg-amber-950/35 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                    Installer Windows (<strong>.exe / .msi</strong>) untuk{' '}
+                    <strong>v{targetVersion}</strong> belum tersedia di aset GitHub Release ini
+                    (kemungkinan proses build Windows masih berjalan atau belum terunggah). Klik{' '}
+                    <strong>Cek Ulang</strong> beberapa saat lagi.
+                  </div>
+                )}
+
+                {isNativeAndroid && hasUpdate && !apkUrl && (
+                  <div className="rounded-lg border border-amber-200 dark:border-amber-800/80 bg-amber-50/90 dark:bg-amber-950/35 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                    File <strong>.apk</strong> untuk <strong>v{targetVersion}</strong> belum
+                    tersedia di aset GitHub Release ini. Silakan klik <strong>Cek Ulang</strong>{' '}
+                    beberapa saat lagi.
+                  </div>
+                )}
+
                 {isCurrentlyDismissed && hasUpdate && (
                   <div className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
                     Notifikasi otomatis untuk versi v{targetVersion} sedang diabaikan.
@@ -482,7 +499,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
                 </a>
               )}
 
-              {isDesktopApp && (desktopUrl || updateInfo?.releaseUrl) && (
+              {isDesktopApp && (desktopUrl || updateInfo?.releaseUrl) && !(hasUpdate && !desktopUrl) && (
                 <button
                   type="button"
                   onClick={() =>
@@ -537,7 +554,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
 
               {!(
                 (isNativeAndroid && canDirectInstall && hasUpdate && apkUrl) ||
-                (isDesktopApp && hasUpdate && desktopUrl) ||
+                (isDesktopApp && hasUpdate && (desktopUrl || updateInfo?.releaseUrl)) ||
                 (!isNativeAndroid && !isDesktopApp && hasUpdate && onApplyWebUpdate)
               ) && (
                 <button
@@ -553,7 +570,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
           </div>
 
           {((isNativeAndroid && ((canDirectInstall && hasUpdate && apkUrl) || (!canDirectInstall && hasUpdate && apkUrl))) ||
-            (isDesktopApp && hasUpdate && desktopUrl) ||
+            (isDesktopApp && hasUpdate && (desktopUrl || updateInfo?.releaseUrl)) ||
             (!isNativeAndroid && !isDesktopApp && hasUpdate && onApplyWebUpdate)) && (
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
               <button
@@ -604,6 +621,17 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
                     : desktopStatus?.status === 'installing'
                     ? 'Memasang Update...'
                     : `Download & Pasang v${updateInfo?.latestVersion}`}
+                </button>
+              )}
+
+              {isDesktopApp && hasUpdate && !desktopUrl && updateInfo?.releaseUrl && (
+                <button
+                  type="button"
+                  onClick={() => void openDesktopExternalUrl(updateInfo.releaseUrl)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Buka Halaman Release
                 </button>
               )}
 

@@ -64,6 +64,12 @@ export function useAppUpdater({
           setWebSwUpdateAvailable(true);
         }
 
+        const hasPlatformPackage = isNativeAndroid
+          ? Boolean(res.apkDownloadUrl)
+          : isDesktopApp
+          ? Boolean(res.desktopDownloadUrl)
+          : true;
+
         if (res.hasUpdate) {
           const isVersionDismissed =
             !isNativeAndroid &&
@@ -72,7 +78,7 @@ export function useAppUpdater({
             dismissedWebVersion === res.latestVersion &&
             (isDesktopApp || !res.swUpdateReady);
 
-          if (!isVersionDismissed) {
+          if (!isVersionDismissed && (hasPlatformPackage || isManual)) {
             const notifId = `app_update_${res.latestVersion}`;
             const title = isNativeAndroid
               ? `Update Tersedia: TaskFlow Pro v${res.latestVersion}`
@@ -80,62 +86,70 @@ export function useAppUpdater({
               ? `Update Desktop Tersedia: TaskFlow Pro v${res.latestVersion}`
               : `Update Web Tersedia: TaskFlow Pro v${res.latestVersion}`;
             const body = isNativeAndroid
-              ? `Versi terpasang v${res.currentVersion}. Ketuk untuk mengunduh & memasang APK terbaru.`
+              ? hasPlatformPackage
+                ? `Versi terpasang v${res.currentVersion}. Ketuk untuk mengunduh & memasang APK terbaru.`
+                : `Rilis v${res.latestVersion} sudah tersedia, namun file APK belum terunggah.`
               : isDesktopApp
-              ? `Versi desktop terpasang v${res.currentVersion}. Klik untuk mengunduh & memasang pembaruan Windows terbaru langsung dari aplikasi.`
+              ? hasPlatformPackage
+                ? `Versi desktop terpasang v${res.currentVersion}. Klik untuk mengunduh & memasang pembaruan Windows terbaru langsung dari aplikasi.`
+                : `Rilis v${res.latestVersion} sudah tersedia di GitHub, namun installer Windows (.exe) belum terunggah.`
               : `Versi web aktif v${res.currentVersion}. Klik untuk memilih perbarui sekarang atau abaikan.`;
             const nowIso = new Date().toISOString();
 
-            setInAppNotifications((prev) => {
-              const exists = prev.some((n) => n.id === notifId);
-              if (exists && !isManual) return prev;
-              const entry: InAppNotification = {
-                id: notifId,
-                title,
-                body,
-                taskId: 'app_update',
-                urgent: true,
-                kind: 'app_update',
-                createdAt: nowIso,
-                read: false,
-              };
-              return [entry, ...prev.filter((n) => n.id !== notifId)].slice(0, 80);
-            });
+            if (hasPlatformPackage) {
+              setInAppNotifications((prev) => {
+                const exists = prev.some((n) => n.id === notifId);
+                if (exists && !isManual) return prev;
+                const entry: InAppNotification = {
+                  id: notifId,
+                  title,
+                  body,
+                  taskId: 'app_update',
+                  urgent: true,
+                  kind: 'app_update',
+                  createdAt: nowIso,
+                  read: false,
+                };
+                return [entry, ...prev.filter((n) => n.id !== notifId)].slice(0, 80);
+              });
 
-            if (isPackagedApp && !isManual && pushEnabled !== false) {
-              void dispatchSystemPushNotification(
-                title,
-                body,
-                notifId,
-                false,
-                undefined,
-                undefined,
-                'reminder'
-              );
+              if (isPackagedApp && !isManual && pushEnabled !== false) {
+                void dispatchSystemPushNotification(
+                  title,
+                  body,
+                  notifId,
+                  false,
+                  undefined,
+                  undefined,
+                  'reminder'
+                );
+              }
             }
 
-            showToast(
-              isNativeAndroid
-                ? 'Update APK Tersedia'
-                : isDesktopApp
-                ? 'Update Desktop Tersedia'
-                : 'Update Web Tersedia',
-              isNativeAndroid
-                ? `TaskFlow Pro v${res.latestVersion} siap dipasang.`
-                : isDesktopApp
-                ? `Pembaruan Windows v${res.latestVersion} siap diunduh & dipasang.`
-                : `Versi v${res.latestVersion} tersedia. Pilih perbarui atau nanti.`,
-              'info',
-              {
-                actionLabel: isNativeAndroid
-                  ? 'Update APK'
+            if (hasPlatformPackage) {
+              showToast(
+                isNativeAndroid
+                  ? 'Update APK Tersedia'
                   : isDesktopApp
-                  ? 'Update Desktop'
-                  : 'Pilih Update',
-                onAction: () => setApkUpdateModalOpen(true),
-                durationMs: 9000,
-              }
-            );
+                  ? 'Update Desktop Tersedia'
+                  : 'Update Web Tersedia',
+                isNativeAndroid
+                  ? `TaskFlow Pro v${res.latestVersion} siap dipasang.`
+                  : isDesktopApp
+                  ? `Pembaruan Windows v${res.latestVersion} siap diunduh & dipasang.`
+                  : `Versi v${res.latestVersion} tersedia. Pilih perbarui atau nanti.`,
+                'info',
+                {
+                  actionLabel: isNativeAndroid
+                    ? 'Update APK'
+                    : isDesktopApp
+                    ? 'Update Desktop'
+                    : 'Pilih Update',
+                  onAction: () => setApkUpdateModalOpen(true),
+                  durationMs: 9000,
+                }
+              );
+            }
           }
 
           if (isManual) {

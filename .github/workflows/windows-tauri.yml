@@ -1,16 +1,9 @@
 name: Build Windows Desktop (Tauri)
 
 on:
-  push:
-    branches: ['main', 'master']
-    paths:
-      - 'src/**'
-      - 'src-tauri/**'
-      - 'public/**'
-      - 'index.html'
-      - 'package.json'
-      - 'vite.config.ts'
-      - '.github/workflows/windows-tauri.yml'
+  workflow_run:
+    workflows: ['Build Android APK (Capacitor)']
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -18,17 +11,42 @@ permissions:
 
 jobs:
   build-windows-tauri:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
           fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '22'
+
+      - name: Pull bumped version & resolve unified release tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="${{ github.event.workflow_run.head_branch || github.ref_name }}"
+          if [ -n "$BRANCH" ]; then
+            git fetch origin "$BRANCH" --depth=1 >/dev/null 2>&1 || true
+            git reset --hard "origin/$BRANCH" >/dev/null 2>&1 || true
+          fi
+          PKG_VER=$(node -p "require('./package.json').version")
+          LATEST_TAG=$(gh release list --limit 5 --json tagName,isDraft --jq '[.[] | select(.isDraft == false)][0].tagName // ""' 2>/dev/null | sed 's/^[vV]//')
+          FINAL_VER="$PKG_VER"
+          if [ -n "$LATEST_TAG" ]; then
+            HIGHER=$(node -e "
+              const cmp=(a,b)=>{const pa=a.split('.').map(n=>parseInt(n,10)||0);const pb=b.split('.').map(n=>parseInt(n,10)||0);for(let i=0;i<3;i++){if((pa[i]||0)>(pb[i]||0))return 1;if((pa[i]||0)<(pb[i]||0))return -1;}return 0;};
+              console.log(cmp('$LATEST_TAG','$PKG_VER')>0?'$LATEST_TAG':'$PKG_VER');
+            ")
+            FINAL_VER="$HIGHER"
+          fi
+          echo "Resolved Windows release version: v$FINAL_VER"
+          echo "APP_VERSION_OVERRIDE=$FINAL_VER" >> "$GITHUB_ENV"
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -41,7 +59,7 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Sync version from package.json into Tauri configs
+      - name: Sync version from resolved release into Tauri configs
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/sync-tauri-version.mjs

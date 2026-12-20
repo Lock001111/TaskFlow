@@ -3,10 +3,13 @@ import path from 'node:path';
 
 const root = process.cwd();
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const ver = String(pkg.version || '').trim();
+const overrideVer = String(process.env.APP_VERSION_OVERRIDE || '')
+  .trim()
+  .replace(/^[vV]/, '');
+const ver = overrideVer || String(pkg.version || '').trim();
 
 if (!ver || !/^\d+\.\d+\.\d+/.test(ver)) {
-  throw new Error(`Versi package.json tidak valid: "${ver}"`);
+  throw new Error(`Versi aplikasi tidak valid: "${ver}"`);
 }
 
 const confPath = path.join(root, 'src-tauri', 'tauri.conf.json');
