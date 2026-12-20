@@ -25,28 +25,20 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Pull bumped version & resolve unified release tag
+      - name: Pull bumped version & sync into Tauri configs
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           BRANCH="${{ github.event.workflow_run.head_branch || github.ref_name }}"
           if [ -n "$BRANCH" ]; then
             git fetch origin "$BRANCH" --depth=1 >/dev/null 2>&1 || true
             git reset --hard "origin/$BRANCH" >/dev/null 2>&1 || true
           fi
-          PKG_VER=$(node -p "require('./package.json').version")
-          LATEST_TAG=$(gh release list --limit 5 --json tagName,isDraft --jq '[.[] | select(.isDraft == false)][0].tagName // ""' 2>/dev/null | sed 's/^[vV]//')
-          FINAL_VER="$PKG_VER"
-          if [ -n "$LATEST_TAG" ]; then
-            HIGHER=$(node -e "
-              const cmp=(a,b)=>{const pa=a.split('.').map(n=>parseInt(n,10)||0);const pb=b.split('.').map(n=>parseInt(n,10)||0);for(let i=0;i<3;i++){if((pa[i]||0)>(pb[i]||0))return 1;if((pa[i]||0)<(pb[i]||0))return -1;}return 0;};
-              console.log(cmp('$LATEST_TAG','$PKG_VER')>0?'$LATEST_TAG':'$PKG_VER');
-            ")
-            FINAL_VER="$HIGHER"
-          fi
-          echo "Resolved Windows release version: v$FINAL_VER"
-          echo "APP_VERSION_OVERRIDE=$FINAL_VER" >> "$GITHUB_ENV"
+          LATEST_TAG=$(gh release list --limit 5 --json tagName,isDraft --jq '[.[] | select(.isDraft == false)][0].tagName // ""' 2>/dev/null | tr -d '\r\n' || true)
+          export LATEST_TAG
+          node scripts/sync-tauri-version.mjs
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -59,11 +51,6 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Sync version from resolved release into Tauri configs
-        env:
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node scripts/sync-tauri-version.mjs
-
       - name: Build Windows NSIS & MSI installers
         shell: pwsh
         env:
@@ -75,13 +62,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path windows-release-out | Out-Null
+          $cleanVer = "$($env:APP_VER)".Trim()
           $exe = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           $msi = Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($exe) {
-            Copy-Item $exe.FullName "windows-release-out/TaskFlowPro-v$($env:APP_VER)-windows-setup.exe"
+            Copy-Item $exe.FullName "windows-release-out/TaskFlowPro-v$cleanVer-windows-setup.exe"
           }
           if ($msi) {
-            Copy-Item $msi.FullName "windows-release-out/TaskFlowPro-v$($env:APP_VER)-windows.msi"
+            Copy-Item $msi.FullName "windows-release-out/TaskFlowPro-v$cleanVer-windows.msi"
           }
           $out = @(Get-ChildItem windows-release-out -File -ErrorAction SilentlyContinue)
           if ($out.Count -eq 0) {
@@ -98,19 +86,22 @@ jobs:
           retention-days: 30
 
       - name: Publish Windows installers to GitHub Release
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "v$($env:APP_VER)"
-          $files = @(Get-ChildItem windows-release-out -File | ForEach-Object { $_.FullName })
-          if ($files.Count -eq 0) {
-            Write-Error "Tidak ada installer Windows yang dihasilkan."
+          CLEAN_VER=$(printf '%s' "$APP_VER" | tr -d '\r\n' | sed 's/^[vV]//')
+          TAG="v${CLEAN_VER}"
+          shopt -s nullglob
+          FILES=(windows-release-out/*)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "Tidak ada installer Windows yang dihasilkan." >&2
             exit 1
-          }
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag @files --clobber
-          } else {
-            gh release create $tag @files --title "TaskFlow Pro $tag" --notes "Build installer Windows Desktop (Tauri) otomatis untuk TaskFlow Pro $tag (build #${{ github.run_number }})."
-          }
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "TaskFlow Pro ${TAG}" \
+              --notes "Build installer Windows Desktop (Tauri) otomatis untuk TaskFlow Pro ${TAG} (build #${{ github.run_number }})."
+          fi

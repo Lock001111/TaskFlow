@@ -792,6 +792,7 @@ pub fn run() {
             .fullscreen(false)
             .center()
             .visible(!launched_autostart)
+            .disable_drag_drop_handler()
             .on_new_window(move |url, _features| {
                 // Allow Firebase Auth / Google OAuth popups (including initial about:blank)
                 // so window.opener postMessage handshake succeeds inside WebView2.

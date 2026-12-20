@@ -160,6 +160,7 @@ import {
   saveLocalState,
 } from './lib/storage';
 import { parseQuickTaskInput } from './lib/quickParse';
+import { useCategoryPointerDrag } from './hooks/useCategoryPointerDrag';
 import {
   clearNativeBridgeData,
   consumePendingNativeQuickAdds,
@@ -351,9 +352,6 @@ export default function App() {
   const [bulkMoveSubcategory, setBulkMoveSubcategory] = useState('');
   const [bulkAddTag, setBulkAddTag] = useState('');
   const [dragOverKanbanCol, setDragOverKanbanCol] = useState<string | null>(null);
-  const [draggingCatGroupKey, setDraggingCatGroupKey] = useState<string | null>(null);
-  const [dragOverCatGroupKey, setDragOverCatGroupKey] = useState<string | null>(null);
-  const suppressCatGroupClickRef = useRef(false);
 
   // Calendar & reactive day-rollover state
   const [calYear, setCalYear] = useState(new Date().getFullYear());
@@ -448,6 +446,7 @@ export default function App() {
   const settingsRef = useRef<WorkspaceSettings>(settings);
   settingsRef.current = settings;
   const lastCollapseEditAtRef = useRef<number>(0);
+  const lastCategoriesEditAtRef = useRef<number>(0);
 
   // Mobile floating navigation bar drag-and-drop (top <-> bottom)
   const [floatingBarMobilePos, setFloatingBarMobilePos] = useState<'bottom' | 'top'>(() => {
@@ -931,6 +930,7 @@ export default function App() {
         unsubCloud = subscribeToUserCloudData(user.uid, {
           onWorkspaceUpdate: (partial) => {
             const recentlyToggledCollapse = Date.now() - lastCollapseEditAtRef.current < 15000;
+            const recentlyEditedCategories = Date.now() - lastCategoriesEditAtRef.current < 15000;
             setSettings((prev) => {
               const nextSettings: WorkspaceSettings = {
                 ...prev,
@@ -945,14 +945,37 @@ export default function App() {
                   : typeof partial.tasksCollapseControls === 'boolean'
                   ? partial.tasksCollapseControls
                   : prev.tasksCollapseControls,
-                categories: partial.categories?.length ? partial.categories : prev.categories,
+                tasksCollapseFilters: recentlyToggledCollapse
+                  ? prev.tasksCollapseFilters
+                  : typeof partial.tasksCollapseFilters === 'boolean'
+                  ? partial.tasksCollapseFilters
+                  : prev.tasksCollapseFilters,
+                tasksCollapsePeriod: recentlyToggledCollapse
+                  ? prev.tasksCollapsePeriod
+                  : typeof partial.tasksCollapsePeriod === 'boolean'
+                  ? partial.tasksCollapsePeriod
+                  : prev.tasksCollapsePeriod,
+                tasksCollapseQuickPresets: recentlyToggledCollapse
+                  ? prev.tasksCollapseQuickPresets
+                  : typeof partial.tasksCollapseQuickPresets === 'boolean'
+                  ? partial.tasksCollapseQuickPresets
+                  : prev.tasksCollapseQuickPresets,
+                categories: recentlyEditedCategories
+                  ? prev.categories
+                  : partial.categories?.length
+                  ? partial.categories
+                  : prev.categories,
                 notificationTemplates: partial.notificationTemplates?.length
                   ? partial.notificationTemplates
                   : prev.notificationTemplates,
                 quickAddPresets: partial.quickAddPresets?.length
                   ? partial.quickAddPresets
                   : prev.quickAddPresets,
-                pinnedHeaders: partial.pinnedHeaders || prev.pinnedHeaders,
+                pinnedHeaders: recentlyToggledCollapse
+                  ? prev.pinnedHeaders
+                  : partial.pinnedHeaders
+                  ? { ...prev.pinnedHeaders, ...partial.pinnedHeaders }
+                  : prev.pinnedHeaders,
               };
               try {
                 window.localStorage.setItem(
@@ -1833,6 +1856,9 @@ export default function App() {
       partial.pinnedHeaders !== undefined;
     const next = { ...settingsRef.current, ...partial };
     settingsRef.current = next;
+    if (partial.categories !== undefined) {
+      lastCategoriesEditAtRef.current = Date.now();
+    }
     if (hasCollapseOrPinUpdate) {
       lastCollapseEditAtRef.current = Date.now();
       try {
@@ -1857,6 +1883,29 @@ export default function App() {
       );
     }
   };
+
+  const handleReorderCategoryByKey = (srcKey: string, targetKey: string) => {
+    if (!srcKey || !targetKey || srcKey === targetKey) return;
+    const cats = settingsRef.current.categories;
+    const fromIdx = cats.findIndex((c) => c.name.trim().toLowerCase() === srcKey);
+    const toIdx = cats.findIndex((c) => c.name.trim().toLowerCase() === targetKey);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const nextCats = [...cats];
+    const [moved] = nextCats.splice(fromIdx, 1);
+    nextCats.splice(toIdx, 0, moved);
+    handleUpdateSettings({ categories: nextCats });
+    showToast('Urutan Kategori Diperbarui', `"${moved.name}" dipindahkan`, 'info');
+  };
+
+  const {
+    draggingCatKey: draggingCatGroupKey,
+    dragOverCatKey: dragOverCatGroupKey,
+    activeDragPreview: activeCatDragPreview,
+    startHeaderPointerDown: startTasksCatHeaderPointerDown,
+    shouldSuppressClick: shouldSuppressTasksCatClick,
+  } = useCategoryPointerDrag({
+    onReorderByKey: handleReorderCategoryByKey,
+  });
 
   const toggleTheme = () => {
     handleUpdateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' });
@@ -7530,60 +7579,9 @@ export default function App() {
                         <div
                           key={cKey}
                           data-group-container={useCategoryLevelPreview ? cKey : undefined}
+                          data-cat-drop-key={isKnownCat ? catBucket.key : undefined}
+                          data-cat-drop-section="tasks_cat_sub"
                           style={{ borderColor: `${catBucket.color}88` }}
-                          onDragOver={(e) => {
-                            if (
-                              !isKnownCat ||
-                              !draggingCatGroupKey ||
-                              draggingCatGroupKey === catBucket.key
-                            ) {
-                              return;
-                            }
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = 'move';
-                            if (dragOverCatGroupKey !== catBucket.key) {
-                              setDragOverCatGroupKey(catBucket.key);
-                            }
-                          }}
-                          onDragLeave={(e) => {
-                            if (
-                              !e.currentTarget.contains(e.relatedTarget as Node | null) &&
-                              dragOverCatGroupKey === catBucket.key
-                            ) {
-                              setDragOverCatGroupKey(null);
-                            }
-                          }}
-                          onDrop={(e) => {
-                            if (!isKnownCat) return;
-                            e.preventDefault();
-                            const srcKey = draggingCatGroupKey;
-                            setDraggingCatGroupKey(null);
-                            setDragOverCatGroupKey(null);
-                            suppressCatGroupClickRef.current = true;
-                            window.setTimeout(() => {
-                              suppressCatGroupClickRef.current = false;
-                            }, 140);
-                            if (srcKey && srcKey !== catBucket.key) {
-                              const cats = settingsRef.current.categories;
-                              const fromIdx = cats.findIndex(
-                                (c) => c.name.trim().toLowerCase() === srcKey
-                              );
-                              const toIdx = cats.findIndex(
-                                (c) => c.name.trim().toLowerCase() === catBucket.key
-                              );
-                              if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
-                                const nextCats = [...cats];
-                                const [moved] = nextCats.splice(fromIdx, 1);
-                                nextCats.splice(toIdx, 0, moved);
-                                handleUpdateSettings({ categories: nextCats });
-                                showToast(
-                                  'Urutan Kategori Diperbarui',
-                                  `"${moved.name}" dipindahkan`,
-                                  'info'
-                                );
-                              }
-                            }
-                          }}
                           className={`rounded-xl border-2 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs transition-all ${
                             isDraggingThisCat ? 'opacity-55 scale-[0.99]' : ''
                           } ${
@@ -7595,23 +7593,17 @@ export default function App() {
                           <div
                             role="button"
                             tabIndex={0}
-                            draggable={isKnownCat}
-                            onDragStart={(e) => {
-                              if (!isKnownCat) return;
-                              e.dataTransfer.effectAllowed = 'move';
-                              e.dataTransfer.setData('text/plain', catBucket.key);
-                              setDraggingCatGroupKey(catBucket.key);
-                            }}
-                            onDragEnd={() => {
-                              setDraggingCatGroupKey(null);
-                              setDragOverCatGroupKey(null);
-                              suppressCatGroupClickRef.current = true;
-                              window.setTimeout(() => {
-                                suppressCatGroupClickRef.current = false;
-                              }, 140);
-                            }}
+                            onPointerDown={(e) =>
+                              startTasksCatHeaderPointerDown(e, {
+                                canDrag: isKnownCat,
+                                key: catBucket.key,
+                                label: catBucket.label,
+                                color: catBucket.color,
+                                sectionScope: 'tasks_cat_sub',
+                              })
+                            }
                             onClick={() => {
-                              if (suppressCatGroupClickRef.current) return;
+                              if (shouldSuppressTasksCatClick()) return;
                               setCollapsedTaskGroups((prev) => ({
                                 ...prev,
                                 [cKey]: !prev[cKey],
@@ -7636,7 +7628,12 @@ export default function App() {
                           >
                             <span className="inline-flex items-center gap-2 min-w-0">
                               {isKnownCat && (
-                                <GripVertical className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0 cursor-grab active:cursor-grabbing" />
+                                <span
+                                  data-cat-drag-handle="true"
+                                  className="inline-flex items-center p-0.5 -ml-1 rounded text-slate-400 dark:text-slate-500 shrink-0 cursor-grab active:cursor-grabbing touch-none"
+                                >
+                                  <GripVertical className="w-3.5 h-3.5" />
+                                </span>
                               )}
                               {isCollapsed ? (
                                 <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
@@ -7928,61 +7925,9 @@ export default function App() {
                         <div
                           key={sKey}
                           data-group-container={useSectionPreview ? sKey : undefined}
+                          data-cat-drop-key={canDragSectionCat ? sec.key : undefined}
+                          data-cat-drop-section="tasks_cat_sec"
                           style={sec.color ? { borderColor: `${sec.color}88` } : undefined}
-                          onDragOver={(e) => {
-                            if (
-                              !canDragSectionCat ||
-                              !draggingCatGroupKey ||
-                              draggingCatGroupKey === sec.key
-                            ) {
-                              return;
-                            }
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = 'move';
-                            if (dragOverCatGroupKey !== sec.key) {
-                              setDragOverCatGroupKey(sec.key);
-                            }
-                          }}
-                          onDragLeave={(e) => {
-                            if (
-                              canDragSectionCat &&
-                              !e.currentTarget.contains(e.relatedTarget as Node | null) &&
-                              dragOverCatGroupKey === sec.key
-                            ) {
-                              setDragOverCatGroupKey(null);
-                            }
-                          }}
-                          onDrop={(e) => {
-                            if (!canDragSectionCat) return;
-                            e.preventDefault();
-                            const srcKey = draggingCatGroupKey;
-                            setDraggingCatGroupKey(null);
-                            setDragOverCatGroupKey(null);
-                            suppressCatGroupClickRef.current = true;
-                            window.setTimeout(() => {
-                              suppressCatGroupClickRef.current = false;
-                            }, 140);
-                            if (srcKey && srcKey !== sec.key) {
-                              const cats = settingsRef.current.categories;
-                              const fromIdx = cats.findIndex(
-                                (c) => c.name.trim().toLowerCase() === srcKey
-                              );
-                              const toIdx = cats.findIndex(
-                                (c) => c.name.trim().toLowerCase() === sec.key
-                              );
-                              if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
-                                const nextCats = [...cats];
-                                const [moved] = nextCats.splice(fromIdx, 1);
-                                nextCats.splice(toIdx, 0, moved);
-                                handleUpdateSettings({ categories: nextCats });
-                                showToast(
-                                  'Urutan Kategori Diperbarui',
-                                  `"${moved.name}" dipindahkan`,
-                                  'info'
-                                );
-                              }
-                            }
-                          }}
                           className={`rounded-xl border-2 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs transition-all ${
                             sec.color ? '' : 'border-slate-300 dark:border-slate-700'
                           } ${isDraggingThisSec ? 'opacity-55 scale-[0.99]' : ''} ${
@@ -7994,23 +7939,17 @@ export default function App() {
                           <div
                             role="button"
                             tabIndex={0}
-                            draggable={canDragSectionCat}
-                            onDragStart={(e) => {
-                              if (!canDragSectionCat) return;
-                              e.dataTransfer.effectAllowed = 'move';
-                              e.dataTransfer.setData('text/plain', sec.key);
-                              setDraggingCatGroupKey(sec.key);
-                            }}
-                            onDragEnd={() => {
-                              setDraggingCatGroupKey(null);
-                              setDragOverCatGroupKey(null);
-                              suppressCatGroupClickRef.current = true;
-                              window.setTimeout(() => {
-                                suppressCatGroupClickRef.current = false;
-                              }, 140);
-                            }}
+                            onPointerDown={(e) =>
+                              startTasksCatHeaderPointerDown(e, {
+                                canDrag: canDragSectionCat,
+                                key: sec.key,
+                                label: sec.label,
+                                color: sec.color || '#64748b',
+                                sectionScope: 'tasks_cat_sec',
+                              })
+                            }
                             onClick={() => {
-                              if (suppressCatGroupClickRef.current) return;
+                              if (shouldSuppressTasksCatClick()) return;
                               setCollapsedTaskGroups((prev) => ({
                                 ...prev,
                                 [sKey]: !prev[sKey],
@@ -8035,7 +7974,12 @@ export default function App() {
                           >
                             <span className="inline-flex items-center gap-2 min-w-0">
                               {canDragSectionCat && (
-                                <GripVertical className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0 cursor-grab active:cursor-grabbing" />
+                                <span
+                                  data-cat-drag-handle="true"
+                                  className="inline-flex items-center p-0.5 -ml-1 rounded text-slate-400 dark:text-slate-500 shrink-0 cursor-grab active:cursor-grabbing touch-none"
+                                >
+                                  <GripVertical className="w-3.5 h-3.5" />
+                                </span>
                               )}
                               {isCollapsed ? (
                                 <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
@@ -10216,6 +10160,23 @@ export default function App() {
           </div>
         ))}
       </div>
+
+      {activeCatDragPreview && (
+        <div
+          className="fixed z-[90] pointer-events-none inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border-2 border-indigo-500 bg-white/95 dark:bg-slate-900/95 shadow-xl text-xs font-extrabold text-slate-900 dark:text-white"
+          style={{
+            left: activeCatDragPreview.pointerX + 14,
+            top: activeCatDragPreview.pointerY - 14,
+          }}
+        >
+          <GripVertical className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+          <span
+            className="w-2.5 h-2.5 rounded-full shrink-0"
+            style={{ backgroundColor: activeCatDragPreview.color }}
+          />
+          <span>{activeCatDragPreview.label}</span>
+        </div>
+      )}
     </div>
   );
 }

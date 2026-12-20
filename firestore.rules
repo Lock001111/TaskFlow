@@ -257,8 +257,9 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow update: if isValidId(userId) && isOwner(userId) &&
         isValidUserWorkspace(incoming(), userId) &&
-        (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId) &&
-        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        (!('ownerId' in existing()) || !(existing().ownerId is string) || existing().ownerId != userId || incoming().ownerId == existing().ownerId) &&
+        (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
+        ((('createdAt' in existing()) && (existing().createdAt is timestamp)) || incoming().createdAt == request.time) &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).addedKeys().hasOnly([
           'ownerId', 'createdAt',

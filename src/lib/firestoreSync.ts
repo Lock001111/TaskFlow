@@ -4,6 +4,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -54,7 +55,11 @@ export function resetFirestoreSyncSessionCache(): void {
 }
 
 async function getDocPreferServer(ref: Parameters<typeof getDoc>[0]) {
-  return await getDoc(ref);
+  try {
+    return await getDocFromServer(ref);
+  } catch {
+    return await getDoc(ref);
+  }
 }
 
 async function getDocsPreferServer(q: Parameters<typeof getDocs>[0]) {
@@ -428,8 +433,10 @@ function buildWorkspaceSettingsFields(settings: WorkspaceSettings): Record<strin
     notificationTemplates: sanitizeNotifTemplatesForCloud(settings.notificationTemplates),
     taskTemplates: sanitizeTaskTemplatesForCloud(settings.taskTemplates),
     quickAddPresets: sanitizeQuickPresetsForCloud(settings.quickAddPresets),
-    selectedCalendarIds: (settings.selectedCalendarIds || ['primary']).slice(0, 30),
-    targetCalendarId: (settings.targetCalendarId || 'primary').slice(0, 256),
+    selectedCalendarIds: (settings.selectedCalendarIds || ['primary'])
+      .filter((x): x is string => typeof x === 'string' && x.length > 0)
+      .slice(0, 30),
+    targetCalendarId: String(settings.targetCalendarId || 'primary').slice(0, 256),
     categoryCalendarMap: sanitizeCategoryCalendarMap(settings.categoryCalendarMap),
     twoWayCalendarSync: settings.twoWayCalendarSync !== false,
     autoArchiveDays: Math.max(0, Math.min(3650, Math.round(settings.autoArchiveDays ?? 180))),
@@ -449,12 +456,12 @@ function buildWorkspaceSettingsFields(settings: WorkspaceSettings): Record<strin
       settings.autoSnapshotIntervalMinutes > 0
         ? Math.max(5, Math.min(43200, Math.round(settings.autoSnapshotIntervalMinutes)))
         : 1440,
-    pinnedHeaders: settings.pinnedHeaders || {
-      myday: false,
-      tasks: false,
-      calendar: false,
-      history: false,
-      settings: false,
+    pinnedHeaders: {
+      myday: Boolean(settings.pinnedHeaders?.myday),
+      tasks: Boolean(settings.pinnedHeaders?.tasks),
+      calendar: Boolean(settings.pinnedHeaders?.calendar),
+      history: Boolean(settings.pinnedHeaders?.history),
+      settings: Boolean(settings.pinnedHeaders?.settings),
     },
   };
 }
@@ -526,14 +533,112 @@ function isRetryableDocError(err: unknown): boolean {
   );
 }
 
+function isValidExistingNotifFields(d: Record<string, unknown>): boolean {
+  if (
+    'notificationsClearedAt' in d &&
+    d.notificationsClearedAt !== null &&
+    (typeof d.notificationsClearedAt !== 'string' || d.notificationsClearedAt.length > 40)
+  ) {
+    return false;
+  }
+  if ('syncedNotifications' in d) {
+    if (
+      !Array.isArray(d.syncedNotifications) ||
+      d.syncedNotifications.length > 40 ||
+      (d.syncedNotifications.length > 0 &&
+        (typeof d.syncedNotifications[0] !== 'object' || d.syncedNotifications[0] === null))
+    ) {
+      return false;
+    }
+  }
+  if ('syncedSentNotifKeys' in d) {
+    if (
+      !Array.isArray(d.syncedSentNotifKeys) ||
+      d.syncedSentNotifKeys.length > 100 ||
+      (d.syncedSentNotifKeys.length > 0 && typeof d.syncedSentNotifKeys[0] !== 'string')
+    ) {
+      return false;
+    }
+  }
+  if ('activeSnoozes' in d) {
+    if (
+      !Array.isArray(d.activeSnoozes) ||
+      d.activeSnoozes.length > 40 ||
+      (d.activeSnoozes.length > 0 &&
+        (typeof d.activeSnoozes[0] !== 'object' || d.activeSnoozes[0] === null))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function repairLegacyNotifFieldsFromExisting(
+  existingData: Record<string, unknown>
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  if ('notificationsClearedAt' in existingData) {
+    const val = existingData.notificationsClearedAt;
+    if (val instanceof Timestamp) {
+      patch.notificationsClearedAt = val.toDate().toISOString().slice(0, 40);
+    } else if (val !== null && (typeof val !== 'string' || val.length > 40)) {
+      patch.notificationsClearedAt = typeof val === 'string' ? val.slice(0, 40) : null;
+    }
+  }
+  if ('syncedNotifications' in existingData) {
+    const raw = existingData.syncedNotifications;
+    if (
+      !Array.isArray(raw) ||
+      raw.length > 40 ||
+      (raw.length > 0 && (typeof raw[0] !== 'object' || raw[0] === null))
+    ) {
+      patch.syncedNotifications = Array.isArray(raw)
+        ? sanitizeInAppNotificationsForCloud(raw as InAppNotification[])
+        : [];
+    }
+  }
+  if ('syncedSentNotifKeys' in existingData) {
+    const raw = existingData.syncedSentNotifKeys;
+    if (
+      !Array.isArray(raw) ||
+      raw.length > 100 ||
+      (raw.length > 0 && typeof raw[0] !== 'string')
+    ) {
+      patch.syncedSentNotifKeys = Array.isArray(raw)
+        ? raw
+            .filter((x): x is string => typeof x === 'string' && x.length > 0)
+            .slice(0, 100)
+            .map((x) => x.slice(0, 160))
+        : [];
+    }
+  }
+  if ('activeSnoozes' in existingData) {
+    const raw = existingData.activeSnoozes;
+    if (
+      !Array.isArray(raw) ||
+      raw.length > 40 ||
+      (raw.length > 0 && (typeof raw[0] !== 'object' || raw[0] === null))
+    ) {
+      patch.activeSnoozes = Array.isArray(raw)
+        ? sanitizeActiveSnoozesForCloud(raw as ActiveSnoozeItem[])
+        : [];
+    }
+  }
+  return patch;
+}
+
 function needsWorkspaceSchemaRepair(d: Record<string, unknown>, userId: string): boolean {
   if (d.ownerId !== userId) return true;
   if (!(d.createdAt instanceof Timestamp)) return true;
   if (!(d.updatedAt instanceof Timestamp)) return true;
   if (d.theme !== 'light' && d.theme !== 'dark') return true;
   if (typeof d.soundEnabled !== 'boolean') return true;
-  if (!Array.isArray(d.categories)) return true;
-  if (!Array.isArray(d.notificationTemplates)) return true;
+  if (!Array.isArray(d.categories) || d.categories.length > 50) return true;
+  if (!Array.isArray(d.notificationTemplates) || d.notificationTemplates.length > 40) return true;
+  if ('pinnedHeaders' in d && (typeof d.pinnedHeaders !== 'object' || d.pinnedHeaders === null)) {
+    return true;
+  }
+  if (!isValidExistingNotifFields(d)) return true;
   for (const key of Object.keys(d)) {
     if (!ALLOWED_WORKSPACE_DOC_KEYS.has(key)) return true;
   }
@@ -562,9 +667,12 @@ async function repairOrCreateWorkspaceDoc(
   const existingCreatedAt =
     existingData.createdAt instanceof Timestamp ? existingData.createdAt : serverTimestamp();
   const baseFields = buildWorkspaceSettingsFields(settings);
+  const repairedNotifFields = notifOverrides
+    ? notifOverrides
+    : repairLegacyNotifFieldsFromExisting(existingData);
   const updatePayload: Record<string, unknown> = {
     ...baseFields,
-    ...(notifOverrides || {}),
+    ...repairedNotifFields,
     updatedAt: serverTimestamp(),
   };
   if (existingData.ownerId !== userId) {
