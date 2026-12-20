@@ -128,6 +128,134 @@ describe('quickParse (Indonesian Quick-Add Parser)', () => {
     );
     assert.equal(presetCheck.valid, true);
   });
+
+  it('parses N-unit offsets, besok lusa, period boundaries, and chained last-wins dates/times', () => {
+    const now = new Date();
+    const lusaExpected = toDateStr(addDays(now, 2));
+    const lusaRes = parseQuickTaskInput('Bayar paket besok lusa', SAMPLE_CATEGORIES);
+    assert.equal(lusaRes.dueDate, lusaExpected);
+    assert.equal(lusaRes.hasDeadline, true);
+    assert.equal(lusaRes.title, 'Bayar Paket');
+
+    const weeksRes = parseQuickTaskInput('Kontrol dokter 3 minggu lagi', SAMPLE_CATEGORIES);
+    assert.equal(weeksRes.dueDate, toDateStr(addDays(now, 21)));
+    assert.equal(weeksRes.title, 'Kontrol Dokter');
+
+    const monthsRes = parseQuickTaskInput('Servis rutin 5 bulan lagi', SAMPLE_CATEGORIES);
+    const monthsTarget = new Date(now.getFullYear(), now.getMonth() + 5, 1);
+    monthsTarget.setDate(
+      Math.min(now.getDate(), new Date(monthsTarget.getFullYear(), monthsTarget.getMonth() + 1, 0).getDate())
+    );
+    assert.equal(monthsRes.dueDate, toDateStr(monthsTarget));
+
+    const nextMonthRes = parseQuickTaskInput('Evaluasi bulan depan', SAMPLE_CATEGORIES);
+    const nmTarget = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    nmTarget.setDate(
+      Math.min(now.getDate(), new Date(nmTarget.getFullYear(), nmTarget.getMonth() + 1, 0).getDate())
+    );
+    assert.equal(nextMonthRes.dueDate, toDateStr(nmTarget));
+
+    const nextYearRes = parseQuickTaskInput('Perpanjang paspor tahun depan', SAMPLE_CATEGORIES);
+    const nyTarget = new Date(now.getFullYear(), now.getMonth() + 12, 1);
+    nyTarget.setDate(
+      Math.min(now.getDate(), new Date(nyTarget.getFullYear(), nyTarget.getMonth() + 1, 0).getDate())
+    );
+    assert.equal(nextYearRes.dueDate, toDateStr(nyTarget));
+
+    // Period boundaries
+    const diffSat = (6 - now.getDay() + 7) % 7;
+    assert.equal(
+      parseQuickTaskInput('Berbenah akhir minggu', SAMPLE_CATEGORIES).dueDate,
+      toDateStr(addDays(now, diffSat))
+    );
+    assert.equal(
+      parseQuickTaskInput('Tutup buku akhir bulan', SAMPLE_CATEGORIES).dueDate,
+      toDateStr(new Date(now.getFullYear(), now.getMonth() + 1, 0))
+    );
+    assert.equal(
+      parseQuickTaskInput('Arsip tahunan akhir tahun', SAMPLE_CATEGORIES).dueDate,
+      `${now.getFullYear()}-12-31`
+    );
+    const diffMon = (1 - now.getDay() + 7) % 7 || 7;
+    assert.equal(
+      parseQuickTaskInput('Plan awal minggu', SAMPLE_CATEGORIES).dueDate,
+      toDateStr(addDays(now, diffMon))
+    );
+    assert.equal(
+      parseQuickTaskInput('Cek tagihan awal bulan', SAMPLE_CATEGORIES).dueDate,
+      toDateStr(new Date(now.getFullYear(), now.getMonth() + 1, 1))
+    );
+    assert.equal(
+      parseQuickTaskInput('Target awal tahun', SAMPLE_CATEGORIES).dueDate,
+      `${now.getFullYear() + 1}-01-01`
+    );
+
+    // Chained last-wins strips ALL date/time tokens from title
+    const chainedDate = parseQuickTaskInput('Kirim berkas besok 3 bulan lagi', SAMPLE_CATEGORIES);
+    const chainedTarget = new Date(now.getFullYear(), now.getMonth() + 3, 1);
+    chainedTarget.setDate(
+      Math.min(now.getDate(), new Date(chainedTarget.getFullYear(), chainedTarget.getMonth() + 1, 0).getDate())
+    );
+    assert.equal(chainedDate.dueDate, toDateStr(chainedTarget));
+    assert.equal(chainedDate.title, 'Kirim Berkas');
+
+    const chainedTime = parseQuickTaskInput('Call vendor jam 9 jam 14:30', SAMPLE_CATEGORIES);
+    assert.equal(chainedTime.dueTime, '14:30');
+    assert.equal(chainedTime.title, 'Call Vendor');
+
+    // Distinction: "<weekday> minggu depan" vs "hari minggu depan" / "<weekday> depan"
+    const isoOffset = (now.getDay() + 6) % 7;
+    const nextMonday = addDays(addDays(now, -isoOffset), 7);
+    const tueNextCalWeek = toDateStr(addDays(nextMonday, 1));
+    assert.equal(
+      parseQuickTaskInput('Presentasi selasa minggu depan', SAMPLE_CATEGORIES).dueDate,
+      tueNextCalWeek
+    );
+    const sunDiff = (0 - now.getDay() + 7) % 7 || 7;
+    assert.equal(
+      parseQuickTaskInput('Jalan pagi hari minggu depan', SAMPLE_CATEGORIES).dueDate,
+      toDateStr(addDays(now, sunDiff))
+    );
+  });
+
+  it('parses custom recurrence, weekday cycles, day-of-month cycles, and defaults to deadline', () => {
+    const now = new Date();
+    const todayStr = toDateStr(now);
+
+    const custDays = parseQuickTaskInput('Ganti filter setiap 5 hari', SAMPLE_CATEGORIES);
+    assert.equal(custDays.recurrence, 'custom');
+    assert.equal(custDays.customIntervalValue, 5);
+    assert.equal(custDays.customIntervalUnit, 'days');
+    assert.equal(custDays.hasDeadline, true);
+    assert.equal(custDays.hasReminder, false);
+    assert.equal(custDays.dueDate, todayStr);
+    assert.equal(custDays.title, 'Ganti Filter');
+
+    const custMonths = parseQuickTaskInput('Notif servis setiap 5 bulan', SAMPLE_CATEGORIES);
+    assert.equal(custMonths.recurrence, 'custom');
+    assert.equal(custMonths.customIntervalValue, 5);
+    assert.equal(custMonths.customIntervalUnit, 'months');
+    assert.equal(custMonths.hasReminder, true);
+    assert.equal(custMonths.hasDeadline, false);
+    assert.equal(custMonths.title, 'Servis');
+
+    const weeklyToday = parseQuickTaskInput('Backup database setiap minggu', SAMPLE_CATEGORIES);
+    assert.equal(weeklyToday.recurrence, 'weekly');
+    assert.equal(weeklyToday.hasDeadline, true);
+    assert.equal(weeklyToday.dueDate, todayStr);
+
+    const everySunday = parseQuickTaskInput('Olahraga setiap hari minggu', SAMPLE_CATEGORIES);
+    const sunDiffSameOrNext = (0 - now.getDay() + 7) % 7;
+    assert.equal(everySunday.recurrence, 'weekly');
+    assert.equal(everySunday.dueDate, toDateStr(addDays(now, sunDiffSameOrNext)));
+    assert.equal(everySunday.title, 'Olahraga');
+
+    const notifKeyword = parseQuickTaskInput('Notifikasi bayar air setiap tanggal 15', SAMPLE_CATEGORIES);
+    assert.equal(notifKeyword.recurrence, 'monthly');
+    assert.equal(notifKeyword.hasReminder, true);
+    assert.equal(notifKeyword.hasDeadline, false);
+    assert.ok(notifKeyword.reminderDate?.endsWith('-15'));
+  });
 });
 
 describe('utils (Recurrence, Date Validation, Snooze Resolution)', () => {

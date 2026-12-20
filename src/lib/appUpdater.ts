@@ -1,5 +1,9 @@
 import { APP_VERSION } from '../types/taskflow';
-import { getCachedDesktopVersion, isTauriDesktopRuntime } from './desktopBridge';
+import {
+  checkDesktopGithubRelease,
+  getCachedDesktopVersion,
+  isTauriDesktopRuntime,
+} from './desktopBridge';
 import { isCapacitorNativeRuntime } from './notifications';
 
 export interface AppUpdateInfo {
@@ -415,25 +419,36 @@ export async function checkLatestApkRelease(
     };
     let release: GithubReleasePayload | null = null;
 
-    const latestResp = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-      headers,
-      signal: controller.signal,
-    });
+    if (isDesktopApp) {
+      const desktopRes = await checkDesktopGithubRelease(repo);
+      if (desktopRes.ok) {
+        release = desktopRes.data as GithubReleasePayload;
+      } else if (!desktopRes.unavailable) {
+        throw new Error(desktopRes.error);
+      }
+    }
 
-    if (latestResp.ok) {
-      release = (await latestResp.json()) as GithubReleasePayload;
-    } else if (latestResp.status === 404) {
-      const listResp = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=5`, {
+    if (!release) {
+      const latestResp = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
         headers,
         signal: controller.signal,
       });
-      if (!listResp.ok) {
-        throw new Error(`Release belum ditemukan di repository "${repo}" (HTTP ${listResp.status}).`);
+
+      if (latestResp.ok) {
+        release = (await latestResp.json()) as GithubReleasePayload;
+      } else if (latestResp.status === 404) {
+        const listResp = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=5`, {
+          headers,
+          signal: controller.signal,
+        });
+        if (!listResp.ok) {
+          throw new Error(`Release belum ditemukan di repository "${repo}" (HTTP ${listResp.status}).`);
+        }
+        const list = (await listResp.json()) as GithubReleasePayload[];
+        release = Array.isArray(list) ? list.find((r) => !r.draft) || null : null;
+      } else {
+        throw new Error(`Gagal mengecek GitHub Release (HTTP ${latestResp.status}).`);
       }
-      const list = (await listResp.json()) as GithubReleasePayload[];
-      release = Array.isArray(list) ? list.find((r) => !r.draft) || null : null;
-    } else {
-      throw new Error(`Gagal mengecek GitHub Release (HTTP ${latestResp.status}).`);
     }
 
     if (!release || !release.tag_name) {
@@ -508,6 +523,12 @@ export async function checkLatestApkRelease(
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error('Waktu pengecekan update habis. Periksa koneksi internet Anda.');
+    }
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+    if (/failed to fetch|networkerror|load failed|fetch/i.test(rawMsg)) {
+      throw new Error(
+        'Gagal mengambil data rilis dari GitHub. Periksa koneksi internet atau firewall/VPN Anda.'
+      );
     }
     throw err;
   } finally {

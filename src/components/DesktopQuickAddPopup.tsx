@@ -4,13 +4,15 @@ import {
   CalendarClock,
   Clock,
   Hash,
+  Info,
   Plus,
   Sparkles,
+  X,
   Zap,
 } from 'lucide-react';
 import type { CategoryGroup, Priority } from '../types/taskflow';
 import type { QuickAddSubmitPayload } from './QuickAddBar';
-import { parseQuickTaskInput } from '../lib/quickParse';
+import { parseQuickTaskInput, QUICK_PARSE_CATALOG } from '../lib/quickParse';
 import { loadLocalState } from '../lib/storage';
 import {
   addDays,
@@ -58,6 +60,7 @@ export const DesktopQuickAddPopup: React.FC = () => {
   const [manualPriorityTouched, setManualPriorityTouched] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [catalogOpen, setCatalogOpen] = useState(false);
 
   const applyThemeFromValue = useCallback((theme: string | null) => {
     const isDark = theme === 'dark';
@@ -112,6 +115,7 @@ export const DesktopQuickAddPopup: React.FC = () => {
     setManualPriorityTouched(false);
     setErrorMsg(null);
     setSubmitting(false);
+    setCatalogOpen(false);
     window.setTimeout(() => {
       titleInputRef.current?.focus();
     }, 30);
@@ -146,12 +150,16 @@ export const DesktopQuickAddPopup: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        void hideQuickAddWindow();
+        if (catalogOpen) {
+          setCatalogOpen(false);
+        } else {
+          void hideQuickAddWindow();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [catalogOpen]);
 
   const parsed = useMemo(
     () => parseQuickTaskInput(title, categories, knownTags, defaultTimeConfig),
@@ -237,6 +245,8 @@ export const DesktopQuickAddPopup: React.FC = () => {
       reminderDate: hasReminder ? activeDate || toDateStr(new Date()) : null,
       reminderTime: hasReminder ? activeTime || '09:00' : null,
       recurrence: hasDeadline || hasReminder ? recurrence : 'none',
+      customIntervalValue: parsed.customIntervalValue || 1,
+      customIntervalUnit: parsed.customIntervalUnit || 'days',
       tags,
       needsDetails: false,
     };
@@ -277,7 +287,7 @@ export const DesktopQuickAddPopup: React.FC = () => {
         className="flex-1 min-h-0 flex flex-col p-3 gap-2.5"
       >
         {/* Title / Smart Input */}
-        <div className="space-y-1 shrink-0">
+        <div className="relative shrink-0">
           <input
             ref={titleInputRef}
             type="text"
@@ -288,8 +298,17 @@ export const DesktopQuickAddPopup: React.FC = () => {
             }}
             placeholder='Ketik cepat: "Kirim laporan besok 14:00 #Kerja !tinggi"'
             autoFocus
-            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full pl-3 pr-9 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
+          <button
+            type="button"
+            onClick={() => setCatalogOpen(true)}
+            title="Katalog Perintah Catat Cepat"
+            aria-label="Katalog Perintah Catat Cepat"
+            className="inline-flex items-center justify-center w-7 h-7 rounded-md text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
+          >
+            <Info className="w-4 h-4" />
+          </button>
         </div>
 
         {/* Full Live Parsing Preview (mirrors QuickAddBar) */}
@@ -329,7 +348,12 @@ export const DesktopQuickAddPopup: React.FC = () => {
           </span>
           {recurrence !== 'none' && (
             <span className="text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-              · {getRecurrenceLabel(recurrence)}
+              ·{' '}
+              {getRecurrenceLabel(
+                recurrence,
+                parsed.customIntervalValue,
+                parsed.customIntervalUnit
+              )}
             </span>
           )}
           {tags.map((tg) => (
@@ -540,6 +564,74 @@ export const DesktopQuickAddPopup: React.FC = () => {
           </div>
         </div>
       </form>
+
+      {catalogOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex flex-col p-3"
+          onClick={() => setCatalogOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex-1 min-h-0 flex flex-col rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+          >
+            <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950/60 shrink-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Info className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  Katalog Parsing Catat Cepat
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCatalogOpen(false)}
+                className="p-1 rounded text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Tutup katalog"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+              {QUICK_PARSE_CATALOG.map((group) => (
+                <div
+                  key={group.id}
+                  className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/35 p-2 space-y-1.5"
+                >
+                  <div className="text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300">
+                    {group.title}
+                  </div>
+                  <div className="space-y-1">
+                    {group.entries.map((entry, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded border border-slate-200/80 dark:border-slate-700/70 bg-white dark:bg-slate-900/90 px-2 py-1.5 space-y-0.5"
+                      >
+                        <div className="font-mono text-[10px] font-semibold text-slate-800 dark:text-slate-100">
+                          {entry.syntax}
+                        </div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {entry.description}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTitle(entry.example);
+                            setCatalogOpen(false);
+                            window.setTimeout(() => titleInputRef.current?.focus(), 30);
+                          }}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 cursor-pointer"
+                        >
+                          <Zap className="w-2.5 h-2.5 shrink-0" />
+                          <span>Coba: &ldquo;{entry.example}&rdquo;</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import type {
   CategoryGroup,
+  CustomIntervalUnit,
   Priority,
   QuickAddDefaultTimeMode,
   RecurrenceType,
@@ -79,6 +80,8 @@ export interface NativePendingWidgetTask {
   reminderDate: string | null;
   reminderTime: string | null;
   recurrence?: RecurrenceType;
+  customIntervalValue?: number;
+  customIntervalUnit?: CustomIntervalUnit;
   tags?: string[];
   rawText: string;
   createdAt: string;
@@ -435,9 +438,20 @@ export function consumePendingNativeWidgetTasks(): NativePendingWidgetTask[] {
         obj.recurrence === 'daily' ||
         obj.recurrence === 'weekly' ||
         obj.recurrence === 'monthly' ||
-        obj.recurrence === 'yearly'
+        obj.recurrence === 'yearly' ||
+        obj.recurrence === 'custom'
           ? obj.recurrence
           : 'none';
+      const customVal =
+        typeof obj.customIntervalValue === 'number' && obj.customIntervalValue >= 1
+          ? Math.min(3650, Math.round(obj.customIntervalValue))
+          : 1;
+      const customUnit: CustomIntervalUnit =
+        obj.customIntervalUnit === 'weeks' ||
+        obj.customIntervalUnit === 'months' ||
+        obj.customIntervalUnit === 'years'
+          ? obj.customIntervalUnit
+          : 'days';
       out.push({
         id:
           typeof obj.id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(obj.id)
@@ -456,6 +470,8 @@ export function consumePendingNativeWidgetTasks(): NativePendingWidgetTask[] {
         reminderTime:
           typeof obj.reminderTime === 'string' && obj.reminderTime.trim() ? obj.reminderTime.trim() : null,
         recurrence: rec,
+        customIntervalValue: customVal,
+        customIntervalUnit: customUnit,
         tags: Array.isArray(obj.tags)
           ? obj.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 20)
           : [],

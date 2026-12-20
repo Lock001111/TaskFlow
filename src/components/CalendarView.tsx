@@ -343,7 +343,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       {/* Header bar */}
       <div
         className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 ${
-          pinned ? 'lg:sticky lg:top-16 z-20 shadow-md' : 'shadow-xs'
+          pinned ? 'md:sticky md:top-[var(--tf-topbar-h,56px)] z-20 shadow-md' : 'shadow-xs'
         }`}
       >
         <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
@@ -413,7 +413,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             type="button"
             onClick={onTogglePin}
             title={pinned ? 'Lepas sematan header' : 'Sematkan header'}
-            className={`hidden lg:inline-flex p-2 rounded-lg border cursor-pointer transition-colors ${
+            className={`hidden md:inline-flex p-2 rounded-lg border cursor-pointer transition-colors ${
               pinned
                 ? 'bg-indigo-600 border-indigo-600 text-white'
                 : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'

@@ -29,6 +29,7 @@ import {
   Download,
   Filter,
   FolderInput,
+  GripVertical,
   Hash,
   History,
   Inbox,
@@ -350,6 +351,9 @@ export default function App() {
   const [bulkMoveSubcategory, setBulkMoveSubcategory] = useState('');
   const [bulkAddTag, setBulkAddTag] = useState('');
   const [dragOverKanbanCol, setDragOverKanbanCol] = useState<string | null>(null);
+  const [draggingCatGroupKey, setDraggingCatGroupKey] = useState<string | null>(null);
+  const [dragOverCatGroupKey, setDragOverCatGroupKey] = useState<string | null>(null);
+  const suppressCatGroupClickRef = useRef(false);
 
   // Calendar & reactive day-rollover state
   const [calYear, setCalYear] = useState(new Date().getFullYear());
@@ -409,6 +413,7 @@ export default function App() {
   } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const topHeaderRef = useRef<HTMLElement>(null);
   const tasksControlBarRef = useRef<HTMLDivElement>(null);
   const taskListTopAnchorRef = useRef<HTMLDivElement>(null);
   const confirmDialogRef = useRef<ConfirmDialogState | null>(null);
@@ -505,32 +510,36 @@ export default function App() {
 
   const trackCloudWrite = useCallback(
     (promise: Promise<unknown>, context = 'Sinkronisasi Cloud') => {
-      promise.catch((err) => {
-        console.error(`${context}:`, err);
-        setCloudStatus('error');
-        const errMsg = err instanceof Error ? err.message : String(err || '');
-        const lowerErr = errMsg.toLowerCase();
-        const isOffline =
-          (typeof navigator !== 'undefined' && !navigator.onLine) ||
-          lowerErr.includes('offline') ||
-          lowerErr.includes('unavailable') ||
-          lowerErr.includes('network');
-        const isPermission =
-          lowerErr.includes('permission') || lowerErr.includes('insufficient');
-        const isQuota = lowerErr.includes('quota') || lowerErr.includes('resource-exhausted');
-        const detail = isOffline
-          ? 'Koneksi offline. Perubahan tersimpan lokal dan akan disinkronkan saat online.'
-          : isPermission
-          ? 'Izin tulis Firestore ditolak sementara. Perubahan tetap tersimpan lokal.'
-          : isQuota
-          ? 'Kuota harian Firestore tercapai. Perubahan tetap tersimpan lokal.'
-          : 'Perubahan tetap tersimpan lokal dan akan disinkronkan saat koneksi & izin pulih.';
-        const now = Date.now();
-        if (now - lastCloudErrorToastRef.current > 8000) {
-          lastCloudErrorToastRef.current = now;
-          showToast('Sinkronisasi Cloud Tertunda', detail, 'warning');
-        }
-      });
+      promise
+        .then(() => {
+          setCloudStatus((cur) => (cur === 'error' ? 'synced' : cur));
+        })
+        .catch((err) => {
+          console.error(`${context}:`, err);
+          setCloudStatus('error');
+          const errMsg = err instanceof Error ? err.message : String(err || '');
+          const lowerErr = errMsg.toLowerCase();
+          const isOffline =
+            (typeof navigator !== 'undefined' && !navigator.onLine) ||
+            lowerErr.includes('offline') ||
+            lowerErr.includes('unavailable') ||
+            lowerErr.includes('network');
+          const isPermission =
+            lowerErr.includes('permission') || lowerErr.includes('insufficient');
+          const isQuota = lowerErr.includes('quota') || lowerErr.includes('resource-exhausted');
+          const detail = isOffline
+            ? 'Koneksi offline. Perubahan tersimpan lokal dan akan disinkronkan saat online.'
+            : isPermission
+            ? 'Izin tulis Firestore ditolak sementara. Perubahan tetap tersimpan lokal.'
+            : isQuota
+            ? 'Kuota harian Firestore tercapai. Perubahan tetap tersimpan lokal.'
+            : 'Perubahan tetap tersimpan lokal dan akan disinkronkan saat koneksi & izin pulih.';
+          const now = Date.now();
+          if (now - lastCloudErrorToastRef.current > 8000) {
+            lastCloudErrorToastRef.current = now;
+            showToast('Sinkronisasi Cloud Tertunda', detail, 'warning');
+          }
+        });
     },
     [showToast]
   );
@@ -703,6 +712,7 @@ export default function App() {
           const parsed = JSON.parse(rawCollapse) as {
             tasksCollapseQuickAdd?: boolean;
             tasksCollapseControls?: boolean;
+            pinnedHeaders?: Partial<WorkspaceSettings['pinnedHeaders']>;
           };
           mergedSettings = {
             ...mergedSettings,
@@ -711,6 +721,14 @@ export default function App() {
               : {}),
             ...(typeof parsed.tasksCollapseControls === 'boolean'
               ? { tasksCollapseControls: parsed.tasksCollapseControls }
+              : {}),
+            ...(parsed.pinnedHeaders && typeof parsed.pinnedHeaders === 'object'
+              ? {
+                  pinnedHeaders: {
+                    ...mergedSettings.pinnedHeaders,
+                    ...parsed.pinnedHeaders,
+                  },
+                }
               : {}),
           };
         }
@@ -784,6 +802,26 @@ export default function App() {
     }
     void setupNativeStatusBar(isDark);
   }, [settings.theme]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const headerEl = topHeaderRef.current;
+    if (!headerEl) return;
+    const syncTopbarVar = () => {
+      const h = Math.ceil(headerEl.getBoundingClientRect().height);
+      if (h > 0) {
+        document.documentElement.style.setProperty('--tf-topbar-h', `${h}px`);
+      }
+    };
+    syncTopbarVar();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncTopbarVar) : null;
+    ro?.observe(headerEl);
+    window.addEventListener('resize', syncTopbarVar);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', syncTopbarVar);
+    };
+  }, [hydrated]);
 
   const resetWorkspaceForAccountSwitch = useCallback(
     (nextOwnerUid: string | null) => {
@@ -922,6 +960,7 @@ export default function App() {
                   JSON.stringify({
                     tasksCollapseQuickAdd: Boolean(nextSettings.tasksCollapseQuickAdd),
                     tasksCollapseControls: Boolean(nextSettings.tasksCollapseControls),
+                    pinnedHeaders: nextSettings.pinnedHeaders,
                   })
                 );
               } catch {
@@ -1785,15 +1824,16 @@ export default function App() {
   };
 
   const handleUpdateSettings = (partial: Partial<WorkspaceSettings>) => {
-    const hasCollapseUpdate =
+    const hasCollapseOrPinUpdate =
       partial.tasksCollapseQuickAdd !== undefined ||
       partial.tasksCollapseControls !== undefined ||
       partial.tasksCollapseFilters !== undefined ||
       partial.tasksCollapsePeriod !== undefined ||
-      partial.tasksCollapseQuickPresets !== undefined;
+      partial.tasksCollapseQuickPresets !== undefined ||
+      partial.pinnedHeaders !== undefined;
     const next = { ...settingsRef.current, ...partial };
     settingsRef.current = next;
-    if (hasCollapseUpdate) {
+    if (hasCollapseOrPinUpdate) {
       lastCollapseEditAtRef.current = Date.now();
       try {
         window.localStorage.setItem(
@@ -1801,6 +1841,7 @@ export default function App() {
           JSON.stringify({
             tasksCollapseQuickAdd: Boolean(next.tasksCollapseQuickAdd),
             tasksCollapseControls: Boolean(next.tasksCollapseControls),
+            pinnedHeaders: next.pinnedHeaders,
           })
         );
       } catch {
@@ -2732,8 +2773,14 @@ export default function App() {
           : null,
       tags: sanitizeTagList(payload.tags),
       recurrence: hasAnySchedule ? payload.recurrence || 'none' : 'none',
-      customIntervalValue: 1,
-      customIntervalUnit: 'days',
+      customIntervalValue:
+        hasAnySchedule && payload.recurrence === 'custom'
+          ? Math.max(1, Math.min(3650, Number(payload.customIntervalValue) || 1))
+          : 1,
+      customIntervalUnit:
+        hasAnySchedule && payload.recurrence === 'custom' && payload.customIntervalUnit
+          ? payload.customIntervalUnit
+          : 'days',
       autoRegenerate: hasAnySchedule && payload.recurrence !== 'none',
       resetSubtasksOnRepeat: true,
       notifyOffsets: defaultNotify,
@@ -2774,6 +2821,8 @@ export default function App() {
       reminderDate: prefill.reminderDate,
       reminderTime: prefill.reminderTime,
       recurrence: prefill.recurrence,
+      customIntervalValue: prefill.customIntervalValue || 1,
+      customIntervalUnit: prefill.customIntervalUnit || 'days',
       tags: prefill.tags,
     });
     setTaskModalOpen(true);
@@ -3955,6 +4004,8 @@ export default function App() {
           reminderDate: parsed.reminderDate,
           reminderTime: parsed.reminderTime,
           recurrence: parsed.recurrence || 'none',
+          customIntervalValue: parsed.customIntervalValue,
+          customIntervalUnit: parsed.customIntervalUnit,
           tags: parsed.tags,
           needsDetails: !hasSchedule || !parsed.category,
         });
@@ -3982,6 +4033,18 @@ export default function App() {
         const finalCategory = parsed.category || wt.category || liveCats[0]?.name || 'Umum';
         const finalSubcategory = parsed.subcategory || wt.subcategory || '';
         const finalRecurrence = parsed.recurrence || wt.recurrence || 'none';
+        const finalCustomVal =
+          finalRecurrence === 'custom'
+            ? parsed.recurrence === 'custom'
+              ? parsed.customIntervalValue
+              : wt.customIntervalValue || 1
+            : 1;
+        const finalCustomUnit =
+          finalRecurrence === 'custom'
+            ? parsed.recurrence === 'custom'
+              ? parsed.customIntervalUnit
+              : wt.customIntervalUnit || 'days'
+            : 'days';
         const mergedTags = Array.from(new Set([...(wt.tags || []), ...parsed.tags]));
 
         quickCreateFn({
@@ -3998,6 +4061,8 @@ export default function App() {
           reminderDate: finalRemDate,
           reminderTime: finalRemTime,
           recurrence: finalRecurrence,
+          customIntervalValue: finalCustomVal,
+          customIntervalUnit: finalCustomUnit,
           tags: mergedTags,
           needsDetails: true,
           skipCloudCreate: Boolean(wt.syncedToCloud),
@@ -4943,12 +5008,15 @@ export default function App() {
         window.scrollTo({ top: 0, behavior });
         return;
       }
-      const isDesktopLg = window.innerWidth >= 1024;
+      const isDesktopMd = window.innerWidth >= 768;
+      const topBarH = topHeaderRef.current
+        ? Math.ceil(topHeaderRef.current.getBoundingClientRect().height) + 8
+        : 64;
       const stickyControlHeight =
-        isDesktopLg && settings.pinnedHeaders.tasks && tasksControlBarRef.current
+        isDesktopMd && settings.pinnedHeaders.tasks && tasksControlBarRef.current
           ? tasksControlBarRef.current.getBoundingClientRect().height + 12
           : 0;
-      const topHeaderOffset = 72 + stickyControlHeight;
+      const topHeaderOffset = topBarH + stickyControlHeight;
       const targetY = Math.max(
         0,
         anchor.getBoundingClientRect().top + window.scrollY - topHeaderOffset
@@ -5629,7 +5697,10 @@ export default function App() {
         {/* Main Workspace */}
         <div className="flex flex-col min-w-0">
           {/* Top Bar */}
-          <header className="sticky top-0 z-25 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 pt-[env(safe-area-inset-top)] min-h-[calc(3.5rem+env(safe-area-inset-top))] flex items-center justify-between gap-2">
+          <header
+            ref={topHeaderRef}
+            className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 pt-[env(safe-area-inset-top)] min-h-[calc(3.5rem+env(safe-area-inset-top))] flex items-center justify-between gap-2"
+          >
             <div className="flex items-center gap-2 flex-1 min-w-0">
               <button
                 type="button"
@@ -6294,6 +6365,7 @@ export default function App() {
                 }}
                 onMoveToTomorrow={handleMoveToTomorrow}
                 onMarkDetailsReady={handleMarkDetailsReady}
+                onReorderCategories={(nextCats) => handleUpdateSettings({ categories: nextCats })}
               />
             )}
 
@@ -6362,7 +6434,9 @@ export default function App() {
                       className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 ${
                         isToolbarCollapsed ? 'px-3.5 py-2.5' : 'p-3.5 sm:p-4 space-y-3'
                       } ${
-                        settings.pinnedHeaders.tasks ? 'lg:sticky lg:top-16 z-20 shadow-md' : 'shadow-xs'
+                        settings.pinnedHeaders.tasks
+                          ? 'md:sticky md:top-[var(--tf-topbar-h,56px)] z-20 shadow-md'
+                          : 'shadow-xs'
                       }`}
                     >
                       {/* Row 1: Summary, Controls (when expanded) & Single Corner Collapse Arrow */}
@@ -6505,7 +6579,7 @@ export default function App() {
                                 title={
                                   settings.pinnedHeaders.tasks ? 'Lepas sematan header' : 'Sematkan header'
                                 }
-                                className={`hidden lg:inline-flex h-8 w-8 rounded-lg border cursor-pointer transition-colors items-center justify-center shrink-0 ${
+                                className={`hidden md:inline-flex h-8 w-8 rounded-lg border cursor-pointer transition-colors items-center justify-center shrink-0 ${
                                   settings.pinnedHeaders.tasks
                                     ? 'bg-indigo-600 border-indigo-600 text-white'
                                     : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
@@ -7444,25 +7518,126 @@ export default function App() {
 
                       const categoryHiddenUrgency = getGroupUrgencyCounts(categoryHiddenItems);
 
+                      const isKnownCat = settings.categories.some(
+                        (c) => c.name.trim().toLowerCase() === catBucket.key
+                      );
+                      const isDraggingThisCat = draggingCatGroupKey === catBucket.key;
+                      const isDropTargetCat =
+                        dragOverCatGroupKey === catBucket.key &&
+                        draggingCatGroupKey !== catBucket.key;
+
                       return (
                         <div
                           key={cKey}
                           data-group-container={useCategoryLevelPreview ? cKey : undefined}
                           style={{ borderColor: `${catBucket.color}88` }}
-                          className="rounded-xl border-2 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs"
+                          onDragOver={(e) => {
+                            if (
+                              !isKnownCat ||
+                              !draggingCatGroupKey ||
+                              draggingCatGroupKey === catBucket.key
+                            ) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragOverCatGroupKey !== catBucket.key) {
+                              setDragOverCatGroupKey(catBucket.key);
+                            }
+                          }}
+                          onDragLeave={(e) => {
+                            if (
+                              !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+                              dragOverCatGroupKey === catBucket.key
+                            ) {
+                              setDragOverCatGroupKey(null);
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (!isKnownCat) return;
+                            e.preventDefault();
+                            const srcKey = draggingCatGroupKey;
+                            setDraggingCatGroupKey(null);
+                            setDragOverCatGroupKey(null);
+                            suppressCatGroupClickRef.current = true;
+                            window.setTimeout(() => {
+                              suppressCatGroupClickRef.current = false;
+                            }, 140);
+                            if (srcKey && srcKey !== catBucket.key) {
+                              const cats = settingsRef.current.categories;
+                              const fromIdx = cats.findIndex(
+                                (c) => c.name.trim().toLowerCase() === srcKey
+                              );
+                              const toIdx = cats.findIndex(
+                                (c) => c.name.trim().toLowerCase() === catBucket.key
+                              );
+                              if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
+                                const nextCats = [...cats];
+                                const [moved] = nextCats.splice(fromIdx, 1);
+                                nextCats.splice(toIdx, 0, moved);
+                                handleUpdateSettings({ categories: nextCats });
+                                showToast(
+                                  'Urutan Kategori Diperbarui',
+                                  `"${moved.name}" dipindahkan`,
+                                  'info'
+                                );
+                              }
+                            }
+                          }}
+                          className={`rounded-xl border-2 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs transition-all ${
+                            isDraggingThisCat ? 'opacity-55 scale-[0.99]' : ''
+                          } ${
+                            isDropTargetCat
+                              ? 'ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-slate-950'
+                              : ''
+                          }`}
                         >
-                          <button
-                            type="button"
-                            onClick={() =>
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            draggable={isKnownCat}
+                            onDragStart={(e) => {
+                              if (!isKnownCat) return;
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', catBucket.key);
+                              setDraggingCatGroupKey(catBucket.key);
+                            }}
+                            onDragEnd={() => {
+                              setDraggingCatGroupKey(null);
+                              setDragOverCatGroupKey(null);
+                              suppressCatGroupClickRef.current = true;
+                              window.setTimeout(() => {
+                                suppressCatGroupClickRef.current = false;
+                              }, 140);
+                            }}
+                            onClick={() => {
+                              if (suppressCatGroupClickRef.current) return;
                               setCollapsedTaskGroups((prev) => ({
                                 ...prev,
                                 [cKey]: !prev[cKey],
-                              }))
-                            }
+                              }));
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setCollapsedTaskGroups((prev) => ({
+                                  ...prev,
+                                  [cKey]: !prev[cKey],
+                                }));
+                              }
+                            }}
                             style={{ backgroundColor: `${catBucket.color}12` }}
-                            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-800/80 hover:brightness-95 text-left cursor-pointer transition-all"
+                            title={
+                              isKnownCat
+                                ? 'Klik untuk buka/tutup · Seret untuk ubah urutan pengelompokan kategori'
+                                : undefined
+                            }
+                            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-800/80 hover:brightness-95 text-left cursor-pointer transition-all select-none"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0">
+                              {isKnownCat && (
+                                <GripVertical className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0 cursor-grab active:cursor-grabbing" />
+                              )}
                               {isCollapsed ? (
                                 <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
                               ) : (
@@ -7501,7 +7676,7 @@ export default function App() {
                                 {catBucket.totalCount} tugas
                               </span>
                             </span>
-                          </button>
+                          </div>
 
                           {!isCollapsed && (
                             <div className="p-2.5 sm:p-3 space-y-3">
@@ -7737,27 +7912,131 @@ export default function App() {
                       const secUrgency = getGroupUrgencyCounts(sec.items);
                       const hiddenUrgency = getGroupUrgencyCounts(hiddenItems);
 
+                      const canDragSectionCat =
+                        groupBy === 'category' &&
+                        settings.categories.some(
+                          (c) => c.name.trim().toLowerCase() === sec.key
+                        );
+                      const isDraggingThisSec =
+                        canDragSectionCat && draggingCatGroupKey === sec.key;
+                      const isDropTargetSec =
+                        canDragSectionCat &&
+                        dragOverCatGroupKey === sec.key &&
+                        draggingCatGroupKey !== sec.key;
+
                       return (
                         <div
                           key={sKey}
                           data-group-container={useSectionPreview ? sKey : undefined}
                           style={sec.color ? { borderColor: `${sec.color}88` } : undefined}
-                          className={`rounded-xl border-2 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs ${
+                          onDragOver={(e) => {
+                            if (
+                              !canDragSectionCat ||
+                              !draggingCatGroupKey ||
+                              draggingCatGroupKey === sec.key
+                            ) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragOverCatGroupKey !== sec.key) {
+                              setDragOverCatGroupKey(sec.key);
+                            }
+                          }}
+                          onDragLeave={(e) => {
+                            if (
+                              canDragSectionCat &&
+                              !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+                              dragOverCatGroupKey === sec.key
+                            ) {
+                              setDragOverCatGroupKey(null);
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (!canDragSectionCat) return;
+                            e.preventDefault();
+                            const srcKey = draggingCatGroupKey;
+                            setDraggingCatGroupKey(null);
+                            setDragOverCatGroupKey(null);
+                            suppressCatGroupClickRef.current = true;
+                            window.setTimeout(() => {
+                              suppressCatGroupClickRef.current = false;
+                            }, 140);
+                            if (srcKey && srcKey !== sec.key) {
+                              const cats = settingsRef.current.categories;
+                              const fromIdx = cats.findIndex(
+                                (c) => c.name.trim().toLowerCase() === srcKey
+                              );
+                              const toIdx = cats.findIndex(
+                                (c) => c.name.trim().toLowerCase() === sec.key
+                              );
+                              if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
+                                const nextCats = [...cats];
+                                const [moved] = nextCats.splice(fromIdx, 1);
+                                nextCats.splice(toIdx, 0, moved);
+                                handleUpdateSettings({ categories: nextCats });
+                                showToast(
+                                  'Urutan Kategori Diperbarui',
+                                  `"${moved.name}" dipindahkan`,
+                                  'info'
+                                );
+                              }
+                            }
+                          }}
+                          className={`rounded-xl border-2 bg-white/80 dark:bg-slate-900/50 overflow-hidden shadow-xs transition-all ${
                             sec.color ? '' : 'border-slate-300 dark:border-slate-700'
+                          } ${isDraggingThisSec ? 'opacity-55 scale-[0.99]' : ''} ${
+                            isDropTargetSec
+                              ? 'ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-slate-950'
+                              : ''
                           }`}
                         >
-                          <button
-                            type="button"
-                            onClick={() =>
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            draggable={canDragSectionCat}
+                            onDragStart={(e) => {
+                              if (!canDragSectionCat) return;
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', sec.key);
+                              setDraggingCatGroupKey(sec.key);
+                            }}
+                            onDragEnd={() => {
+                              setDraggingCatGroupKey(null);
+                              setDragOverCatGroupKey(null);
+                              suppressCatGroupClickRef.current = true;
+                              window.setTimeout(() => {
+                                suppressCatGroupClickRef.current = false;
+                              }, 140);
+                            }}
+                            onClick={() => {
+                              if (suppressCatGroupClickRef.current) return;
                               setCollapsedTaskGroups((prev) => ({
                                 ...prev,
                                 [sKey]: !prev[sKey],
-                              }))
-                            }
+                              }));
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setCollapsedTaskGroups((prev) => ({
+                                  ...prev,
+                                  [sKey]: !prev[sKey],
+                                }));
+                              }
+                            }}
                             style={sec.color ? { backgroundColor: `${sec.color}12` } : undefined}
-                            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-100/80 dark:bg-slate-800/60 border-b border-slate-200/70 dark:border-slate-800/80 hover:brightness-95 text-left cursor-pointer transition-all"
+                            title={
+                              canDragSectionCat
+                                ? 'Klik untuk buka/tutup · Seret untuk ubah urutan pengelompokan kategori'
+                                : undefined
+                            }
+                            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-100/80 dark:bg-slate-800/60 border-b border-slate-200/70 dark:border-slate-800/80 hover:brightness-95 text-left cursor-pointer transition-all select-none"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0">
+                              {canDragSectionCat && (
+                                <GripVertical className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0 cursor-grab active:cursor-grabbing" />
+                              )}
                               {isCollapsed ? (
                                 <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
                               ) : (
@@ -7811,7 +8090,7 @@ export default function App() {
                                 {sec.items.length} tugas
                               </span>
                             </span>
-                          </button>
+                          </div>
 
                           {!isCollapsed && (
                             <div

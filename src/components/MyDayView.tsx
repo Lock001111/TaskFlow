@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clock,
   CornerDownRight,
+  GripVertical,
   Hash,
   Inbox,
   Pencil,
@@ -195,6 +196,7 @@ interface MyDayViewProps {
   onEditTask: (taskId: string) => void;
   onMoveToTomorrow: (taskId: string) => void;
   onMarkDetailsReady: (taskId: string) => void;
+  onReorderCategories?: (categories: CategoryGroup[]) => void;
 }
 
 export const MyDayView: React.FC<MyDayViewProps> = ({
@@ -221,9 +223,29 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
   onEditTask,
   onMoveToTomorrow,
   onMarkDetailsReady,
+  onReorderCategories,
 }) => {
   const isCompact = density === 'compact';
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [draggingCatKey, setDraggingCatKey] = useState<string | null>(null);
+  const [dragOverCatKey, setDragOverCatKey] = useState<string | null>(null);
+  const suppressCatHeaderClickRef = useRef(false);
+
+  const knownCategoryKeySet = useMemo(
+    () => new Set(categories.map((c) => c.name.trim().toLowerCase())),
+    [categories]
+  );
+
+  const handleReorderCategoryByKey = (fromKey: string, toKey: string) => {
+    if (!onReorderCategories || !fromKey || !toKey || fromKey === toKey) return;
+    const fromIdx = categories.findIndex((c) => c.name.trim().toLowerCase() === fromKey);
+    const toIdx = categories.findIndex((c) => c.name.trim().toLowerCase() === toKey);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const next = [...categories];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    onReorderCategories(next);
+  };
   const todayStr = todayKey || toDateStr(new Date());
   const todayLabel = new Date().toLocaleDateString('id-ID', {
     weekday: 'long',
@@ -629,19 +651,81 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
             catBucket.subgroups.length > 1 ||
             (catBucket.subgroups.length === 1 && !catBucket.subgroups[0].isUncategorizedSub);
 
+          const canDragCat = Boolean(onReorderCategories) && knownCategoryKeySet.has(catBucket.key);
+          const isBeingDragged = draggingCatKey === catBucket.key;
+          const isDropTarget = dragOverCatKey === catBucket.key && draggingCatKey !== catBucket.key;
+
           return (
             <div
               key={cKey}
               style={{ borderColor: `${catBucket.color}88` }}
-              className="rounded-xl border-2 bg-white/85 dark:bg-slate-900/55 overflow-hidden shadow-xs"
+              onDragOver={(e) => {
+                if (!canDragCat || !draggingCatKey || draggingCatKey === catBucket.key) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverCatKey !== catBucket.key) {
+                  setDragOverCatKey(catBucket.key);
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverCatKey === catBucket.key) {
+                  setDragOverCatKey(null);
+                }
+              }}
+              onDrop={(e) => {
+                if (!canDragCat) return;
+                e.preventDefault();
+                const src = draggingCatKey;
+                setDraggingCatKey(null);
+                setDragOverCatKey(null);
+                suppressCatHeaderClickRef.current = true;
+                window.setTimeout(() => {
+                  suppressCatHeaderClickRef.current = false;
+                }, 140);
+                if (src && src !== catBucket.key) {
+                  handleReorderCategoryByKey(src, catBucket.key);
+                }
+              }}
+              className={`rounded-xl border-2 bg-white/85 dark:bg-slate-900/55 overflow-hidden shadow-xs transition-all ${
+                isBeingDragged ? 'opacity-55 scale-[0.99]' : ''
+              } ${isDropTarget ? 'ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-slate-950' : ''}`}
             >
-              <button
-                type="button"
-                onClick={() => toggleGroupCollapse(cKey)}
+              <div
+                role="button"
+                tabIndex={0}
+                draggable={canDragCat}
+                onDragStart={(e) => {
+                  if (!canDragCat) return;
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', catBucket.key);
+                  setDraggingCatKey(catBucket.key);
+                }}
+                onDragEnd={() => {
+                  setDraggingCatKey(null);
+                  setDragOverCatKey(null);
+                  suppressCatHeaderClickRef.current = true;
+                  window.setTimeout(() => {
+                    suppressCatHeaderClickRef.current = false;
+                  }, 140);
+                }}
+                onClick={() => {
+                  if (suppressCatHeaderClickRef.current) return;
+                  toggleGroupCollapse(cKey);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggleGroupCollapse(cKey);
+                  }
+                }}
                 style={{ backgroundColor: `${catBucket.color}12` }}
-                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-800/80 text-left cursor-pointer hover:brightness-95 transition-all"
+                title={canDragCat ? 'Klik untuk buka/tutup · Seret untuk ubah urutan kategori' : undefined}
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-800/80 text-left cursor-pointer hover:brightness-95 transition-all select-none"
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
+                  {canDragCat && (
+                    <GripVertical className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0 cursor-grab active:cursor-grabbing" />
+                  )}
                   {isCollapsed ? (
                     <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
                   ) : (
@@ -664,7 +748,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
                 <span className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
                   {catBucket.totalCount} tugas
                 </span>
-              </button>
+              </div>
 
               {!isCollapsed && (
                 <div className={isCompact ? 'p-2 space-y-2' : 'p-2.5 sm:p-3 space-y-3'}>
@@ -713,19 +797,81 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
             catBucket.subgroups.length > 1 ||
             (catBucket.subgroups.length === 1 && !catBucket.subgroups[0].isUncategorizedSub);
 
+          const canDragCat = Boolean(onReorderCategories) && knownCategoryKeySet.has(catBucket.key);
+          const isBeingDragged = draggingCatKey === catBucket.key;
+          const isDropTarget = dragOverCatKey === catBucket.key && draggingCatKey !== catBucket.key;
+
           return (
             <div
               key={cKey}
               style={{ borderColor: `${catBucket.color}88` }}
-              className="rounded-xl border-2 bg-white/85 dark:bg-slate-900/55 overflow-hidden shadow-xs"
+              onDragOver={(e) => {
+                if (!canDragCat || !draggingCatKey || draggingCatKey === catBucket.key) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverCatKey !== catBucket.key) {
+                  setDragOverCatKey(catBucket.key);
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverCatKey === catBucket.key) {
+                  setDragOverCatKey(null);
+                }
+              }}
+              onDrop={(e) => {
+                if (!canDragCat) return;
+                e.preventDefault();
+                const src = draggingCatKey;
+                setDraggingCatKey(null);
+                setDragOverCatKey(null);
+                suppressCatHeaderClickRef.current = true;
+                window.setTimeout(() => {
+                  suppressCatHeaderClickRef.current = false;
+                }, 140);
+                if (src && src !== catBucket.key) {
+                  handleReorderCategoryByKey(src, catBucket.key);
+                }
+              }}
+              className={`rounded-xl border-2 bg-white/85 dark:bg-slate-900/55 overflow-hidden shadow-xs transition-all ${
+                isBeingDragged ? 'opacity-55 scale-[0.99]' : ''
+              } ${isDropTarget ? 'ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-slate-950' : ''}`}
             >
-              <button
-                type="button"
-                onClick={() => toggleGroupCollapse(cKey)}
+              <div
+                role="button"
+                tabIndex={0}
+                draggable={canDragCat}
+                onDragStart={(e) => {
+                  if (!canDragCat) return;
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', catBucket.key);
+                  setDraggingCatKey(catBucket.key);
+                }}
+                onDragEnd={() => {
+                  setDraggingCatKey(null);
+                  setDragOverCatKey(null);
+                  suppressCatHeaderClickRef.current = true;
+                  window.setTimeout(() => {
+                    suppressCatHeaderClickRef.current = false;
+                  }, 140);
+                }}
+                onClick={() => {
+                  if (suppressCatHeaderClickRef.current) return;
+                  toggleGroupCollapse(cKey);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggleGroupCollapse(cKey);
+                  }
+                }}
                 style={{ backgroundColor: `${catBucket.color}12` }}
-                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-800/80 text-left cursor-pointer hover:brightness-95 transition-all"
+                title={canDragCat ? 'Klik untuk buka/tutup · Seret untuk ubah urutan kategori' : undefined}
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-800/80 text-left cursor-pointer hover:brightness-95 transition-all select-none"
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
+                  {canDragCat && (
+                    <GripVertical className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0 cursor-grab active:cursor-grabbing" />
+                  )}
                   {isCollapsed ? (
                     <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
                   ) : (
@@ -748,7 +894,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
                 <span className="px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50/90 dark:bg-emerald-950/60 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
                   {catBucket.totalCount} selesai
                 </span>
-              </button>
+              </div>
 
               {!isCollapsed && (
                 <div className="p-2.5 sm:p-3 space-y-2.5">
@@ -855,7 +1001,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
       {/* Header Banner */}
       <div
         className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
-          pinned ? 'lg:sticky lg:top-16 z-20 shadow-md' : 'shadow-xs'
+          pinned ? 'md:sticky md:top-[var(--tf-topbar-h,56px)] z-20 shadow-md' : 'shadow-xs'
         }`}
       >
         <div className="flex items-center gap-2.5 sm:gap-3">
@@ -909,7 +1055,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
             type="button"
             onClick={onTogglePin}
             title={pinned ? 'Lepas sematan header' : 'Sematkan header'}
-            className={`hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer transition-colors ${
+            className={`hidden md:inline-flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer transition-colors ${
               pinned
                 ? 'bg-indigo-600 border-indigo-600 text-white'
                 : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400'

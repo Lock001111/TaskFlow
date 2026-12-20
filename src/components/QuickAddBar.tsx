@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Clock,
   Hash,
+  Info,
   Settings2,
   SlidersHorizontal,
   Sparkles,
@@ -16,11 +17,13 @@ import {
 import {
   DEFAULT_QUICK_PRESETS,
   type CategoryGroup,
+  type CustomIntervalUnit,
   type Priority,
   type QuickPresetItem,
   type RecurrenceType,
 } from '../types/taskflow';
-import { parseQuickTaskInput } from '../lib/quickParse';
+import { parseQuickTaskInput, QUICK_PARSE_CATALOG } from '../lib/quickParse';
+import { isCapacitorNativeRuntime } from '../lib/notifications';
 import {
   addDays,
   formatDisplayDate,
@@ -51,6 +54,8 @@ export interface QuickAddSubmitPayload {
   reminderDate: string | null;
   reminderTime: string | null;
   recurrence: RecurrenceType;
+  customIntervalValue?: number;
+  customIntervalUnit?: CustomIntervalUnit;
   tags: string[];
   needsDetails: boolean;
   skipCloudCreate?: boolean;
@@ -101,10 +106,19 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   const [panelDismissed, setPanelDismissed] = useState(false);
   const [showAllPresets, setShowAllPresets] = useState(false);
   const [showAllQuickCats, setShowAllQuickCats] = useState(false);
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const showDesktopCatalogButton = !isCapacitorNativeRuntime();
 
   const showQuickPanel =
     variant === 'sheet' || (!panelDismissed && (Boolean(rawInput.trim()) || expanded || isInputFocused));
+
+  useEffect(() => {
+    if (!registerInlineCancel || !catalogOpen) return;
+    return registerInlineCancel('quick-parse-catalog', () => {
+      setCatalogOpen(false);
+    });
+  }, [registerInlineCancel, catalogOpen]);
 
   useEffect(() => {
     if (!registerInlineCancel || variant !== 'inline' || !showQuickPanel) return;
@@ -193,6 +207,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
     let category: string | null = parsed.category;
     let subcategory = parsed.subcategory || '';
     let recurrence: RecurrenceType = parsed.recurrence || 'none';
+    let customIntervalValue = parsed.customIntervalValue || 1;
+    let customIntervalUnit: CustomIntervalUnit = parsed.customIntervalUnit || 'days';
     const tagBag: string[] = [...parsed.tags];
     let hasExplicitScheduleFromPreset = false;
 
@@ -225,7 +241,11 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
         }
       }
       if (p.priority) priority = p.priority;
-      if (p.recurrence) recurrence = p.recurrence;
+      if (p.recurrence) {
+        recurrence = p.recurrence;
+        customIntervalValue = p.customIntervalValue || 1;
+        customIntervalUnit = p.customIntervalUnit || 'days';
+      }
       if (p.category) {
         category = p.category;
         subcategory = p.subcategory || '';
@@ -254,10 +274,9 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
       if (hasDeadline) dueTime = manualTime;
       else if (hasReminder) reminderTime = manualTime;
       else {
-        // Selecting a time chip when nothing is scheduled defaults to a calm reminder today unless deadline is set
-        hasReminder = true;
-        reminderDate = todayStr;
-        reminderTime = manualTime;
+        hasDeadline = true;
+        dueDate = todayStr;
+        dueTime = manualTime;
       }
     }
 
@@ -281,6 +300,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
       reminderDate: !hasDeadline && hasReminder ? reminderDate : null,
       reminderTime: !hasDeadline && hasReminder ? reminderTime || defaultResolvedDt.time : null,
       recurrence: hasDeadline || hasReminder ? recurrence : 'none',
+      customIntervalValue,
+      customIntervalUnit,
       tags: sanitizeTagList(tagBag),
       needsDetails: !extraDesc.trim(),
     };
@@ -369,8 +390,21 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
               setRawInput(e.target.value);
             }}
             placeholder='Ketik cepat: "Rapat besok 10:00 #Kerja !tinggi"'
-            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-base sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+            className={`w-full pl-9 ${
+              showDesktopCatalogButton ? 'pr-3 md:pr-9' : 'pr-3'
+            } py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-base sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500`}
           />
+          {showDesktopCatalogButton && (
+            <button
+              type="button"
+              onClick={() => setCatalogOpen(true)}
+              title="Katalog Kata Kunci Parsing Catat Cepat"
+              aria-label="Katalog Kata Kunci Parsing Catat Cepat"
+              className="hidden md:inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
+            >
+              <Info className="w-4 h-4" />
+            </button>
+          )}
         </div>
         <button
           type="submit"
@@ -432,7 +466,12 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
               </span>
               {resolved.recurrence !== 'none' && (
                 <span className="text-[10.5px] font-semibold text-sky-700 dark:text-sky-300">
-                  · {getRecurrenceLabel(resolved.recurrence)}
+                  ·{' '}
+                  {getRecurrenceLabel(
+                    resolved.recurrence,
+                    resolved.customIntervalValue,
+                    resolved.customIntervalUnit
+                  )}
                 </span>
               )}
               {resolved.tags.map((tg) => (
@@ -689,46 +728,137 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
     </form>
   );
 
-  if (variant === 'sheet') {
-    return (
+  const catalogModal = catalogOpen ? (
+    <div
+      style={zIndex ? { zIndex: zIndex + 5 } : undefined}
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+      onClick={() => setCatalogOpen(false)}
+    >
       <div
-        style={zIndex ? { zIndex } : undefined}
-        className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
-        onClick={(e) => {
-          if (e.target === e.currentTarget && onClose) onClose();
-        }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-3xl max-h-[82vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
       >
-        <div className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-2xl space-y-3">
-          <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto sm:hidden" />
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <Zap className="w-4 h-4 text-indigo-600" />
-                Catat Tugas Cepat
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 bg-slate-50/80 dark:bg-slate-950/60">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+              <Info className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                Katalog Parsing Catat Cepat
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Ketik alami pakai waktu, nama kategori/subkategori (dengan atau tanpa <code className="font-mono">#</code>),{' '}
-                <code className="font-mono">#hashtag</code>, atau <code className="font-mono">!tinggi</code>.
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Klik contoh kalimat untuk langsung mencoba di kolom catat cepat
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center"
-              aria-label="Tutup"
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
-          {formInner}
+          <button
+            type="button"
+            onClick={() => setCatalogOpen(false)}
+            aria-label="Tutup Katalog"
+            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-3">
+          {QUICK_PARSE_CATALOG.map((group) => (
+            <div
+              key={group.id}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/35 p-3 space-y-2"
+            >
+              <div>
+                <h4 className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+                  {group.title}
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                  {group.subtitle}
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                {group.entries.map((entry, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-lg border border-slate-200/80 dark:border-slate-700/70 bg-white dark:bg-slate-900/85 p-2 space-y-1"
+                  >
+                    <div className="font-mono text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 break-words">
+                      {entry.syntax}
+                    </div>
+                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug">
+                      {entry.description}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPanelDismissed(false);
+                        setExpanded(true);
+                        setRawInput(entry.example);
+                        setCatalogOpen(false);
+                        window.setTimeout(() => inputRef.current?.focus(), 40);
+                      }}
+                      title="Coba contoh ini di kolom catat cepat"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/70 dark:bg-indigo-950/40 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer transition-colors"
+                    >
+                      <Zap className="w-2.5 h-2.5 shrink-0" />
+                      <span>Coba: &ldquo;{entry.example}&rdquo;</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       </div>
+    </div>
+  ) : null;
+
+  if (variant === 'sheet') {
+    return (
+      <>
+        <div
+          style={zIndex ? { zIndex } : undefined}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && onClose) onClose();
+          }}
+        >
+          <div className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-2xl space-y-3">
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto sm:hidden" />
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Zap className="w-4 h-4 text-indigo-600" />
+                  Catat Tugas Cepat
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Ketik alami pakai waktu, nama kategori/subkategori (dengan atau tanpa <code className="font-mono">#</code>),{' '}
+                  <code className="font-mono">#hashtag</code>, atau <code className="font-mono">!tinggi</code>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {formInner}
+          </div>
+        </div>
+        {catalogModal}
+      </>
     );
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 shadow-xs">
-      {formInner}
-    </div>
+    <>
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 shadow-xs">
+        {formInner}
+      </div>
+      {catalogModal}
+    </>
   );
 };

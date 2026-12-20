@@ -457,175 +457,173 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
           )}
         </div>
 
-        <div className="px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            disabled={checking || isDownloading || applyingWebUpdate}
-            onClick={onRecheck}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 disabled:opacity-50 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
-            Cek Ulang
-          </button>
+        <div className="px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={checking || isDownloading || applyingWebUpdate}
+                onClick={onRecheck}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+                Cek Ulang
+              </button>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {isNativeAndroid ? (
-              <>
-                {updateInfo && (apkUrl || updateInfo.releaseUrl) && (
-                  <a
-                    href={apkUrl || updateInfo.releaseUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>{canDirectInstall ? 'Via Browser' : apkUrl ? 'Unduh APK' : 'Buka Release'}</span>
-                  </a>
-                )}
+              {isNativeAndroid && updateInfo && (apkUrl || updateInfo.releaseUrl) && (
+                <a
+                  href={apkUrl || updateInfo.releaseUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{canDirectInstall ? 'Via Browser' : apkUrl ? 'Unduh APK' : 'Buka Release'}</span>
+                </a>
+              )}
 
-                {canDirectInstall && hasUpdate && apkUrl && (
-                  <button
-                    type="button"
-                    disabled={isDownloading}
-                    onClick={handleDirectDownloadAndInstall}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    {isDownloading
-                      ? `Mengunduh (${nativeStatus?.progress || 0}%)...`
-                      : `Download & Pasang v${updateInfo?.latestVersion}`}
-                  </button>
-                )}
+              {isDesktopApp && (desktopUrl || updateInfo?.releaseUrl) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void openDesktopExternalUrl(desktopUrl || updateInfo?.releaseUrl || '')
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Via Browser
+                </button>
+              )}
 
-                {!canDirectInstall && hasUpdate && apkUrl && (
-                  <a
-                    href={apkUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Download APK v{updateInfo?.latestVersion}
-                  </a>
-                )}
-              </>
-            ) : isDesktopApp ? (
-              <>
-                {hasUpdate && onDismissWebVersion && !isCurrentlyDismissed && (
-                  <button
-                    type="button"
-                    disabled={isDesktopDownloading}
-                    onClick={() => {
-                      onDismissWebVersion(targetVersion);
-                      onClose();
-                    }}
-                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
-                  >
-                    Abaikan Versi Ini
-                  </button>
-                )}
+              {!isNativeAndroid && !isDesktopApp && showGithubPagesLink && updateInfo?.githubPagesUrl && (
+                <a
+                  href={updateInfo.githubPagesUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:border-indigo-400"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Web GitHub Pages
+                </a>
+              )}
 
+              {!isNativeAndroid && !isDesktopApp && updateInfo?.releaseUrl && !showGithubPagesLink && (
+                <a
+                  href={updateInfo.releaseUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Rilis GitHub
+                </a>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 ml-auto">
+              {!isNativeAndroid && hasUpdate && onDismissWebVersion && !isCurrentlyDismissed && (
+                <button
+                  type="button"
+                  disabled={isDesktopDownloading}
+                  onClick={() => {
+                    onDismissWebVersion(targetVersion);
+                    onClose();
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  Abaikan Versi Ini
+                </button>
+              )}
+
+              {!(
+                (isNativeAndroid && canDirectInstall && hasUpdate && apkUrl) ||
+                (isDesktopApp && hasUpdate && desktopUrl) ||
+                (!isNativeAndroid && !isDesktopApp && hasUpdate && onApplyWebUpdate)
+              ) && (
                 <button
                   type="button"
                   disabled={desktopStatus?.status === 'installing'}
                   onClick={onClose}
-                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
                   {hasUpdate ? 'Nanti' : 'Tutup'}
                 </button>
-                {(desktopUrl || updateInfo?.releaseUrl) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void openDesktopExternalUrl(desktopUrl || updateInfo?.releaseUrl || '')
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 cursor-pointer"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    Via Browser
-                  </button>
-                )}
-                {hasUpdate && desktopUrl && (
-                  <button
-                    type="button"
-                    disabled={isDesktopDownloading}
-                    onClick={() => void handleDesktopDownloadAndInstall()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    {desktopStatus?.status === 'downloading'
-                      ? `Mengunduh (${desktopStatus.progress}%)...`
-                      : desktopStatus?.status === 'installing'
-                      ? 'Memasang Update...'
-                      : `Download & Pasang v${updateInfo?.latestVersion}`}
-                  </button>
-                )}
-              </>
-            ) : (
-              <>
-                {hasUpdate && onDismissWebVersion && !isCurrentlyDismissed && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onDismissWebVersion(targetVersion);
-                      onClose();
-                    }}
-                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
-                  >
-                    Abaikan Versi Ini
-                  </button>
-                )}
+              )}
+            </div>
+          </div>
 
+          {((isNativeAndroid && ((canDirectInstall && hasUpdate && apkUrl) || (!canDirectInstall && hasUpdate && apkUrl))) ||
+            (isDesktopApp && hasUpdate && desktopUrl) ||
+            (!isNativeAndroid && !isDesktopApp && hasUpdate && onApplyWebUpdate)) && (
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
+              <button
+                type="button"
+                disabled={desktopStatus?.status === 'installing'}
+                onClick={onClose}
+                className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                Nanti
+              </button>
+
+              {isNativeAndroid && canDirectInstall && hasUpdate && apkUrl && (
                 <button
                   type="button"
-                  onClick={onClose}
-                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                  disabled={isDownloading}
+                  onClick={handleDirectDownloadAndInstall}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
-                  {hasUpdate ? 'Nanti' : 'Tutup'}
+                  <Download className="w-3.5 h-3.5" />
+                  {isDownloading
+                    ? `Mengunduh (${nativeStatus?.progress || 0}%)...`
+                    : `Download & Pasang v${updateInfo?.latestVersion}`}
                 </button>
+              )}
 
-                {showGithubPagesLink && updateInfo?.githubPagesUrl && (
-                  <a
-                    href={updateInfo.githubPagesUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:border-indigo-400"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    Web GitHub Pages
-                  </a>
-                )}
+              {isNativeAndroid && !canDirectInstall && hasUpdate && apkUrl && (
+                <a
+                  href={apkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download APK v{updateInfo?.latestVersion}
+                </a>
+              )}
 
-                {updateInfo?.releaseUrl && !showGithubPagesLink && (
-                  <a
-                    href={updateInfo.releaseUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    Rilis GitHub
-                  </a>
-                )}
+              {isDesktopApp && hasUpdate && desktopUrl && (
+                <button
+                  type="button"
+                  disabled={isDesktopDownloading}
+                  onClick={() => void handleDesktopDownloadAndInstall()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {desktopStatus?.status === 'downloading'
+                    ? `Mengunduh (${desktopStatus.progress}%)...`
+                    : desktopStatus?.status === 'installing'
+                    ? 'Memasang Update...'
+                    : `Download & Pasang v${updateInfo?.latestVersion}`}
+                </button>
+              )}
 
-                {hasUpdate && onApplyWebUpdate && (
-                  <button
-                    type="button"
-                    disabled={applyingWebUpdate}
-                    onClick={handleConfirmWebUpdate}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${applyingWebUpdate ? 'animate-spin' : ''}`} />
-                    {applyingWebUpdate
-                      ? 'Memperbarui Web...'
-                      : webBuildReady
-                      ? `Perbarui Sekarang (v${targetVersion})`
-                      : 'Muat Ulang & Perbarui'}
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+              {!isNativeAndroid && !isDesktopApp && hasUpdate && onApplyWebUpdate && (
+                <button
+                  type="button"
+                  disabled={applyingWebUpdate}
+                  onClick={handleConfirmWebUpdate}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${applyingWebUpdate ? 'animate-spin' : ''}`} />
+                  {applyingWebUpdate
+                    ? 'Memperbarui Web...'
+                    : webBuildReady
+                    ? `Perbarui Sekarang (v${targetVersion})`
+                    : 'Muat Ulang & Perbarui'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

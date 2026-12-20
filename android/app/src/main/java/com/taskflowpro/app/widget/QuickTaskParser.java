@@ -19,7 +19,9 @@ public final class QuickTaskParser {
         public String category; // nullable when not matched
         public String subcategory = "";
         public String priority; // nullable when not specified
-        public String recurrence; // nullable when not specified ("daily","weekly","monthly","yearly")
+        public String recurrence; // nullable when not specified ("daily","weekly","monthly","yearly","custom")
+        public int customIntervalValue = 1;
+        public String customIntervalUnit = "days"; // "days"|"weeks"|"months"|"years"
         public boolean hasDeadline = false;
         public String dueDate;
         public String dueTime;
@@ -121,13 +123,125 @@ public final class QuickTaskParser {
         }
     }
 
-    private static Calendar nextWeekday(int targetCalendarDay) {
-        Calendar cal = Calendar.getInstance();
-        int current = cal.get(Calendar.DAY_OF_WEEK);
+    private static Calendar addDaysCal(Calendar base, int days) {
+        Calendar cal = (Calendar) base.clone();
+        cal.add(Calendar.DAY_OF_MONTH, days);
+        return cal;
+    }
+
+    private static Calendar addMonthsClampedCal(Calendar base, int monthsToAdd) {
+        int origDay = base.get(Calendar.DAY_OF_MONTH);
+        Calendar target = (Calendar) base.clone();
+        target.set(Calendar.DAY_OF_MONTH, 1);
+        target.add(Calendar.MONTH, monthsToAdd);
+        int maxDay = target.getActualMaximum(Calendar.DAY_OF_MONTH);
+        target.set(Calendar.DAY_OF_MONTH, Math.min(origDay, maxDay));
+        return target;
+    }
+
+    private static Calendar nextWeekday(int targetCalendarDay, Calendar base) {
+        int current = base.get(Calendar.DAY_OF_WEEK);
         int diff = (targetCalendarDay - current + 7) % 7;
         if (diff == 0) diff = 7;
-        cal.add(Calendar.DAY_OF_MONTH, diff);
-        return cal;
+        return addDaysCal(base, diff);
+    }
+
+    private static Calendar sameOrNextWeekday(int targetCalendarDay, Calendar base) {
+        int current = base.get(Calendar.DAY_OF_WEEK);
+        int diff = (targetCalendarDay - current + 7) % 7;
+        return addDaysCal(base, diff);
+    }
+
+    private static Calendar weekdayInNextWeek(int targetCalendarDay, Calendar base) {
+        int isoCurrentOffset = (base.get(Calendar.DAY_OF_WEEK) - Calendar.MONDAY + 7) % 7;
+        Calendar thisMonday = addDaysCal(base, -isoCurrentOffset);
+        Calendar nextMonday = addDaysCal(thisMonday, 7);
+        int isoTargetOffset = (targetCalendarDay - Calendar.MONDAY + 7) % 7;
+        return addDaysCal(nextMonday, isoTargetOffset);
+    }
+
+    private static Calendar endOfCurrentWeekSaturday(Calendar base) {
+        int diff = (Calendar.SATURDAY - base.get(Calendar.DAY_OF_WEEK) + 7) % 7;
+        return addDaysCal(base, diff);
+    }
+
+    private static Calendar startOfNextWeekMonday(Calendar base) {
+        int diff = (Calendar.MONDAY - base.get(Calendar.DAY_OF_WEEK) + 7) % 7;
+        if (diff == 0) diff = 7;
+        return addDaysCal(base, diff);
+    }
+
+    private static Calendar endOfMonthCal(Calendar base) {
+        Calendar target = (Calendar) base.clone();
+        target.set(Calendar.DAY_OF_MONTH, target.getActualMaximum(Calendar.DAY_OF_MONTH));
+        return target;
+    }
+
+    private static Calendar startOfNextMonthCal(Calendar base) {
+        Calendar target = (Calendar) base.clone();
+        target.set(Calendar.DAY_OF_MONTH, 1);
+        target.add(Calendar.MONTH, 1);
+        return target;
+    }
+
+    private static Calendar endOfYearCal(Calendar base) {
+        Calendar target = (Calendar) base.clone();
+        target.set(Calendar.MONTH, Calendar.DECEMBER);
+        target.set(Calendar.DAY_OF_MONTH, 31);
+        return target;
+    }
+
+    private static Calendar startOfNextYearCal(Calendar base) {
+        Calendar target = (Calendar) base.clone();
+        target.add(Calendar.YEAR, 1);
+        target.set(Calendar.MONTH, Calendar.JANUARY);
+        target.set(Calendar.DAY_OF_MONTH, 1);
+        return target;
+    }
+
+    private static Calendar nextDayOfMonthCal(int dayNum, Calendar base) {
+        int curDay = base.get(Calendar.DAY_OF_MONTH);
+        int offset = dayNum >= curDay ? 0 : 1;
+        Calendar target = (Calendar) base.clone();
+        target.set(Calendar.DAY_OF_MONTH, 1);
+        target.add(Calendar.MONTH, offset);
+        int maxDay = target.getActualMaximum(Calendar.DAY_OF_MONTH);
+        target.set(Calendar.DAY_OF_MONTH, Math.min(dayNum, maxDay));
+        return target;
+    }
+
+    private static void maskSpan(StringBuilder sb, int start, int end) {
+        for (int i = start; i < end && i < sb.length(); i++) {
+            sb.setCharAt(i, ' ');
+        }
+    }
+
+    private static int countLeadingSpaces(String s) {
+        int i = 0;
+        while (i < s.length() && Character.isWhitespace(s.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private static class MatchedDateCandidate {
+        final int pos;
+        final String dateStr;
+
+        MatchedDateCandidate(int pos, String dateStr) {
+            this.pos = pos;
+            this.dateStr = dateStr;
+        }
+    }
+
+    private static class MatchedTimeCandidate {
+        final int pos;
+        final String timeStr;
+
+        MatchedTimeCandidate(int pos, String timeStr) {
+            this.pos = pos;
+            this.timeStr = timeStr;
+        }
     }
 
     private static final String TOD_PATTERN = "pagi|siang|sore|petang|malam";
@@ -451,19 +565,88 @@ public final class QuickTaskParser {
             }
         }
 
-        // 3. Recurrence parsing
-        String[][] recDefs = {
-            { "(?:^|\\s)(?:setiap hari|tiap hari|harian|daily)(?=\\s|$)", "daily" },
-            { "(?:^|\\s)(?:setiap minggu|tiap minggu|mingguan|weekly)(?=\\s|$)", "weekly" },
-            { "(?:^|\\s)(?:setiap bulan|tiap bulan|bulanan|monthly)(?=\\s|$)", "monthly" },
-            { "(?:^|\\s)(?:setiap tahun|tiap tahun|tahunan|yearly)(?=\\s|$)", "yearly" },
-        };
-        for (String[] def : recDefs) {
-            Matcher rm = Pattern.compile(def[0], Pattern.CASE_INSENSITIVE).matcher(working);
-            if (rm.find()) {
-                out.recurrence = def[1];
-                working = working.substring(0, rm.start()) + " " + working.substring(rm.end());
-                break;
+        Calendar todayCal = Calendar.getInstance();
+        String todayStr = toDateStr(todayCal);
+        String recurrenceAnchorDate = null;
+
+        // 3. Recurrence parsing (most specific first)
+        // 3A. Custom interval: "setiap 5 hari", "tiap 2 minggu", "setiap 5 bulan", "tiap 2 tahun"
+        Matcher customRecM = Pattern.compile(
+            "(?:^|\\s)(?:setiap|tiap)\\s+(\\d{1,3})\\s*(hari|minggu|pekan|bulan|tahun)(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(working);
+        if (customRecM.find()) {
+            int nVal = 1;
+            try {
+                nVal = Math.max(1, Math.min(3650, Integer.parseInt(customRecM.group(1))));
+            } catch (Exception ignored) {}
+            String rawUnit = customRecM.group(2).toLowerCase(Locale.ROOT);
+            String mappedUnit = ("minggu".equals(rawUnit) || "pekan".equals(rawUnit)) ? "weeks"
+                : ("bulan".equals(rawUnit) ? "months"
+                : ("tahun".equals(rawUnit) ? "years" : "days"));
+            if (nVal == 1) {
+                out.recurrence = "weeks".equals(mappedUnit) ? "weekly"
+                    : ("months".equals(mappedUnit) ? "monthly"
+                    : ("years".equals(mappedUnit) ? "yearly" : "daily"));
+            } else {
+                out.recurrence = "custom";
+                out.customIntervalValue = nVal;
+                out.customIntervalUnit = mappedUnit;
+            }
+            recurrenceAnchorDate = todayStr;
+            working = working.substring(0, customRecM.start()) + " " + working.substring(customRecM.end());
+        }
+
+        // 3B. Weekday cycle: "setiap hari senin", "setiap hari minggu", "tiap jumat"
+        if (out.recurrence == null) {
+            Matcher wdRecM = Pattern.compile(
+                "(?:^|\\s)(?:setiap|tiap)\\s+(?:hari\\s+)?(" + WEEKDAY_PATTERN + ")(?=\\s|$)",
+                Pattern.CASE_INSENSITIVE
+            ).matcher(working);
+            if (wdRecM.find()) {
+                Integer wdIdx = WEEKDAY_MAP.get(wdRecM.group(1).toLowerCase(Locale.ROOT));
+                if (wdIdx != null) {
+                    out.recurrence = "weekly";
+                    recurrenceAnchorDate = toDateStr(sameOrNextWeekday(wdIdx, todayCal));
+                    working = working.substring(0, wdRecM.start()) + " " + working.substring(wdRecM.end());
+                }
+            }
+        }
+
+        // 3C. Monthly day-of-month cycle: "setiap tanggal 15", "tiap tgl 1"
+        if (out.recurrence == null) {
+            Matcher domRecM = Pattern.compile(
+                "(?:^|\\s)(?:setiap|tiap)\\s+(?:tanggal|tgl)\\s+(\\d{1,2})(?=\\s|$)",
+                Pattern.CASE_INSENSITIVE
+            ).matcher(working);
+            if (domRecM.find()) {
+                try {
+                    int dayNum = Integer.parseInt(domRecM.group(1));
+                    if (dayNum >= 1 && dayNum <= 31) {
+                        out.recurrence = "monthly";
+                        recurrenceAnchorDate = toDateStr(nextDayOfMonthCal(dayNum, todayCal));
+                        working = working.substring(0, domRecM.start()) + " " + working.substring(domRecM.end());
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+
+        // 3D. Standard single recurrence keywords
+        if (out.recurrence == null) {
+            String[][] recDefs = {
+                { "(?:^|\\s)(?:setiap hari|tiap hari|harian|daily)(?=\\s|$)", "daily" },
+                { "(?:^|\\s)(?:setiap minggu|tiap minggu|setiap pekan|tiap pekan|mingguan|weekly)(?=\\s|$)", "weekly" },
+                { "(?:^|\\s)(?:setiap bulan|tiap bulan|bulanan|monthly)(?=\\s|$)", "monthly" },
+                { "(?:^|\\s)(?:setiap tahun|tiap tahun|tahunan|yearly)(?=\\s|$)", "yearly" },
+            };
+            for (String[] def : recDefs) {
+                Matcher rm = Pattern.compile(def[0], Pattern.CASE_INSENSITIVE).matcher(working);
+                if (rm.find()) {
+                    out.recurrence = def[1];
+                    recurrenceAnchorDate = todayStr;
+                    working = working.substring(0, rm.start()) + " " + working.substring(rm.end());
+                    break;
+                }
             }
         }
 
@@ -482,7 +665,7 @@ public final class QuickTaskParser {
         }
 
         Matcher remM = Pattern.compile(
-            "(?:^|\\s)(ingatkan|ingatin|reminder|pengingat|remind)(?=\\s|$)",
+            "(?:^|\\s)(ingatkan|ingatin|reminder|pengingat|remind|notifikasi|notif)(?=\\s|$)",
             Pattern.CASE_INSENSITIVE
         ).matcher(working);
         if (remM.find()) {
@@ -499,261 +682,404 @@ public final class QuickTaskParser {
             working = working.substring(0, dlM.start()) + " " + working.substring(dlM.end());
         }
 
-        // 5. Date parsing
-        String parsedDate = null;
-        Calendar todayCal = Calendar.getInstance();
-        String todayStr = toDateStr(todayCal);
+        // 5. Date & relative-offset scanning (LAST WINS by character position, ALL matched tokens masked)
+        StringBuilder workSb = new StringBuilder(working);
+        List<MatchedDateCandidate> dateCandidates = new ArrayList<>();
+        List<MatchedTimeCandidate> timeCandidates = new ArrayList<>();
 
-        Matcher nextWeekM = Pattern.compile(
-            "(?:^|\\s)(minggu depan|pekan depan|next week)(?=\\s|$)",
+        // 5.1 "<weekday> minggu/pekan depan" -> weekday in NEXT calendar week (Mon-Sun)
+        Matcher nextCalWdM = Pattern.compile(
+            "(?:^|\\s)(?:hari\\s+)?(" + WEEKDAY_PATTERN + ")\\s+(?:minggu|pekan)\\s+depan(?=\\s|$)",
             Pattern.CASE_INSENSITIVE
-        ).matcher(working);
+        ).matcher(workSb.toString());
+        while (nextCalWdM.find()) {
+            Integer dayIdx = WEEKDAY_MAP.get(nextCalWdM.group(1).toLowerCase(Locale.ROOT));
+            if (dayIdx != null) {
+                int tokStart = nextCalWdM.start() + countLeadingSpaces(nextCalWdM.group(0));
+                maskSpan(workSb, tokStart, nextCalWdM.end());
+                dateCandidates.add(new MatchedDateCandidate(tokStart, toDateStr(weekdayInNextWeek(dayIdx, todayCal))));
+            }
+        }
+
+        // 5.2 "hari <weekday> (depan|ini|besok)" -> nearest weekday ("hari minggu depan" = +7d on Sunday)
+        Matcher hariWdModM = Pattern.compile(
+            "(?:^|\\s)hari\\s+(" + WEEKDAY_PATTERN + ")\\s+(depan|ini|besok)(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (hariWdModM.find()) {
+            Integer dayIdx = WEEKDAY_MAP.get(hariWdModM.group(1).toLowerCase(Locale.ROOT));
+            if (dayIdx != null) {
+                int tokStart = hariWdModM.start() + countLeadingSpaces(hariWdModM.group(0));
+                maskSpan(workSb, tokStart, hariWdModM.end());
+                dateCandidates.add(new MatchedDateCandidate(tokStart, toDateStr(nextWeekday(dayIdx, todayCal))));
+            }
+        }
+
+        // 5.3 Period shifts: "minggu/pekan depan", "bulan depan", "tahun depan"
+        Matcher periodShiftM = Pattern.compile(
+            "(?:^|\\s)(minggu depan|pekan depan|next week|bulan depan|next month|tahun depan|next year)(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (periodShiftM.find()) {
+            String kw = periodShiftM.group(1).toLowerCase(Locale.ROOT);
+            Calendar dt;
+            if ("bulan depan".equals(kw) || "next month".equals(kw)) {
+                dt = addMonthsClampedCal(todayCal, 1);
+            } else if ("tahun depan".equals(kw) || "next year".equals(kw)) {
+                dt = addMonthsClampedCal(todayCal, 12);
+            } else {
+                dt = addDaysCal(todayCal, 7);
+            }
+            int tokStart = periodShiftM.start() + countLeadingSpaces(periodShiftM.group(0));
+            maskSpan(workSb, tokStart, periodShiftM.end());
+            dateCandidates.add(new MatchedDateCandidate(tokStart, toDateStr(dt)));
+        }
+
+        // 5.4 "besok lusa" -> +2 days
+        Matcher besokLusaM = Pattern.compile(
+            "(?:^|\\s)(besok\\s+lusa)(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (besokLusaM.find()) {
+            int tokStart = besokLusaM.start() + countLeadingSpaces(besokLusaM.group(0));
+            maskSpan(workSb, tokStart, besokLusaM.end());
+            dateCandidates.add(new MatchedDateCandidate(tokStart, toDateStr(addDaysCal(todayCal, 2))));
+        }
+
+        // 5.5 Relative multi-unit future offsets: N minggu/pekan/bulan/tahun lagi, N jam/menit lagi, N hari lagi
+        Matcher nPeriodLagiM = Pattern.compile(
+            "(?:^|\\s)(\\d{1,3})\\s*(minggu|pekan|bulan|tahun)\\s*(?:lagi|ke\\s*depan|kedepan)(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (nPeriodLagiM.find()) {
+            try {
+                int n = Integer.parseInt(nPeriodLagiM.group(1));
+                if (n > 0) {
+                    String unit = nPeriodLagiM.group(2).toLowerCase(Locale.ROOT);
+                    Calendar dt = "bulan".equals(unit)
+                        ? addMonthsClampedCal(todayCal, n)
+                        : ("tahun".equals(unit)
+                            ? addMonthsClampedCal(todayCal, n * 12)
+                            : addDaysCal(todayCal, n * 7));
+                    int tokStart = nPeriodLagiM.start() + countLeadingSpaces(nPeriodLagiM.group(0));
+                    maskSpan(workSb, tokStart, nPeriodLagiM.end());
+                    dateCandidates.add(new MatchedDateCandidate(tokStart, toDateStr(dt)));
+                }
+            } catch (Exception ignored) {}
+        }
+
+        Matcher nTimeLagiM = Pattern.compile(
+            "(?:^|\\s)(\\d{1,3})\\s*(jam|menit|mnt)\\s*(?:lagi|ke\\s*depan|kedepan)(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (nTimeLagiM.find()) {
+            try {
+                int n = Integer.parseInt(nTimeLagiM.group(1));
+                if (n > 0) {
+                    String unit = nTimeLagiM.group(2).toLowerCase(Locale.ROOT);
+                    Calendar target = (Calendar) todayCal.clone();
+                    if ("jam".equals(unit)) target.add(Calendar.HOUR_OF_DAY, n);
+                    else target.add(Calendar.MINUTE, n);
+                    String timeStr = String.format(
+                        Locale.US,
+                        "%02d:%02d",
+                        target.get(Calendar.HOUR_OF_DAY),
+                        target.get(Calendar.MINUTE)
+                    );
+                    int tokStart = nTimeLagiM.start() + countLeadingSpaces(nTimeLagiM.group(0));
+                    maskSpan(workSb, tokStart, nTimeLagiM.end());
+                    dateCandidates.add(new MatchedDateCandidate(tokStart, toDateStr(target)));
+                    timeCandidates.add(new MatchedTimeCandidate(tokStart, timeStr));
+                }
+            } catch (Exception ignored) {}
+        }
+
+        Matcher nDaysM = Pattern.compile(
+            "(?:^|\\s)(\\d{1,3})\\s*hari(?:\\s+(?:lagi|ke\\s*depan|kedepan))?(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (nDaysM.find()) {
+            try {
+                int n = Integer.parseInt(nDaysM.group(1));
+                if (n > 0) {
+                    int tokStart = nDaysM.start() + countLeadingSpaces(nDaysM.group(0));
+                    maskSpan(workSb, tokStart, nDaysM.end());
+                    dateCandidates.add(new MatchedDateCandidate(tokStart, toDateStr(addDaysCal(todayCal, n))));
+                }
+            } catch (Exception ignored) {}
+        }
+
+        // 5.6 Weekday combos: "besok [hari] <weekday>", "<weekday> depan/ini/besok", "hari <weekday>"
         Matcher weekdayComboM = Pattern.compile(
             "(?:^|\\s)(?:(?:besok|tomorrow)\\s+(?:hari\\s+)?(" + WEEKDAY_PATTERN + ")|(" + WEEKDAY_PATTERN + ")\\s+(?:depan|ini|besok)|hari\\s+(" + WEEKDAY_PATTERN + "))(?=\\s|$)",
             Pattern.CASE_INSENSITIVE
-        ).matcher(working);
-        Matcher relM = Pattern.compile(
-            "(?:^|\\s)(hari ini|today|besok|tomorrow|lusa|akhir pekan|weekend)(?=\\s|$)",
-            Pattern.CASE_INSENSITIVE
-        ).matcher(working);
-
-        if (nextWeekM.find()) {
-            Calendar c = Calendar.getInstance();
-            c.add(Calendar.DAY_OF_MONTH, 7);
-            parsedDate = toDateStr(c);
-            working = working.substring(0, nextWeekM.start()) + " " + working.substring(nextWeekM.end());
-        } else if (weekdayComboM.find()) {
+        ).matcher(workSb.toString());
+        while (weekdayComboM.find()) {
             String dayName = weekdayComboM.group(1) != null
                 ? weekdayComboM.group(1)
                 : (weekdayComboM.group(2) != null ? weekdayComboM.group(2) : weekdayComboM.group(3));
             Integer calDay = dayName != null ? WEEKDAY_MAP.get(dayName.toLowerCase(Locale.ROOT)) : null;
             if (calDay != null) {
-                parsedDate = toDateStr(nextWeekday(calDay));
-                working = working.substring(0, weekdayComboM.start()) + " " + working.substring(weekdayComboM.end());
-            }
-        } else if (relM.find()) {
-            String kw = relM.group(1).toLowerCase(Locale.ROOT);
-            if ("hari ini".equals(kw) || "today".equals(kw)) {
-                parsedDate = todayStr;
-            } else if ("besok".equals(kw) || "tomorrow".equals(kw)) {
-                Calendar c = Calendar.getInstance();
-                c.add(Calendar.DAY_OF_MONTH, 1);
-                parsedDate = toDateStr(c);
-            } else if ("lusa".equals(kw)) {
-                Calendar c = Calendar.getInstance();
-                c.add(Calendar.DAY_OF_MONTH, 2);
-                parsedDate = toDateStr(c);
-            } else {
-                parsedDate = toDateStr(nextWeekday(Calendar.SATURDAY));
-            }
-            working = working.substring(0, relM.start()) + " " + working.substring(relM.end());
-        } else {
-            Matcher nDaysM = Pattern.compile(
-                "(?:^|\\s)(\\d{1,3})\\s*hari(?:\\s+lagi)?(?=\\s|$)",
-                Pattern.CASE_INSENSITIVE
-            ).matcher(working);
-            if (nDaysM.find()) {
-                int add = Integer.parseInt(nDaysM.group(1));
-                Calendar c = Calendar.getInstance();
-                c.add(Calendar.DAY_OF_MONTH, add);
-                parsedDate = toDateStr(c);
-                working = working.substring(0, nDaysM.start()) + " " + working.substring(nDaysM.end());
-            } else {
-                Matcher wdM = Pattern.compile(
-                    "(?:^|\\s)(" + WEEKDAY_PATTERN + ")(?=\\s|$)",
-                    Pattern.CASE_INSENSITIVE
-                ).matcher(working);
-                if (wdM.find()) {
-                    Integer calDay = WEEKDAY_MAP.get(wdM.group(1).toLowerCase(Locale.ROOT));
-                    if (calDay != null) {
-                        parsedDate = toDateStr(nextWeekday(calDay));
-                        working = working.substring(0, wdM.start()) + " " + working.substring(wdM.end());
-                    }
-                } else {
-                    Matcher isoM = Pattern.compile(
-                        "(?:^|\\s)(\\d{4})-(\\d{1,2})-(\\d{1,2})(?=\\s|$)"
-                    ).matcher(working);
-                    if (isoM.find()) {
-                        String valid = formatValidYmd(
-                            Integer.parseInt(isoM.group(1)),
-                            Integer.parseInt(isoM.group(2)),
-                            Integer.parseInt(isoM.group(3))
-                        );
-                        if (valid != null) {
-                            parsedDate = valid;
-                            working = working.substring(0, isoM.start()) + " " + working.substring(isoM.end());
-                        }
-                    }
-
-                    if (parsedDate == null) {
-                        Matcher dmM = Pattern.compile(
-                            "(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(\\d{1,2})\\s+(" + MONTH_NAME_PATTERN + ")(?:\\s*,?\\s*(\\d{2,4}))?(?=\\s|$)",
-                            Pattern.CASE_INSENSITIVE
-                        ).matcher(working);
-                        if (dmM.find()) {
-                            Integer mNum = MONTH_NAME_MAP.get(dmM.group(2).toLowerCase(Locale.ROOT));
-                            int yNum = dmM.group(3) != null ? Integer.parseInt(dmM.group(3)) : todayCal.get(Calendar.YEAR);
-                            String valid = mNum != null
-                                ? formatValidYmd(yNum, mNum, Integer.parseInt(dmM.group(1)))
-                                : null;
-                            if (valid != null) {
-                                parsedDate = valid;
-                                working = working.substring(0, dmM.start()) + " " + working.substring(dmM.end());
-                            }
-                        }
-                    }
-
-                    if (parsedDate == null) {
-                        Matcher mdM = Pattern.compile(
-                            "(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(" + MONTH_NAME_PATTERN + ")\\s+(\\d{1,2})(?:\\s*,?\\s*(\\d{2,4}))?(?=\\s|$)",
-                            Pattern.CASE_INSENSITIVE
-                        ).matcher(working);
-                        if (mdM.find()) {
-                            Integer mNum = MONTH_NAME_MAP.get(mdM.group(1).toLowerCase(Locale.ROOT));
-                            int yNum = mdM.group(3) != null ? Integer.parseInt(mdM.group(3)) : todayCal.get(Calendar.YEAR);
-                            String valid = mNum != null
-                                ? formatValidYmd(yNum, mNum, Integer.parseInt(mdM.group(2)))
-                                : null;
-                            if (valid != null) {
-                                parsedDate = valid;
-                                working = working.substring(0, mdM.start()) + " " + working.substring(mdM.end());
-                            }
-                        }
-                    }
-
-                    if (parsedDate == null) {
-                        Matcher dmyM = Pattern.compile(
-                            "(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?(?=\\s|$)",
-                            Pattern.CASE_INSENSITIVE
-                        ).matcher(working);
-                        if (dmyM.find()) {
-                            int yNum = dmyM.group(3) != null ? Integer.parseInt(dmyM.group(3)) : todayCal.get(Calendar.YEAR);
-                            String valid = formatValidYmd(
-                                yNum,
-                                Integer.parseInt(dmyM.group(2)),
-                                Integer.parseInt(dmyM.group(1))
-                            );
-                            if (valid != null) {
-                                parsedDate = valid;
-                                working = working.substring(0, dmyM.start()) + " " + working.substring(dmyM.end());
-                            }
-                        }
-                    }
-                }
+                int tokStart = weekdayComboM.start() + countLeadingSpaces(weekdayComboM.group(0));
+                maskSpan(workSb, tokStart, weekdayComboM.end());
+                dateCandidates.add(new MatchedDateCandidate(tokStart, toDateStr(nextWeekday(calDay, todayCal))));
             }
         }
 
-        // 6. Time parsing (supports HH:MM [tod], H <tod> [lebih/lewat/kurang M menit], H lebih/kurang M <tod>, setengah H <tod>, jam H, standalone tod)
-        String parsedTime = null;
+        // 5.7 Period boundaries & single relative keywords
+        Matcher relM = Pattern.compile(
+            "(?:^|\\s)(hari ini|today|besok|tomorrow|lusa|akhir minggu|akhir pekan|weekend|akhir bulan|akhir tahun|awal minggu|awal pekan|awal bulan|awal tahun)(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (relM.find()) {
+            String kw = relM.group(1).toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+            Calendar dt = todayCal;
+            if ("hari ini".equals(kw) || "today".equals(kw)) {
+                dt = todayCal;
+            } else if ("besok".equals(kw) || "tomorrow".equals(kw)) {
+                dt = addDaysCal(todayCal, 1);
+            } else if ("lusa".equals(kw)) {
+                dt = addDaysCal(todayCal, 2);
+            } else if ("akhir minggu".equals(kw) || "akhir pekan".equals(kw) || "weekend".equals(kw)) {
+                dt = endOfCurrentWeekSaturday(todayCal);
+            } else if ("akhir bulan".equals(kw)) {
+                dt = endOfMonthCal(todayCal);
+            } else if ("akhir tahun".equals(kw)) {
+                dt = endOfYearCal(todayCal);
+            } else if ("awal minggu".equals(kw) || "awal pekan".equals(kw)) {
+                dt = startOfNextWeekMonday(todayCal);
+            } else if ("awal bulan".equals(kw)) {
+                dt = startOfNextMonthCal(todayCal);
+            } else if ("awal tahun".equals(kw)) {
+                dt = startOfNextYearCal(todayCal);
+            }
+            int tokStart = relM.start() + countLeadingSpaces(relM.group(0));
+            maskSpan(workSb, tokStart, relM.end());
+            dateCandidates.add(new MatchedDateCandidate(tokStart, toDateStr(dt)));
+        }
+
+        // 5.8 Standalone weekday
+        Matcher wdM = Pattern.compile(
+            "(?:^|\\s)(" + WEEKDAY_PATTERN + ")(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (wdM.find()) {
+            Integer calDay = WEEKDAY_MAP.get(wdM.group(1).toLowerCase(Locale.ROOT));
+            if (calDay != null) {
+                int tokStart = wdM.start() + countLeadingSpaces(wdM.group(0));
+                maskSpan(workSb, tokStart, wdM.end());
+                dateCandidates.add(new MatchedDateCandidate(tokStart, toDateStr(nextWeekday(calDay, todayCal))));
+            }
+        }
+
+        // 5.9 ISO / named-month / numeric dates
+        Matcher isoM = Pattern.compile("(?:^|\\s)(\\d{4})-(\\d{1,2})-(\\d{1,2})(?=\\s|$)")
+            .matcher(workSb.toString());
+        while (isoM.find()) {
+            String valid = formatValidYmd(
+                Integer.parseInt(isoM.group(1)),
+                Integer.parseInt(isoM.group(2)),
+                Integer.parseInt(isoM.group(3))
+            );
+            if (valid != null) {
+                int tokStart = isoM.start() + countLeadingSpaces(isoM.group(0));
+                maskSpan(workSb, tokStart, isoM.end());
+                dateCandidates.add(new MatchedDateCandidate(tokStart, valid));
+            }
+        }
+
+        Matcher dmM = Pattern.compile(
+            "(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(\\d{1,2})\\s+(" + MONTH_NAME_PATTERN + ")(?:\\s*,?\\s*(\\d{2,4}))?(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (dmM.find()) {
+            Integer mNum = MONTH_NAME_MAP.get(dmM.group(2).toLowerCase(Locale.ROOT));
+            int yNum = dmM.group(3) != null ? Integer.parseInt(dmM.group(3)) : todayCal.get(Calendar.YEAR);
+            String valid = mNum != null ? formatValidYmd(yNum, mNum, Integer.parseInt(dmM.group(1))) : null;
+            if (valid != null) {
+                int tokStart = dmM.start() + countLeadingSpaces(dmM.group(0));
+                maskSpan(workSb, tokStart, dmM.end());
+                dateCandidates.add(new MatchedDateCandidate(tokStart, valid));
+            }
+        }
+
+        Matcher mdM = Pattern.compile(
+            "(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(" + MONTH_NAME_PATTERN + ")\\s+(\\d{1,2})(?:\\s*,?\\s*(\\d{2,4}))?(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (mdM.find()) {
+            Integer mNum = MONTH_NAME_MAP.get(mdM.group(1).toLowerCase(Locale.ROOT));
+            int yNum = mdM.group(3) != null ? Integer.parseInt(mdM.group(3)) : todayCal.get(Calendar.YEAR);
+            String valid = mNum != null ? formatValidYmd(yNum, mNum, Integer.parseInt(mdM.group(2))) : null;
+            if (valid != null) {
+                int tokStart = mdM.start() + countLeadingSpaces(mdM.group(0));
+                maskSpan(workSb, tokStart, mdM.end());
+                dateCandidates.add(new MatchedDateCandidate(tokStart, valid));
+            }
+        }
+
+        Matcher dmyM = Pattern.compile(
+            "(?:^|\\s)(?:tanggal\\s+|tgl\\s+)?(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (dmyM.find()) {
+            int yNum = dmyM.group(3) != null ? Integer.parseInt(dmyM.group(3)) : todayCal.get(Calendar.YEAR);
+            String valid = formatValidYmd(yNum, Integer.parseInt(dmyM.group(2)), Integer.parseInt(dmyM.group(1)));
+            if (valid != null) {
+                int tokStart = dmyM.start() + countLeadingSpaces(dmyM.group(0));
+                maskSpan(workSb, tokStart, dmyM.end());
+                dateCandidates.add(new MatchedDateCandidate(tokStart, valid));
+            }
+        }
+
+        Collections.sort(dateCandidates, new Comparator<MatchedDateCandidate>() {
+            @Override
+            public int compare(MatchedDateCandidate a, MatchedDateCandidate b) {
+                return Integer.compare(a.pos, b.pos);
+            }
+        });
+        String parsedDate = dateCandidates.isEmpty() ? null : dateCandidates.get(dateCandidates.size() - 1).dateStr;
+
+        // 6. Time parsing (LAST WINS by character position, ALL matched tokens masked)
         Matcher timeM = Pattern.compile(
             "(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])[:.]([0-5]\\d)(?:\\s+(" + TOD_PATTERN + "))?(?=\\s|$)",
             Pattern.CASE_INSENSITIVE
-        ).matcher(working);
-        if (timeM.find()) {
-            parsedTime = formatTimeWithModifier(
+        ).matcher(workSb.toString());
+        while (timeM.find()) {
+            String t = formatTimeWithModifier(
                 Integer.parseInt(timeM.group(1)),
                 timeM.group(3),
                 null,
                 Integer.parseInt(timeM.group(2))
             );
-            working = working.substring(0, timeM.start()) + " " + working.substring(timeM.end());
-        } else {
-            Matcher halfM = Pattern.compile(
-                "(?:^|\\s)(?:(?:jam|pukul)\\s+)?setengah\\s+(1[0-2]|[1-9])(?:\\s+(" + TOD_PATTERN + "))?(?=\\s|$)",
-                Pattern.CASE_INSENSITIVE
-            ).matcher(working);
-            if (halfM.find()) {
-                int targetH = Integer.parseInt(halfM.group(1));
-                int baseH = (targetH == 1) ? 12 : (targetH - 1);
-                parsedTime = formatTimeWithModifier(baseH, halfM.group(2), null, 30);
-                working = working.substring(0, halfM.start()) + " " + working.substring(halfM.end());
-            } else {
-                Matcher hTodM = Pattern.compile(
-                    "(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])\\s+(" + TOD_PATTERN + ")(?:\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?)?(?=\\s|$)",
-                    Pattern.CASE_INSENSITIVE
-                ).matcher(working);
-                if (hTodM.find()) {
-                    int off = hTodM.group(4) != null ? Integer.parseInt(hTodM.group(4)) : 0;
-                    parsedTime = formatTimeWithModifier(
-                        Integer.parseInt(hTodM.group(1)),
-                        hTodM.group(2),
-                        hTodM.group(3),
-                        off
-                    );
-                    working = working.substring(0, hTodM.start()) + " " + working.substring(hTodM.end());
-                } else {
-                    Matcher hOffsetTodM = Pattern.compile(
-                        "(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?\\s+(" + TOD_PATTERN + ")(?=\\s|$)",
-                        Pattern.CASE_INSENSITIVE
-                    ).matcher(working);
-                    if (hOffsetTodM.find()) {
-                        parsedTime = formatTimeWithModifier(
-                            Integer.parseInt(hOffsetTodM.group(1)),
-                            hOffsetTodM.group(4),
-                            hOffsetTodM.group(2),
-                            Integer.parseInt(hOffsetTodM.group(3))
-                        );
-                        working = working.substring(0, hOffsetTodM.start()) + " " + working.substring(hOffsetTodM.end());
-                    } else {
-                        Matcher jamOffsetM = Pattern.compile(
-                            "(?:^|\\s)(?:jam|pukul)\\s+([01]?\\d|2[0-3])\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?(?=\\s|$)",
-                            Pattern.CASE_INSENSITIVE
-                        ).matcher(working);
-                        if (jamOffsetM.find()) {
-                            parsedTime = formatTimeWithModifier(
-                                Integer.parseInt(jamOffsetM.group(1)),
-                                null,
-                                jamOffsetM.group(2),
-                                Integer.parseInt(jamOffsetM.group(3))
-                            );
-                            working = working.substring(0, jamOffsetM.start()) + " " + working.substring(jamOffsetM.end());
-                        } else {
-                            Matcher jamM = Pattern.compile(
-                                "(?:^|\\s)(?:jam|pukul)\\s+([01]?\\d|2[0-3])(?=\\s|$)",
-                                Pattern.CASE_INSENSITIVE
-                            ).matcher(working);
-                            if (jamM.find()) {
-                                int hh = Integer.parseInt(jamM.group(1));
-                                parsedTime = String.format(Locale.US, "%02d:00", hh);
-                                working = working.substring(0, jamM.start()) + " " + working.substring(jamM.end());
-                            } else {
-                                Matcher todM = Pattern.compile(
-                                    "(?:^|\\s)(" + TOD_PATTERN + ")(?=\\s|$)",
-                                    Pattern.CASE_INSENSITIVE
-                                ).matcher(working);
-                                if (todM.find()) {
-                                    String tod = todM.group(1).toLowerCase(Locale.ROOT);
-                                    if ("pagi".equals(tod)) parsedTime = "08:00";
-                                    else if ("siang".equals(tod)) parsedTime = "12:00";
-                                    else if ("sore".equals(tod) || "petang".equals(tod)) parsedTime = "16:00";
-                                    else parsedTime = "19:30";
-                                    working = working.substring(0, todM.start()) + " " + working.substring(todM.end());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            int tokStart = timeM.start() + countLeadingSpaces(timeM.group(0));
+            maskSpan(workSb, tokStart, timeM.end());
+            timeCandidates.add(new MatchedTimeCandidate(tokStart, t));
         }
 
+        Matcher halfM = Pattern.compile(
+            "(?:^|\\s)(?:(?:jam|pukul)\\s+)?setengah\\s+(1[0-2]|[1-9])(?:\\s+(" + TOD_PATTERN + "))?(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (halfM.find()) {
+            int targetH = Integer.parseInt(halfM.group(1));
+            int baseH = (targetH == 1) ? 12 : (targetH - 1);
+            String t = formatTimeWithModifier(baseH, halfM.group(2), null, 30);
+            int tokStart = halfM.start() + countLeadingSpaces(halfM.group(0));
+            maskSpan(workSb, tokStart, halfM.end());
+            timeCandidates.add(new MatchedTimeCandidate(tokStart, t));
+        }
+
+        Matcher hTodM = Pattern.compile(
+            "(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])\\s+(" + TOD_PATTERN + ")(?:\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?)?(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (hTodM.find()) {
+            int off = hTodM.group(4) != null ? Integer.parseInt(hTodM.group(4)) : 0;
+            String t = formatTimeWithModifier(
+                Integer.parseInt(hTodM.group(1)),
+                hTodM.group(2),
+                hTodM.group(3),
+                off
+            );
+            int tokStart = hTodM.start() + countLeadingSpaces(hTodM.group(0));
+            maskSpan(workSb, tokStart, hTodM.end());
+            timeCandidates.add(new MatchedTimeCandidate(tokStart, t));
+        }
+
+        Matcher hOffsetTodM = Pattern.compile(
+            "(?:^|\\s)(?:(?:jam|pukul)\\s+)?([01]?\\d|2[0-3])\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?\\s+(" + TOD_PATTERN + ")(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (hOffsetTodM.find()) {
+            String t = formatTimeWithModifier(
+                Integer.parseInt(hOffsetTodM.group(1)),
+                hOffsetTodM.group(4),
+                hOffsetTodM.group(2),
+                Integer.parseInt(hOffsetTodM.group(3))
+            );
+            int tokStart = hOffsetTodM.start() + countLeadingSpaces(hOffsetTodM.group(0));
+            maskSpan(workSb, tokStart, hOffsetTodM.end());
+            timeCandidates.add(new MatchedTimeCandidate(tokStart, t));
+        }
+
+        Matcher jamOffsetM = Pattern.compile(
+            "(?:^|\\s)(?:jam|pukul)\\s+([01]?\\d|2[0-3])\\s+(lebih|lewat|kurang)\\s+([0-5]?\\d)(?:\\s*(?:menit|mnt))?(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (jamOffsetM.find()) {
+            String t = formatTimeWithModifier(
+                Integer.parseInt(jamOffsetM.group(1)),
+                null,
+                jamOffsetM.group(2),
+                Integer.parseInt(jamOffsetM.group(3))
+            );
+            int tokStart = jamOffsetM.start() + countLeadingSpaces(jamOffsetM.group(0));
+            maskSpan(workSb, tokStart, jamOffsetM.end());
+            timeCandidates.add(new MatchedTimeCandidate(tokStart, t));
+        }
+
+        Matcher jamM = Pattern.compile(
+            "(?:^|\\s)(?:jam|pukul)\\s+([01]?\\d|2[0-3])(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (jamM.find()) {
+            int hh = Integer.parseInt(jamM.group(1));
+            String t = String.format(Locale.US, "%02d:00", hh);
+            int tokStart = jamM.start() + countLeadingSpaces(jamM.group(0));
+            maskSpan(workSb, tokStart, jamM.end());
+            timeCandidates.add(new MatchedTimeCandidate(tokStart, t));
+        }
+
+        Matcher todM = Pattern.compile(
+            "(?:^|\\s)(" + TOD_PATTERN + ")(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(workSb.toString());
+        while (todM.find()) {
+            String tod = todM.group(1).toLowerCase(Locale.ROOT);
+            String t = "pagi".equals(tod) ? "08:00"
+                : ("siang".equals(tod) ? "12:00"
+                : (("sore".equals(tod) || "petang".equals(tod)) ? "16:00" : "19:30"));
+            int tokStart = todM.start() + countLeadingSpaces(todM.group(0));
+            maskSpan(workSb, tokStart, todM.end());
+            timeCandidates.add(new MatchedTimeCandidate(tokStart, t));
+        }
+
+        working = workSb.toString();
+
+        Collections.sort(timeCandidates, new Comparator<MatchedTimeCandidate>() {
+            @Override
+            public int compare(MatchedTimeCandidate a, MatchedTimeCandidate b) {
+                return Integer.compare(a.pos, b.pos);
+            }
+        });
+        String parsedTime = timeCandidates.isEmpty() ? null : timeCandidates.get(timeCandidates.size() - 1).timeStr;
+
         // 7. Resolve schedule using configurable default date/time
+        // Date, time, OR recurrence defaults to Deadline unless reminder keyword is present.
         String[] defDateTime = snapshot != null
             ? snapshot.resolveDefaultDateTime()
             : new String[]{ todayStr, "09:00" };
         String defDate = defDateTime[0];
         String defTime = defDateTime[1];
+        String fallbackDate = parsedDate != null
+            ? parsedDate
+            : (recurrenceAnchorDate != null
+                ? recurrenceAnchorDate
+                : ((parsedTime != null || out.recurrence != null) ? todayStr : defDate));
+        String resolvedTime = parsedTime != null ? parsedTime : defTime;
 
         if (explicitNoDeadline) {
             out.explicitSchedule = "none";
         } else if (explicitReminder && !explicitDeadlineWord) {
             out.hasReminder = true;
-            out.reminderDate = parsedDate != null ? parsedDate : (parsedTime != null ? todayStr : defDate);
-            out.reminderTime = parsedTime != null ? parsedTime : defTime;
+            out.reminderDate = fallbackDate;
+            out.reminderTime = resolvedTime;
             out.explicitSchedule = "reminder";
-        } else if (explicitDeadlineWord || parsedDate != null || parsedTime != null) {
+        } else if (explicitDeadlineWord || parsedDate != null || parsedTime != null || out.recurrence != null) {
             out.hasDeadline = true;
-            out.dueDate = parsedDate != null ? parsedDate : (parsedTime != null ? todayStr : defDate);
-            out.dueTime = parsedTime != null ? parsedTime : defTime;
+            out.dueDate = fallbackDate;
+            out.dueTime = resolvedTime;
             out.explicitSchedule = "deadline";
         }
 
@@ -801,10 +1127,22 @@ public final class QuickTaskParser {
     }
 
     public static String getRecurrenceLabel(String rec) {
+        return getRecurrenceLabel(rec, 1, "days");
+    }
+
+    public static String getRecurrenceLabel(String rec, int customVal, String customUnit) {
         if ("daily".equals(rec)) return "Harian";
         if ("weekly".equals(rec)) return "Mingguan";
         if ("monthly".equals(rec)) return "Bulanan";
         if ("yearly".equals(rec)) return "Tahunan";
+        if ("custom".equals(rec)) {
+            int n = Math.max(1, customVal);
+            String u = "Hari";
+            if ("weeks".equals(customUnit)) u = "Minggu";
+            else if ("months".equals(customUnit)) u = "Bulan";
+            else if ("years".equals(customUnit)) u = "Tahun";
+            return "Tiap " + n + " " + u;
+        }
         return "";
     }
 

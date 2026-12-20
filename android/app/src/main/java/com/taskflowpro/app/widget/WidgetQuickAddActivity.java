@@ -77,6 +77,8 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         String subcategory;
         String priority;
         String recurrence;
+        int customIntervalValue = 1;
+        String customIntervalUnit = "days";
         boolean hasDeadline;
         String dueDate;
         String dueTime;
@@ -143,6 +145,10 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         out.recurrence = (hasSchedule && parsed.recurrence != null && !parsed.recurrence.isEmpty())
             ? parsed.recurrence
             : "none";
+        out.customIntervalValue = "custom".equals(out.recurrence) ? Math.max(1, parsed.customIntervalValue) : 1;
+        out.customIntervalUnit = "custom".equals(out.recurrence) && parsed.customIntervalUnit != null
+            ? parsed.customIntervalUnit
+            : "days";
         out.hasDeadline = hasDl;
         out.dueDate = hasDl ? selectedDate : null;
         out.dueTime = hasDl ? safeTime : null;
@@ -226,7 +232,11 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         appendColored(ssb, " · ", mutedColor, false);
         appendColored(ssb, QuickTaskParser.getPriorityLabel(resolved.priority), prioColor, true);
 
-        String recLabel = QuickTaskParser.getRecurrenceLabel(resolved.recurrence);
+        String recLabel = QuickTaskParser.getRecurrenceLabel(
+            resolved.recurrence,
+            resolved.customIntervalValue,
+            resolved.customIntervalUnit
+        );
         if (!recLabel.isEmpty()) {
             appendColored(ssb, " · " + recLabel, recColor, true);
         }
@@ -514,6 +524,8 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
                 pendingObj.put("reminderDate", resolved.hasReminder ? resolved.reminderDate : JSONObject.NULL);
                 pendingObj.put("reminderTime", resolved.hasReminder ? resolved.reminderTime : JSONObject.NULL);
                 pendingObj.put("recurrence", resolved.recurrence != null ? resolved.recurrence : "none");
+                pendingObj.put("customIntervalValue", resolved.customIntervalValue);
+                pendingObj.put("customIntervalUnit", resolved.customIntervalUnit);
                 pendingObj.put("tags", new JSONArray(resolved.tags));
                 pendingObj.put("rawText", rawInput);
                 pendingObj.put("createdAt", nowIso);

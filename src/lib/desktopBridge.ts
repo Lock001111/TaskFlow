@@ -188,6 +188,25 @@ export async function getDesktopUpdateStatus(): Promise<DesktopUpdateStatus | nu
   }
 }
 
+export async function checkDesktopGithubRelease(
+  repo: string
+): Promise<{ ok: true; data: unknown } | { ok: false; unavailable?: boolean; error: string }> {
+  const invoke = getTauriInvoke();
+  if (!invoke) {
+    return { ok: false, unavailable: true, error: 'Bridge desktop tidak tersedia.' };
+  }
+  try {
+    const rawJson = await invoke<string>('check_github_release', { repo: repo.trim() });
+    const parsed: unknown = JSON.parse(rawJson);
+    return { ok: true, data: parsed };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err || 'Gagal mengecek GitHub Release.'),
+    };
+  }
+}
+
 export async function downloadAndInstallDesktopUpdate(
   url: string,
   version: string

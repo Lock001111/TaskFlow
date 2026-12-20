@@ -155,6 +155,92 @@ fn is_allowed_update_url(raw: &str) -> bool {
         || h.ends_with(".githubusercontent.com")
 }
 
+fn is_valid_github_repo_slug(repo: &str) -> bool {
+    let mut parts = repo.split('/');
+    let Some(owner) = parts.next() else {
+        return false;
+    };
+    let Some(name) = parts.next() else {
+        return false;
+    };
+    if parts.next().is_some() || owner.is_empty() || name.is_empty() {
+        return false;
+    }
+    let valid_part = |p: &str| {
+        p.len() <= 100
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+    };
+    valid_part(owner) && valid_part(name)
+}
+
+#[tauri::command]
+fn check_github_release(repo: String) -> Result<String, String> {
+    let clean_repo = repo.trim().trim_end_matches(".git").to_string();
+    if !is_valid_github_repo_slug(&clean_repo) {
+        return Err("Format repository GitHub tidak valid (gunakan owner/repo).".to_string());
+    }
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(12))
+        .timeout_read(Duration::from_secs(12))
+        .redirects(5)
+        .build();
+
+    let latest_url = format!("https://api.github.com/repos/{clean_repo}/releases/latest");
+    match agent
+        .get(&latest_url)
+        .set("Accept", "application/vnd.github+json")
+        .set("User-Agent", "TaskFlowPro-Desktop-Updater/1.0")
+        .call()
+    {
+        Ok(resp) => resp
+            .into_string()
+            .map_err(|e| format!("Gagal membaca respons rilis GitHub: {e}")),
+        Err(ureq::Error::Status(404, _)) => {
+            let list_url = format!("https://api.github.com/repos/{clean_repo}/releases?per_page=5");
+            match agent
+                .get(&list_url)
+                .set("Accept", "application/vnd.github+json")
+                .set("User-Agent", "TaskFlowPro-Desktop-Updater/1.0")
+                .call()
+            {
+                Ok(list_resp) => {
+                    let body = list_resp
+                        .into_string()
+                        .map_err(|e| format!("Gagal membaca daftar rilis GitHub: {e}"))?;
+                    let releases: Vec<serde_json::Value> = serde_json::from_str(&body)
+                        .map_err(|e| format!("Format JSON rilis GitHub tidak valid: {e}"))?;
+                    let first_published = releases
+                        .into_iter()
+                        .find(|item| !item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false))
+                        .ok_or_else(|| {
+                            format!("Belum ada release yang dipublikasikan di \"{clean_repo}\".")
+                        })?;
+                    serde_json::to_string(&first_published)
+                        .map_err(|e| format!("Gagal memproses data rilis: {e}"))
+                }
+                Err(ureq::Error::Status(code, _)) => Err(format!(
+                    "Release belum ditemukan di repository \"{clean_repo}\" (HTTP {code})."
+                )),
+                Err(ureq::Error::Transport(t)) => Err(format!(
+                    "Gagal terhubung ke server GitHub ({t}). Periksa koneksi internet Anda."
+                )),
+            }
+        }
+        Err(ureq::Error::Status(403, _)) | Err(ureq::Error::Status(429, _)) => Err(
+            "Batas permintaan API GitHub tercapai sementara. Coba lagi beberapa menit lagi."
+                .to_string(),
+        ),
+        Err(ureq::Error::Status(code, _)) => {
+            Err(format!("Gagal mengecek GitHub Release (HTTP {code})."))
+        }
+        Err(ureq::Error::Transport(t)) => Err(format!(
+            "Gagal terhubung ke server GitHub ({t}). Periksa koneksi internet Anda."
+        )),
+    }
+}
+
 fn sanitize_version_for_filename(raw: &str) -> String {
     let cleaned: String = raw
         .trim()
@@ -620,6 +706,7 @@ pub fn run() {
             hide_quick_add_window,
             submit_quick_add_task,
             get_desktop_update_status,
+            check_github_release,
             download_and_install_desktop_update,
             send_desktop_notification,
             open_external_url,

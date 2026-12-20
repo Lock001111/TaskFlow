@@ -257,27 +257,39 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow update: if isValidId(userId) && isOwner(userId) &&
         isValidUserWorkspace(incoming(), userId) &&
-        incoming().ownerId == existing().ownerId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
-            'quickAddDefaultTimeMode', 'quickAddDefaultTimeFixed', 'quickAddDefaultTimeOffsetMinutes',
-            'tasksCollapseQuickAdd', 'tasksCollapseControls', 'tasksCollapseFilters', 'tasksCollapsePeriod', 'tasksCollapseQuickPresets',
-            'fcmEnabled', 'fcmVapidKey',
-            'categories', 'managedTags', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
-            'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
-            'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
-            'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
-            'floatingBarShowLabels', 'quickCategoryFilters',
-            'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
-            'autoCheckApkUpdate', 'githubUpdateRepo',
-            'pinnedHeaders', 'updatedAt'
-          ]) ||
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'syncedNotifications', 'notificationsClearedAt', 'syncedSentNotifKeys', 'activeSnoozes', 'updatedAt'
-          ])
-        );
+        (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).addedKeys().hasOnly([
+          'ownerId', 'createdAt',
+          'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
+          'quickAddDefaultTimeMode', 'quickAddDefaultTimeFixed', 'quickAddDefaultTimeOffsetMinutes',
+          'tasksCollapseQuickAdd', 'tasksCollapseControls', 'tasksCollapseFilters', 'tasksCollapsePeriod', 'tasksCollapseQuickPresets',
+          'fcmEnabled', 'fcmVapidKey',
+          'categories', 'managedTags', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
+          'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
+          'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
+          'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
+          'floatingBarShowLabels', 'quickCategoryFilters',
+          'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
+          'autoCheckApkUpdate', 'githubUpdateRepo',
+          'pinnedHeaders', 'syncedNotifications', 'notificationsClearedAt', 'syncedSentNotifKeys', 'activeSnoozes', 'updatedAt'
+        ]) &&
+        incoming().diff(existing()).changedKeys().hasOnly([
+          'ownerId', 'createdAt',
+          'theme', 'soundEnabled', 'pushEnabled', 'deadlineSnoozeMinutes', 'reminderSnoozeMinutes',
+          'quickAddDefaultTimeMode', 'quickAddDefaultTimeFixed', 'quickAddDefaultTimeOffsetMinutes',
+          'tasksCollapseQuickAdd', 'tasksCollapseControls', 'tasksCollapseFilters', 'tasksCollapsePeriod', 'tasksCollapseQuickPresets',
+          'fcmEnabled', 'fcmVapidKey',
+          'categories', 'managedTags', 'notificationTemplates', 'taskTemplates', 'quickAddPresets',
+          'selectedCalendarIds', 'targetCalendarId', 'categoryCalendarMap', 'twoWayCalendarSync',
+          'autoArchiveDays', 'defaultTaskDensity', 'defaultTaskViewMode',
+          'floatingBarEnabled', 'floatingBarActions', 'floatingBarQuickFilterIds',
+          'floatingBarShowLabels', 'quickCategoryFilters',
+          'autoSnapshotEnabled', 'autoSnapshotIntervalMinutes',
+          'autoCheckApkUpdate', 'githubUpdateRepo',
+          'pinnedHeaders', 'syncedNotifications', 'notificationsClearedAt', 'syncedSentNotifKeys', 'activeSnoozes', 'updatedAt'
+        ]);
       allow delete: if false;
 
       match /tasks/{taskId} {

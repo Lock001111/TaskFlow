@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -458,6 +459,128 @@ function buildWorkspaceSettingsFields(settings: WorkspaceSettings): Record<strin
   };
 }
 
+const ALLOWED_WORKSPACE_DOC_KEYS = new Set<string>([
+  'ownerId',
+  'theme',
+  'soundEnabled',
+  'pushEnabled',
+  'deadlineSnoozeMinutes',
+  'reminderSnoozeMinutes',
+  'quickAddDefaultTimeMode',
+  'quickAddDefaultTimeFixed',
+  'quickAddDefaultTimeOffsetMinutes',
+  'tasksCollapseQuickAdd',
+  'tasksCollapseControls',
+  'tasksCollapseFilters',
+  'tasksCollapsePeriod',
+  'tasksCollapseQuickPresets',
+  'fcmEnabled',
+  'fcmVapidKey',
+  'categories',
+  'managedTags',
+  'notificationTemplates',
+  'taskTemplates',
+  'quickAddPresets',
+  'selectedCalendarIds',
+  'targetCalendarId',
+  'categoryCalendarMap',
+  'twoWayCalendarSync',
+  'autoArchiveDays',
+  'defaultTaskDensity',
+  'defaultTaskViewMode',
+  'floatingBarEnabled',
+  'floatingBarActions',
+  'floatingBarQuickFilterIds',
+  'floatingBarShowLabels',
+  'quickCategoryFilters',
+  'autoSnapshotEnabled',
+  'autoSnapshotIntervalMinutes',
+  'autoCheckApkUpdate',
+  'githubUpdateRepo',
+  'notificationsClearedAt',
+  'syncedNotifications',
+  'syncedSentNotifKeys',
+  'activeSnoozes',
+  'pinnedHeaders',
+  'createdAt',
+  'updatedAt',
+]);
+
+function extractFirestoreErrorCode(err: unknown): { code: string; msg: string } {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return { code: code.toLowerCase(), msg: msg.toLowerCase() };
+}
+
+function isRetryableDocError(err: unknown): boolean {
+  const { code, msg } = extractFirestoreErrorCode(err);
+  return (
+    code === 'not-found' ||
+    code === 'permission-denied' ||
+    msg.includes('no document to update') ||
+    msg.includes('missing or insufficient permissions') ||
+    msg.includes('permission')
+  );
+}
+
+function needsWorkspaceSchemaRepair(d: Record<string, unknown>, userId: string): boolean {
+  if (d.ownerId !== userId) return true;
+  if (!(d.createdAt instanceof Timestamp)) return true;
+  if (!(d.updatedAt instanceof Timestamp)) return true;
+  if (d.theme !== 'light' && d.theme !== 'dark') return true;
+  if (typeof d.soundEnabled !== 'boolean') return true;
+  if (!Array.isArray(d.categories)) return true;
+  if (!Array.isArray(d.notificationTemplates)) return true;
+  for (const key of Object.keys(d)) {
+    if (!ALLOWED_WORKSPACE_DOC_KEYS.has(key)) return true;
+  }
+  return false;
+}
+
+async function repairOrCreateWorkspaceDoc(
+  userId: string,
+  settings: WorkspaceSettings,
+  notifOverrides?: Record<string, unknown>
+): Promise<void> {
+  const ref = doc(db, 'users', userId);
+  const snap = await getDocPreferServer(ref);
+  if (!snap.exists()) {
+    await setDoc(ref, {
+      ownerId: userId,
+      ...buildWorkspaceSettingsFields(settings),
+      ...(notifOverrides || {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return;
+  }
+
+  const existingData = snap.data() as Record<string, unknown>;
+  const existingCreatedAt =
+    existingData.createdAt instanceof Timestamp ? existingData.createdAt : serverTimestamp();
+  const baseFields = buildWorkspaceSettingsFields(settings);
+  const updatePayload: Record<string, unknown> = {
+    ...baseFields,
+    ...(notifOverrides || {}),
+    updatedAt: serverTimestamp(),
+  };
+  if (existingData.ownerId !== userId) {
+    updatePayload.ownerId = userId;
+  }
+  if (!(existingData.createdAt instanceof Timestamp)) {
+    updatePayload.createdAt = existingCreatedAt;
+  }
+  for (const existingKey of Object.keys(existingData)) {
+    if (!ALLOWED_WORKSPACE_DOC_KEYS.has(existingKey)) {
+      updatePayload[existingKey] = deleteField();
+    }
+  }
+  await updateDoc(ref, updatePayload);
+}
+
 export async function ensureWorkspaceDoc(
   userId: string,
   settings: WorkspaceSettings
@@ -474,6 +597,8 @@ export async function ensureWorkspaceDoc(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+    } else if (needsWorkspaceSchemaRepair(snap.data() as Record<string, unknown>, userId)) {
+      await repairOrCreateWorkspaceDoc(userId, settings);
     }
     ensuredWorkspaceUids.add(userId);
   } catch (err) {
@@ -488,29 +613,40 @@ export async function syncWorkspaceSettingsToCloud(
 ): Promise<void> {
   const path = `users/${userId}`;
   const ref = doc(db, 'users', userId);
-  try {
-    const fullFields = buildWorkspaceSettingsFields(settings);
-    let updatePayload: Record<string, unknown>;
-    if (changedKeys && changedKeys.length > 0) {
-      updatePayload = {};
-      for (const k of changedKeys) {
-        const keyStr = String(k);
-        if (Object.prototype.hasOwnProperty.call(fullFields, keyStr)) {
-          updatePayload[keyStr] = fullFields[keyStr];
-        }
+  const fullFields = buildWorkspaceSettingsFields(settings);
+  let updatePayload: Record<string, unknown>;
+  if (changedKeys && changedKeys.length > 0) {
+    updatePayload = {};
+    for (const k of changedKeys) {
+      const keyStr = String(k);
+      if (Object.prototype.hasOwnProperty.call(fullFields, keyStr)) {
+        updatePayload[keyStr] = fullFields[keyStr];
       }
-      if (Object.keys(updatePayload).length === 0) {
-        return;
-      }
-    } else {
-      updatePayload = fullFields;
     }
+    if (Object.keys(updatePayload).length === 0) {
+      return;
+    }
+  } else {
+    updatePayload = fullFields;
+  }
+
+  try {
     await ensureWorkspaceDoc(userId, settings);
     await updateDoc(ref, {
       ...updatePayload,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
+    if (isRetryableDocError(err)) {
+      try {
+        ensuredWorkspaceUids.delete(userId);
+        await repairOrCreateWorkspaceDoc(userId, settings);
+        ensuredWorkspaceUids.add(userId);
+        return;
+      } catch (retryErr) {
+        handleFirestoreError(retryErr, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -525,29 +661,27 @@ export async function syncNotificationsToCloud(
 ): Promise<void> {
   const path = `users/${userId}`;
   const ref = doc(db, 'users', userId);
-  const payload = {
+  const notifFields: Record<string, unknown> = {
     syncedNotifications: sanitizeInAppNotificationsForCloud(notifications),
     notificationsClearedAt: clearedAt ? clearedAt.slice(0, 40) : null,
     syncedSentNotifKeys: sanitizeSentNotifKeysForCloud(sentNotifications),
     ...(activeSnoozes !== undefined
       ? { activeSnoozes: sanitizeActiveSnoozesForCloud(activeSnoozes) }
       : {}),
+  };
+  const payload = {
+    ...notifFields,
     updatedAt: serverTimestamp(),
   };
   try {
     await ensureWorkspaceDoc(userId, settings);
     await updateDoc(ref, payload);
   } catch (err) {
-    const code =
-      typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code?: unknown }).code || '')
-        : '';
-    const msg = err instanceof Error ? err.message : String(err || '');
-    if (code === 'not-found' || msg.toLowerCase().includes('no document to update')) {
+    if (isRetryableDocError(err)) {
       try {
         ensuredWorkspaceUids.delete(userId);
-        await ensureWorkspaceDoc(userId, settings);
-        await updateDoc(ref, payload);
+        await repairOrCreateWorkspaceDoc(userId, settings, notifFields);
+        ensuredWorkspaceUids.add(userId);
         return;
       } catch (retryErr) {
         handleFirestoreError(retryErr, OperationType.UPDATE, path);
@@ -611,6 +745,15 @@ export async function updateTaskDetailsInCloud(userId: string, task: TaskItem): 
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
+    const { code, msg } = extractFirestoreErrorCode(err);
+    if (code === 'not-found' || msg.includes('no document to update')) {
+      try {
+        await createTaskInCloud(userId, task);
+        return;
+      } catch (createErr) {
+        handleFirestoreError(createErr, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -635,6 +778,15 @@ export async function updateTaskCycleOrCompleteInCloud(
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
+    const { code, msg } = extractFirestoreErrorCode(err);
+    if (code === 'not-found' || msg.includes('no document to update')) {
+      try {
+        await createTaskInCloud(userId, task);
+        return;
+      } catch (createErr) {
+        handleFirestoreError(createErr, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
