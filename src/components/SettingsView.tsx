@@ -1109,10 +1109,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {(apkUpdateLastCheckedAt || apkUpdateError || availableApkUpdate || (!isNativeAndroid && webSwUpdateAvailable)) && (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-0.5">
                       {apkUpdateError ? (
-                        <span className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400 font-semibold">
-                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                          {apkUpdateError}
-                        </span>
+                        <div className="flex items-start gap-1.5 text-rose-600 dark:text-rose-400 font-semibold min-w-0 max-w-full">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">
+                            {apkUpdateError}
+                          </span>
+                        </div>
                       ) : hasUpdate ? (
                         <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-600 dark:text-indigo-400">
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />

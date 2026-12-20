@@ -174,6 +174,136 @@ fn is_valid_github_repo_slug(repo: &str) -> bool {
     valid_part(owner) && valid_part(name)
 }
 
+#[cfg(target_os = "windows")]
+fn build_hidden_command(program: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = Command::new(program);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+#[cfg(target_os = "windows")]
+fn windows_curl_path() -> String {
+    if let Ok(sys_root) = std::env::var("SystemRoot") {
+        let candidate = PathBuf::from(sys_root).join("System32").join("curl.exe");
+        if candidate.exists() {
+            return candidate.to_string_lossy().to_string();
+        }
+    }
+    "curl.exe".to_string()
+}
+
+fn format_transport_error_id(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("10054")
+        || lower.contains("forcibly closed")
+        || lower.contains("connection reset")
+        || lower.contains("tls connection init failed")
+    {
+        format!(
+            "Koneksi HTTPS ke GitHub diputus oleh server/jaringan (TLS reset 10054). Biasanya disebabkan oleh gangguan ISP, firewall, proxy, atau pemindaian HTTPS antivirus. Coba ulangi beberapa saat lagi atau gunakan tombol \"Via Browser\". Detail: {raw}"
+        )
+    } else {
+        format!("Gagal terhubung ke server unduhan: {raw}")
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn curl_get_json_with_status(url: &str) -> Result<(u16, String), String> {
+    let output = build_hidden_command(&windows_curl_path())
+        .args([
+            "-sS",
+            "-L",
+            "--retry",
+            "2",
+            "--retry-delay",
+            "1",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "25",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-A",
+            "TaskFlowPro-Desktop-Updater/1.0",
+            "-w",
+            "\n%{http_code}",
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("Gagal menjalankan curl sistem Windows: {e}"))?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "Koneksi curl sistem Windows gagal.".to_string()
+        } else {
+            err
+        });
+    }
+
+    let full = String::from_utf8_lossy(&output.stdout).to_string();
+    let (body, code_str) = match full.rfind('\n') {
+        Some(idx) => (&full[..idx], full[idx + 1..].trim()),
+        None => ("", full.trim()),
+    };
+    let status = code_str.parse::<u16>().unwrap_or(0);
+    if status == 0 {
+        return Err("Respons status HTTP tidak valid dari curl sistem Windows.".to_string());
+    }
+    Ok((status, body.to_string()))
+}
+
+fn fetch_github_json(url: &str) -> Result<(u16, String), String> {
+    let mut last_transport_err = String::new();
+
+    for attempt in 0..2 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(600));
+        }
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(12))
+            .timeout_read(Duration::from_secs(15))
+            .redirects(5)
+            .build();
+
+        match agent
+            .get(url)
+            .set("Accept", "application/vnd.github+json")
+            .set("User-Agent", "TaskFlowPro-Desktop-Updater/1.0")
+            .set("Connection", "close")
+            .call()
+        {
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp
+                    .into_string()
+                    .map_err(|e| format!("Gagal membaca respons rilis GitHub: {e}"))?;
+                return Ok((status, body));
+            }
+            Err(ureq::Error::Status(code, resp)) => {
+                let body = resp.into_string().unwrap_or_default();
+                return Ok((code, body));
+            }
+            Err(ureq::Error::Transport(t)) => {
+                last_transport_err = t.to_string();
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(res) = curl_get_json_with_status(url) {
+            return Ok(res);
+        }
+    }
+
+    Err(format!(
+        "Gagal terhubung ke server GitHub ({last_transport_err}). Periksa koneksi internet Anda."
+    ))
+}
+
 #[tauri::command]
 fn check_github_release(repo: String) -> Result<String, String> {
     let clean_repo = repo.trim().trim_end_matches(".git").to_string();
@@ -181,34 +311,13 @@ fn check_github_release(repo: String) -> Result<String, String> {
         return Err("Format repository GitHub tidak valid (gunakan owner/repo).".to_string());
     }
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(12))
-        .timeout_read(Duration::from_secs(12))
-        .redirects(5)
-        .build();
-
     let latest_url = format!("https://api.github.com/repos/{clean_repo}/releases/latest");
-    match agent
-        .get(&latest_url)
-        .set("Accept", "application/vnd.github+json")
-        .set("User-Agent", "TaskFlowPro-Desktop-Updater/1.0")
-        .call()
-    {
-        Ok(resp) => resp
-            .into_string()
-            .map_err(|e| format!("Gagal membaca respons rilis GitHub: {e}")),
-        Err(ureq::Error::Status(404, _)) => {
+    match fetch_github_json(&latest_url)? {
+        (200..=299, body) => Ok(body),
+        (404, _) => {
             let list_url = format!("https://api.github.com/repos/{clean_repo}/releases?per_page=5");
-            match agent
-                .get(&list_url)
-                .set("Accept", "application/vnd.github+json")
-                .set("User-Agent", "TaskFlowPro-Desktop-Updater/1.0")
-                .call()
-            {
-                Ok(list_resp) => {
-                    let body = list_resp
-                        .into_string()
-                        .map_err(|e| format!("Gagal membaca daftar rilis GitHub: {e}"))?;
+            match fetch_github_json(&list_url)? {
+                (200..=299, body) => {
                     let releases: Vec<serde_json::Value> = serde_json::from_str(&body)
                         .map_err(|e| format!("Format JSON rilis GitHub tidak valid: {e}"))?;
                     let first_published = releases
@@ -220,24 +329,16 @@ fn check_github_release(repo: String) -> Result<String, String> {
                     serde_json::to_string(&first_published)
                         .map_err(|e| format!("Gagal memproses data rilis: {e}"))
                 }
-                Err(ureq::Error::Status(code, _)) => Err(format!(
+                (code, _) => Err(format!(
                     "Release belum ditemukan di repository \"{clean_repo}\" (HTTP {code})."
-                )),
-                Err(ureq::Error::Transport(t)) => Err(format!(
-                    "Gagal terhubung ke server GitHub ({t}). Periksa koneksi internet Anda."
                 )),
             }
         }
-        Err(ureq::Error::Status(403, _)) | Err(ureq::Error::Status(429, _)) => Err(
+        (403, _) | (429, _) => Err(
             "Batas permintaan API GitHub tercapai sementara. Coba lagi beberapa menit lagi."
                 .to_string(),
         ),
-        Err(ureq::Error::Status(code, _)) => {
-            Err(format!("Gagal mengecek GitHub Release (HTTP {code})."))
-        }
-        Err(ureq::Error::Transport(t)) => Err(format!(
-            "Gagal terhubung ke server GitHub ({t}). Periksa koneksi internet Anda."
-        )),
+        (code, _) => Err(format!("Gagal mengecek GitHub Release (HTTP {code}).")),
     }
 }
 
@@ -377,22 +478,134 @@ fn get_desktop_update_status(state: State<'_, DesktopState>) -> DesktopUpdateSta
         .unwrap_or_default()
 }
 
-fn download_installer_to_temp(
+#[cfg(target_os = "windows")]
+fn curl_probe_content_length(url: &str) -> u64 {
+    let Ok(output) = build_hidden_command(&windows_curl_path())
+        .args([
+            "-sI",
+            "-L",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "15",
+            "-A",
+            "TaskFlowPro-Desktop-Updater/1.0",
+            url,
+        ])
+        .output()
+    else {
+        return 0;
+    };
+    if !output.status.success() {
+        return 0;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut len = 0u64;
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("content-length:") {
+            if let Ok(parsed) = rest.trim().parse::<u64>() {
+                if parsed > 0 {
+                    len = parsed;
+                }
+            }
+        }
+    }
+    len
+}
+
+#[cfg(target_os = "windows")]
+fn curl_download_installer(
     app: &AppHandle,
     url: &str,
+    target_path: &PathBuf,
     version: &str,
-) -> Result<(PathBuf, bool), String> {
-    let is_msi = url
-        .to_ascii_lowercase()
-        .split('?')
-        .next()
-        .unwrap_or("")
-        .ends_with(".msi");
-    let ext = if is_msi { "msi" } else { "exe" };
-    let safe_ver = sanitize_version_for_filename(version);
-    let target_path =
-        std::env::temp_dir().join(format!("TaskFlowPro-v{safe_ver}-windows-setup.{ext}"));
+) -> Result<u64, String> {
+    let _ = std::fs::remove_file(target_path);
+    let total_bytes = curl_probe_content_length(url);
 
+    let mut child = build_hidden_command(&windows_curl_path())
+        .args([
+            "-sS",
+            "-L",
+            "--fail",
+            "--retry",
+            "3",
+            "--retry-delay",
+            "1",
+            "--connect-timeout",
+            "20",
+            "--max-time",
+            "600",
+            "-A",
+            "TaskFlowPro-Desktop-Updater/1.0",
+            "-o",
+            &target_path.to_string_lossy(),
+            url,
+        ])
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Gagal menjalankan pengunduh cadangan Windows (curl.exe): {e}"))?;
+
+    let mut last_emit = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    let final_len = target_path.metadata().map(|m| m.len()).unwrap_or(0);
+                    return Ok(final_len);
+                }
+                let mut stderr_msg = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    let _ = stderr.read_to_string(&mut stderr_msg);
+                }
+                let _ = std::fs::remove_file(target_path);
+                let trimmed = stderr_msg.trim();
+                return Err(if trimmed.is_empty() {
+                    format!("Unduhan cadangan Windows gagal (kode keluar {status}).")
+                } else {
+                    trimmed.to_string()
+                });
+            }
+            Ok(None) => {
+                if last_emit.elapsed() >= Duration::from_millis(200) {
+                    let downloaded = target_path.metadata().map(|m| m.len()).unwrap_or(0);
+                    let progress = if total_bytes > 0 {
+                        ((downloaded as f64 / total_bytes as f64) * 100.0).min(99.0) as u8
+                    } else {
+                        0
+                    };
+                    set_and_emit_update_status(
+                        app,
+                        DesktopUpdateStatus {
+                            status: "downloading".to_string(),
+                            progress,
+                            downloaded_bytes: downloaded,
+                            total_bytes,
+                            version: version.to_string(),
+                            error: None,
+                        },
+                    );
+                    last_emit = Instant::now();
+                }
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = std::fs::remove_file(target_path);
+                return Err(format!("Gagal memantau proses unduhan Windows: {e}"));
+            }
+        }
+    }
+}
+
+fn try_ureq_download(
+    app: &AppHandle,
+    url: &str,
+    target_path: &PathBuf,
+    version: &str,
+) -> Result<u64, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(60))
@@ -402,12 +615,14 @@ fn download_installer_to_temp(
     let response = agent
         .get(url)
         .set("User-Agent", "TaskFlowPro-Desktop-Updater/1.0")
+        .set("Accept", "*/*")
+        .set("Connection", "close")
         .call()
-        .map_err(|e| format!("Gagal terhubung ke server unduhan: {e}"))?;
+        .map_err(|e| e.to_string())?;
 
     if response.status() >= 400 {
         return Err(format!(
-            "Server mengembalikan status HTTP {}.",
+            "HTTP_STATUS:Server mengembalikan status HTTP {}.",
             response.status()
         ));
     }
@@ -418,22 +633,28 @@ fn download_installer_to_temp(
         .unwrap_or(0);
 
     let mut reader = response.into_reader();
-    let mut file = File::create(&target_path)
-        .map_err(|e| format!("Gagal membuat file sementara installer: {e}"))?;
+    let mut file = File::create(target_path)
+        .map_err(|e| format!("FILE_ERR:Gagal membuat file sementara installer: {e}"))?;
 
     let mut buffer = [0u8; 32 * 1024];
     let mut downloaded: u64 = 0;
     let mut last_emit = Instant::now();
 
     loop {
-        let bytes_read = reader
-            .read(&mut buffer)
-            .map_err(|e| format!("Unduhan terputus: {e}"))?;
+        let bytes_read = match reader.read(&mut buffer) {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = std::fs::remove_file(target_path);
+                return Err(format!("Unduhan terputus: {e}"));
+            }
+        };
         if bytes_read == 0 {
             break;
         }
-        file.write_all(&buffer[..bytes_read])
-            .map_err(|e| format!("Gagal menyimpan data installer: {e}"))?;
+        if let Err(e) = file.write_all(&buffer[..bytes_read]) {
+            let _ = std::fs::remove_file(target_path);
+            return Err(format!("FILE_ERR:Gagal menyimpan data installer: {e}"));
+        }
         downloaded += bytes_read as u64;
 
         if last_emit.elapsed() >= Duration::from_millis(80) {
@@ -458,7 +679,84 @@ fn download_installer_to_temp(
     }
 
     file.flush()
-        .map_err(|e| format!("Gagal menyelesaikan penulisan file installer: {e}"))?;
+        .map_err(|e| format!("FILE_ERR:Gagal menyelesaikan penulisan file installer: {e}"))?;
+
+    Ok(downloaded)
+}
+
+fn download_installer_to_temp(
+    app: &AppHandle,
+    url: &str,
+    version: &str,
+) -> Result<(PathBuf, bool), String> {
+    let is_msi = url
+        .to_ascii_lowercase()
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .ends_with(".msi");
+    let ext = if is_msi { "msi" } else { "exe" };
+    let safe_ver = sanitize_version_for_filename(version);
+    let target_path =
+        std::env::temp_dir().join(format!("TaskFlowPro-v{safe_ver}-windows-setup.{ext}"));
+
+    let mut last_err = String::new();
+    let mut downloaded_opt: Option<u64> = None;
+
+    for (attempt, delay_ms) in [0u64, 700, 1500].iter().enumerate() {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(*delay_ms));
+            set_and_emit_update_status(
+                app,
+                DesktopUpdateStatus {
+                    status: "downloading".to_string(),
+                    progress: 0,
+                    downloaded_bytes: 0,
+                    total_bytes: 0,
+                    version: version.to_string(),
+                    error: None,
+                },
+            );
+        }
+        match try_ureq_download(app, url, &target_path, version) {
+            Ok(bytes) => {
+                downloaded_opt = Some(bytes);
+                break;
+            }
+            Err(e) => {
+                if let Some(msg) = e.strip_prefix("HTTP_STATUS:") {
+                    return Err(msg.to_string());
+                }
+                if let Some(msg) = e.strip_prefix("FILE_ERR:") {
+                    return Err(msg.to_string());
+                }
+                last_err = e;
+            }
+        }
+    }
+
+    // Fallback to Windows built-in curl.exe (uses native Schannel TLS & system proxy/certs),
+    // which resolves rustls TLS reset errors (os error 10054) on strict networks/antivirus.
+    let downloaded = match downloaded_opt {
+        Some(n) => n,
+        None => {
+            #[cfg(target_os = "windows")]
+            {
+                match curl_download_installer(app, url, &target_path, version) {
+                    Ok(n) => n,
+                    Err(curl_err) => {
+                        return Err(format_transport_error_id(&format!(
+                            "{last_err} | Fallback curl: {curl_err}"
+                        )));
+                    }
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                return Err(format_transport_error_id(&last_err));
+            }
+        }
+    };
 
     if downloaded < 100 * 1024 {
         let _ = std::fs::remove_file(&target_path);
@@ -466,6 +764,58 @@ fn download_installer_to_temp(
     }
 
     Ok((target_path, is_msi))
+}
+
+#[cfg(target_os = "windows")]
+fn launch_elevated_windows_command(file_path: &str, argument_list: Option<&str>) -> Result<(), String> {
+    let escaped_file = file_path.replace('\'', "''");
+    let ps_cmd = match argument_list {
+        Some(args) => {
+            let escaped_args = args.replace('\'', "''");
+            format!(
+                "$ErrorActionPreference='Stop'; try {{ Start-Process -FilePath '{escaped_file}' -ArgumentList '{escaped_args}' -Verb RunAs | Out-Null; exit 0 }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}"
+            )
+        }
+        None => format!(
+            "$ErrorActionPreference='Stop'; try {{ Start-Process -FilePath '{escaped_file}' -Verb RunAs | Out-Null; exit 0 }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}"
+        ),
+    };
+
+    let output = build_hidden_command("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &ps_cmd,
+        ])
+        .output()
+        .map_err(|e| {
+            format!(
+                "Gagal meminta izin Administrator (UAC): {e}. Silakan buka lokasi installer dan jalankan file setup secara manual."
+            )
+        })?;
+
+    if output.status.success() {
+        return Ok(());
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("canceled") || lower.contains("cancelled") || lower.contains("1223") {
+        Err(
+            "Permintaan izin Administrator (UAC) dibatalkan. Klik \"Download & Pasang\" lagi atau klik \"Buka Lokasi Installer (.exe)\" untuk memasang manual."
+                .to_string(),
+        )
+    } else if stderr.is_empty() {
+        Err(
+            "Gagal menjalankan proses sebagai Administrator. Silakan klik \"Buka Lokasi Installer (.exe)\" dan jalankan sebagai Administrator secara manual."
+                .to_string(),
+        )
+    } else {
+        Err(format!("Gagal menjalankan dengan izin Administrator: {stderr}"))
+    }
 }
 
 #[tauri::command]
@@ -520,43 +870,29 @@ fn download_and_install_desktop_update(
                     },
                 );
 
-                // Launch installer with administrator elevation so updates to C:\Program Files succeed
-                // without access denied permission errors even if the app was opened without admin rights.
-                let spawn_result = {
+                // Launch installer with administrator elevation (UAC RunAs) so updates to
+                // C:\Program Files succeed without OS error 740 or access denied errors.
+                let spawn_result: Result<(), String> = {
                     #[cfg(target_os = "windows")]
                     {
-                        let ps_cmd = if is_msi {
-                            format!(
-                                "Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i \"{}\" /passive' -Verb RunAs",
-                                installer_path.to_string_lossy().replace('\'', "''")
-                            )
+                        if is_msi {
+                            let args = format!(
+                                "/i \"{}\" /passive",
+                                installer_path.to_string_lossy()
+                            );
+                            launch_elevated_windows_command("msiexec.exe", Some(&args))
                         } else {
-                            format!(
-                                "Start-Process -FilePath '{}' -Verb RunAs",
-                                installer_path.to_string_lossy().replace('\'', "''")
-                            )
-                        };
-                        match Command::new("powershell")
-                            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
-                            .spawn()
-                        {
-                            Ok(child) => Ok(child),
-                            Err(_) => {
-                                if is_msi {
-                                    Command::new("msiexec")
-                                        .arg("/i")
-                                        .arg(&installer_path)
-                                        .arg("/passive")
-                                        .spawn()
-                                } else {
-                                    Command::new(&installer_path).spawn()
-                                }
-                            }
+                            let path_str = installer_path.to_string_lossy().to_string();
+                            launch_elevated_windows_command(&path_str, None)
                         }
                     }
                     #[cfg(not(target_os = "windows"))]
                     {
-                        Command::new(&installer_path).spawn()
+                        let _ = is_msi;
+                        Command::new(&installer_path)
+                            .spawn()
+                            .map(|_| ())
+                            .map_err(|e| format!("Gagal menjalankan installer pembaruan: {e}"))
                     }
                 };
 
@@ -578,7 +914,7 @@ fn download_and_install_desktop_update(
                                 downloaded_bytes: 0,
                                 total_bytes: 0,
                                 version: clean_version,
-                                error: Some(format!("Gagal menjalankan installer pembaruan: {e}")),
+                                error: Some(e),
                             },
                         );
                     }
@@ -732,22 +1068,17 @@ fn open_installer_folder(version: String) -> Result<(), String> {
 fn restart_desktop_as_admin(app: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(exe_path) = std::env::current_exe() {
-            let ps_cmd = format!(
-                "Start-Process -FilePath '{}' -Verb RunAs",
-                exe_path.to_string_lossy().replace('\'', "''")
-            );
-            let _ = Command::new("powershell")
-                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
-                .spawn();
-            std::thread::sleep(Duration::from_millis(300));
-            app.exit(0);
-            return Ok(());
-        }
-        Err("Gagal mendeteksi lokasi file eksekusi aplikasi.".to_string())
+        let exe_path = std::env::current_exe()
+            .map_err(|_| "Gagal mendeteksi lokasi file eksekusi aplikasi.".to_string())?;
+        let exe_str = exe_path.to_string_lossy().to_string();
+        launch_elevated_windows_command(&exe_str, None)?;
+        std::thread::sleep(Duration::from_millis(350));
+        app.exit(0);
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = app;
         Err("Restart sebagai Administrator hanya didukung pada sistem operasi Windows.".to_string())
     }
 }

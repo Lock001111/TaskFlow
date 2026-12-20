@@ -227,11 +227,13 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-3.5 overflow-y-auto flex-1">
+        <div className="p-4 sm:p-5 space-y-3.5 overflow-y-auto overflow-x-hidden flex-1 min-w-0">
           {errorMsg && (
-            <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+            <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2 min-w-0 overflow-hidden">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <div className="min-w-0">{errorMsg}</div>
+              <div className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">
+                {errorMsg}
+              </div>
             </div>
           )}
 
@@ -424,9 +426,11 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
               )}
 
               {nativeStatus.status === 'error' && nativeStatus.error && (
-                <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-start gap-2">
+                <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-start gap-2 min-w-0">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{nativeStatus.error}</span>
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">
+                    {nativeStatus.error}
+                  </span>
                 </div>
               )}
             </div>
@@ -434,7 +438,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
 
           {/* Windows Desktop Internal Download & In-Place Update Progress */}
           {isDesktopApp && desktopStatus && desktopStatus.status !== 'idle' && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2 min-w-0 overflow-hidden">
               {desktopStatus.status === 'downloading' && (
                 <>
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -473,10 +477,12 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
               )}
 
               {desktopStatus.status === 'error' && desktopStatus.error && (
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-start gap-2">
+                <div className="space-y-2 min-w-0">
+                  <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-start gap-2 min-w-0 max-h-40 overflow-y-auto">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{desktopStatus.error}</span>
+                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">
+                      {desktopStatus.error}
+                    </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
@@ -488,7 +494,20 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => void restartDesktopAsAdmin()}
+                      onClick={() => {
+                        void restartDesktopAsAdmin().then((res) => {
+                          if (!res.ok && res.error) {
+                            setDesktopStatus((prev) => ({
+                              status: 'error',
+                              progress: 0,
+                              downloadedBytes: 0,
+                              totalBytes: 0,
+                              version: prev?.version || targetVersion,
+                              error: res.error || null,
+                            }));
+                          }
+                        });
+                      }}
                       className="px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:border-amber-500 cursor-pointer"
                     >
                       Mulai Ulang sebagai Admin (Run as Admin)
