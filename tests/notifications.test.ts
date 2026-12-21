@@ -277,6 +277,12 @@ describe('changelog, Windows updater, tray menu & sidebar cleanup', () => {
     assert.match(appSrc, /action === 'check-update'/);
     assert.match(appSrc, /fromTray: true/);
     assert.match(appSrc, /reason: 'tray_sync'/);
+
+    const androidWorkflow = readFileSync('.github/workflows/android-apk.yml', 'utf8');
+    assert.match(androidWorkflow, /git fetch --tags --force/);
+    assert.match(androidWorkflow, /src\/ src-tauri\/ android\//);
+    assert.match(androidWorkflow, /auto-bump.*--invert-grep/);
+    assert.match(androidWorkflow, /chore\(release\): auto-bump version/);
   });
 });
 

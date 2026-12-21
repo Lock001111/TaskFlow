@@ -42,30 +42,45 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Auto-bump APK version when native/APK changes require a new release
+      - name: Auto-bump unified version when app, web, Windows, or Android changes require a new release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CAPACITOR_SERVER_URL: ${{ vars.CAPACITOR_SERVER_URL }}
         run: |
+          git fetch --tags --force >/dev/null 2>&1 || true
           node scripts/auto-version-apk.mjs
           APP_VER=$(node -p "require('./package.json').version")
           if gh release view "v${APP_VER}" >/dev/null 2>&1; then
             TAG_SHA=$(git rev-list -n 1 "v${APP_VER}" 2>/dev/null || true)
-            NEEDS_NEW_APK=false
-            if [ -z "${CAPACITOR_SERVER_URL:-}" ]; then
-              NEEDS_NEW_APK=true
-            elif [ -n "$TAG_SHA" ] && git diff --name-only "$TAG_SHA" HEAD -- android/ capacitor.config.ts package.json | grep -qvE '^android/\.apk-native-hash$'; then
-              NEEDS_NEW_APK=true
-            elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-              NEEDS_NEW_APK=true
+            if [ -z "$TAG_SHA" ]; then
+              TAG_SHA=$(gh release view "v${APP_VER}" --json targetCommitish -q '.targetCommitish // ""' 2>/dev/null || true)
             fi
-            if [ "$NEEDS_NEW_APK" = "true" ]; then
+            NEEDS_NEW_RELEASE=false
+            if [ -z "${CAPACITOR_SERVER_URL:-}" ]; then
+              NEEDS_NEW_RELEASE=true
+            elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              NEEDS_NEW_RELEASE=true
+            elif [ -z "$TAG_SHA" ] || ! git cat-file -e "${TAG_SHA}^{commit}" 2>/dev/null; then
+              NEEDS_NEW_RELEASE=true
+            else
+              CHANGED_FILES=$(git log "${TAG_SHA}..HEAD" --no-merges -E --grep='^chore\([^)]*\): auto-bump' --invert-grep --name-only --pretty=format: -- \
+                src/ src-tauri/ android/ capacitor.config.ts package.json vite.config.ts index.html public/ \
+                | grep -vE '^(android/\.apk-native-hash|android/app/src/main/res/xml/config\.xml|src-tauri/target/)' \
+                | grep -vE '^$' || true)
+              if [ -n "$CHANGED_FILES" ]; then
+                echo "Perubahan terdeteksi sejak v${APP_VER}:"
+                echo "$CHANGED_FILES" | head -n 30
+                NEEDS_NEW_RELEASE=true
+              fi
+            fi
+            if [ "$NEEDS_NEW_RELEASE" = "true" ]; then
               while gh release view "v$(node -p "require('./package.json').version")" >/dev/null 2>&1; do
                 node scripts/auto-version-apk.mjs --force
               done
             fi
           fi
           FINAL_VER=$(node -p "require('./package.json').version")
+          echo "Resolved release version: v${FINAL_VER}"
           echo "VITE_APP_VERSION=$FINAL_VER" >> "$GITHUB_ENV"
 
       - name: Build web bundle & sync Capacitor Android
@@ -128,7 +143,7 @@ jobs:
               --notes "Build Android APK otomatis untuk TaskFlow Pro ${TAG} (build #${{ github.run_number }})."
           fi
 
-      - name: Commit auto-bumped APK version if changed
+      - name: Commit auto-bumped version if changed
         if: ${{ !github.event.repository.fork }}
         run: |
           if ! git diff --quiet -- package.json android/.apk-native-hash src/types/taskflow.ts vite.config.ts src-tauri/tauri.conf.json src-tauri/Cargo.toml; then
@@ -136,6 +151,6 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             APP_VER=$(node -p "require('./package.json').version")
             git add package.json android/.apk-native-hash src/types/taskflow.ts vite.config.ts src-tauri/tauri.conf.json src-tauri/Cargo.toml
-            git commit -m "chore(android): auto-bump APK version to v${APP_VER} [skip ci]" || true
+            git commit -m "chore(release): auto-bump version to v${APP_VER} [skip ci]" || true
             git push || true
           fi
