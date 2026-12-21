@@ -178,6 +178,7 @@ import {
   getDesktopInfo,
   getStoredMinimizeToTrayPreference,
   isTauriDesktopRuntime,
+  sendDesktopNotification,
   setDesktopMinimizeToTray,
   subscribeDesktopNotificationAction,
   subscribeDesktopQuickAddSubmit,
@@ -473,7 +474,9 @@ export default function App() {
   const runUrgentCheckRef = useRef<() => Promise<void>>(async () => {});
   const urgentCheckInFlightRef = useRef<boolean>(false);
   const urgentCheckRerunRef = useRef<boolean>(false);
-  const handleCheckApkUpdateRef = useRef<(isManual?: boolean) => Promise<void>>(async () => {});
+  const handleCheckApkUpdateRef = useRef<
+    (isManual?: boolean, options?: { fromTray?: boolean }) => Promise<void>
+  >(async () => {});
   const sentNotificationsRef = useRef<Record<string, string>>(sentNotifications);
   sentNotificationsRef.current = sentNotifications;
   const inAppNotificationsRef = useRef<InAppNotification[]>(inAppNotifications);
@@ -516,7 +519,10 @@ export default function App() {
   const runDailyFirstSyncRef = useRef<
     (
       uid: string,
-      opts: { blocking: boolean; reason: 'startup' | 'wake' | 'rollover' | 'online_reconnect' }
+      opts: {
+        blocking: boolean;
+        reason: 'startup' | 'wake' | 'rollover' | 'online_reconnect' | 'tray_sync';
+      }
     ) => Promise<boolean>
   >(async () => false);
 
@@ -1150,7 +1156,10 @@ export default function App() {
   const runDailyFirstSync = useCallback(
     async (
       uid: string,
-      opts: { blocking: boolean; reason: 'startup' | 'wake' | 'rollover' | 'online_reconnect' }
+      opts: {
+        blocking: boolean;
+        reason: 'startup' | 'wake' | 'rollover' | 'online_reconnect' | 'tray_sync';
+      }
     ): Promise<boolean> => {
       if (dailySyncInFlightRef.current) {
         return dailySyncInFlightRef.current;
@@ -1230,6 +1239,15 @@ export default function App() {
               setDailySyncGateSettled(true);
             } else if (opts.reason === 'online_reconnect') {
               showToast('Koneksi Pulih', 'Data cloud berhasil disinkronkan otomatis.', 'success');
+            } else if (opts.reason === 'tray_sync') {
+              showToast('Sinkronisasi Selesai', 'Data cloud & pengingat berhasil diperbarui.', 'success');
+              if (isTauriDesktopRuntime()) {
+                void sendDesktopNotification(
+                  'Sinkronisasi Selesai',
+                  'Data cloud dan jadwal pengingat berhasil diperbarui.',
+                  { kind: 'reminder', tag: 'tray_sync_ok' }
+                );
+              }
             }
             window.setTimeout(() => {
               void runUrgentCheckRef.current();
@@ -1274,6 +1292,20 @@ export default function App() {
         } else {
           dailySyncGateSettledRef.current = true;
           setDailySyncGateSettled(true);
+          if (opts.reason === 'tray_sync') {
+            showToast(
+              'Mode Offline Aktif',
+              'Data lokal digunakan sementara. Sinkronisasi akan berjalan otomatis saat internet terhubung.',
+              'warning'
+            );
+            if (isTauriDesktopRuntime()) {
+              void sendDesktopNotification(
+                'Sinkronisasi Tertunda (Offline)',
+                'Tidak dapat terhubung ke server. Data lokal digunakan sementara.',
+                { kind: 'reminder', tag: 'tray_sync_offline' }
+              );
+            }
+          }
         }
 
         window.setTimeout(() => {
@@ -4415,19 +4447,19 @@ export default function App() {
           const activeUser = userRef.current;
           if (activeUser) {
             void runDailyFirstSyncRef.current(activeUser.uid, {
-              blocking: true,
-              reason: 'wake',
+              blocking: false,
+              reason: 'tray_sync',
             });
           } else {
             void runUrgentCheckRef.current();
-            runtimeHandlersRef.current.showToast(
-              'Sinkronisasi Dimulai',
-              'Memeriksa pembaruan data dan jadwal pengingat...',
-              'info'
+            void sendDesktopNotification(
+              'Sinkronisasi Lokal Selesai',
+              'Jadwal pengingat diperiksa. Masuk ke akun cloud untuk sinkronisasi online.',
+              { kind: 'reminder', tag: 'tray_sync_local' }
             );
           }
         } else if (action === 'check-update') {
-          void handleCheckApkUpdateRef.current(true);
+          void handleCheckApkUpdateRef.current(true, { fromTray: true });
         }
       }).then((cleanup) => {
         unsubDesktopTray = cleanup;

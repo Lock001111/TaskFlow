@@ -43,6 +43,7 @@ interface ApkUpdateModalProps {
   webSwUpdateAvailable?: boolean;
   dismissedWebVersion?: string;
   zIndex?: number;
+  standalone?: boolean;
   onClose: () => void;
   onRecheck: () => void;
   onApplyWebUpdate?: () => void;
@@ -57,6 +58,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   webSwUpdateAvailable = false,
   dismissedWebVersion = '',
   zIndex,
+  standalone = false,
   onClose,
   onRecheck,
   onApplyWebUpdate,
@@ -178,17 +180,16 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
     onApplyWebUpdate();
   };
 
-  return (
-    <div
-      style={zIndex ? { zIndex } : undefined}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-0 sm:p-4"
-      onClick={onClose}
-    >
+  const panelContent = (
       <div
-        className="w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+        className={
+          standalone
+            ? 'w-full h-screen flex flex-col bg-white dark:bg-slate-900 overflow-hidden'
+            : 'w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden'
+        }
+        onClick={standalone ? undefined : (e) => e.stopPropagation()}
       >
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
               {isNativeAndroid ? (
@@ -217,14 +218,16 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup"
-            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {!standalone && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup"
+              className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         <div className="p-4 sm:p-5 space-y-3.5 overflow-y-auto overflow-x-hidden flex-1 min-w-0">
@@ -699,6 +702,19 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
           )}
         </div>
       </div>
+  );
+
+  if (standalone) {
+    return panelContent;
+  }
+
+  return (
+    <div
+      style={zIndex ? { zIndex } : undefined}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-0 sm:p-4"
+      onClick={onClose}
+    >
+      {panelContent}
     </div>
   );
 };

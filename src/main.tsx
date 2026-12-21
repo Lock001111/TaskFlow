@@ -12,12 +12,16 @@ import {
   setSwUpdateExecutor,
 } from './lib/appUpdater';
 import { DesktopQuickAddPopup } from './components/DesktopQuickAddPopup';
+import { DesktopUpdatePopup } from './components/DesktopUpdatePopup';
 import { isTauriDesktopRuntime } from './lib/desktopBridge';
 
-const isQuickAddPopupWindow =
-  typeof window !== 'undefined' &&
-  isTauriDesktopRuntime() &&
-  new URLSearchParams(window.location.search).get('window') === 'quick-add';
+const windowParam =
+  typeof window !== 'undefined' && isTauriDesktopRuntime()
+    ? new URLSearchParams(window.location.search).get('window')
+    : null;
+const isQuickAddPopupWindow = windowParam === 'quick-add';
+const isUpdatePopupWindow = windowParam === 'update-popup';
+const isStandalonePopupWindow = isQuickAddPopupWindow || isUpdatePopupWindow;
 
 if (Capacitor.isNativePlatform() || isTauriDesktopRuntime()) {
   const hadController =
@@ -44,7 +48,7 @@ if (Capacitor.isNativePlatform() || isTauriDesktopRuntime()) {
   }
 
   if (
-    !isQuickAddPopupWindow &&
+    !isStandalonePopupWindow &&
     hadController &&
     typeof sessionStorage !== 'undefined' &&
     !sessionStorage.getItem('tf_sw_cleared')
@@ -73,7 +77,13 @@ if (Capacitor.isNativePlatform() || isTauriDesktopRuntime()) {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      {isQuickAddPopupWindow ? <DesktopQuickAddPopup /> : <App />}
+      {isQuickAddPopupWindow ? (
+        <DesktopQuickAddPopup />
+      ) : isUpdatePopupWindow ? (
+        <DesktopUpdatePopup />
+      ) : (
+        <App />
+      )}
     </ErrorBoundary>
   </StrictMode>
 );

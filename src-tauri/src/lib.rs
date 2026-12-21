@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
@@ -58,6 +58,7 @@ struct DesktopState {
     minimize_to_tray: AtomicBool,
     update_in_progress: AtomicBool,
     update_status: Mutex<DesktopUpdateStatus>,
+    update_popup_payload: Mutex<Option<String>>,
     last_maximized: AtomicBool,
     pending_maximize: AtomicBool,
 }
@@ -378,6 +379,32 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+fn hide_main_window_to_tray(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
+            let is_max = window.is_maximized().unwrap_or(false);
+            let state = app.state::<DesktopState>();
+            let prev = state.last_maximized.swap(is_max, Ordering::Relaxed);
+            if prev != is_max {
+                save_window_state(app, is_max);
+            }
+        }
+        let _ = window.hide();
+    }
+}
+
+fn toggle_main_window_visibility(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let is_visible = window.is_visible().unwrap_or(false);
+        let is_minimized = window.is_minimized().unwrap_or(false);
+        if is_visible && !is_minimized {
+            hide_main_window_to_tray(app);
+            return;
+        }
+    }
+    show_main_window(app);
+}
+
 fn show_quick_add_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("quick-add") {
         let _ = window.center();
@@ -415,9 +442,60 @@ fn show_quick_add_window(app: &AppHandle) {
     }
 }
 
+fn open_or_focus_update_popup(app: &AppHandle, payload_json: Option<String>) {
+    if let Some(ref payload) = payload_json {
+        if let Ok(mut guard) = app.state::<DesktopState>().update_popup_payload.lock() {
+            *guard = Some(payload.clone());
+        }
+    }
+
+    if let Some(window) = app.get_webview_window("update-popup") {
+        let _ = window.center();
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        if let Some(payload) = payload_json {
+            let _ = window.emit("taskflow://update-popup-data", payload);
+        } else {
+            let _ = window.emit("taskflow://update-popup-refresh", ());
+        }
+        return;
+    }
+
+    let mut builder = WebviewWindowBuilder::new(
+        app,
+        "update-popup",
+        WebviewUrl::App("index.html?window=update-popup".into()),
+    )
+    .title("Pembaruan Aplikasi — TaskFlow Pro")
+    .inner_size(540.0, 560.0)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .always_on_top(true)
+    .center()
+    .skip_taskbar(true)
+    .visible(true);
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = match builder.icon(icon) {
+            Ok(with_icon) => with_icon,
+            Err(_) => return,
+        };
+    }
+
+    if let Ok(window) = builder.build() {
+        let _ = window.set_focus();
+    }
+}
+
 fn emit_tray_action(app: &AppHandle, action: &str) {
     show_main_window(app);
     let _ = app.emit("taskflow://tray-action", action.to_string());
+}
+
+fn emit_tray_action_silent(app: &AppHandle, action: &str) {
+    let _ = app.emit_to("main", "taskflow://tray-action", action.to_string());
 }
 
 #[tauri::command]
@@ -468,6 +546,44 @@ fn submit_quick_add_task(app: AppHandle, payload_json: String) -> Result<(), Str
         let _ = window.hide();
     }
     Ok(())
+}
+
+#[tauri::command]
+fn show_update_popup_window(app: AppHandle, payload_json: Option<String>) {
+    open_or_focus_update_popup(&app, payload_json);
+}
+
+#[tauri::command]
+fn hide_update_popup_window(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("update-popup") {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command]
+fn get_desktop_update_popup_payload(state: State<'_, DesktopState>) -> Option<String> {
+    state
+        .update_popup_payload
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+#[tauri::command]
+fn set_desktop_update_popup_payload(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    payload_json: String,
+) {
+    if let Ok(mut guard) = state.update_popup_payload.lock() {
+        *guard = Some(payload_json.clone());
+    }
+    let _ = app.emit_to("update-popup", "taskflow://update-popup-data", payload_json);
+}
+
+#[tauri::command]
+fn notify_desktop_update_dismissed(app: AppHandle, version: String) {
+    let _ = app.emit_to("main", "taskflow://update-dismissed", version);
 }
 
 #[tauri::command]
@@ -1148,11 +1264,12 @@ pub fn run() {
             minimize_to_tray: AtomicBool::new(true),
             update_in_progress: AtomicBool::new(false),
             update_status: Mutex::new(DesktopUpdateStatus::default()),
+            update_popup_payload: Mutex::new(None),
             last_maximized: AtomicBool::new(false),
             pending_maximize: AtomicBool::new(false),
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app);
+            toggle_main_window_visibility(app);
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -1167,6 +1284,11 @@ pub fn run() {
             set_minimize_to_tray,
             hide_quick_add_window,
             submit_quick_add_task,
+            show_update_popup_window,
+            hide_update_popup_window,
+            get_desktop_update_popup_payload,
+            set_desktop_update_popup_payload,
+            notify_desktop_update_dismissed,
             get_desktop_update_status,
             check_github_release,
             download_and_install_desktop_update,
@@ -1216,20 +1338,21 @@ pub fn run() {
                     "quick_add" => show_quick_add_window(app),
                     "myday" => emit_tray_action(app, "myday"),
                     "calendar" => emit_tray_action(app, "calendar"),
-                    "sync" => emit_tray_action(app, "sync"),
-                    "check_update" => emit_tray_action(app, "check-update"),
+                    "sync" => emit_tray_action_silent(app, "sync"),
+                    "check_update" => emit_tray_action_silent(app, "check-update"),
                     "quit" => {
                         app.exit(0);
                     }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::DoubleClick {
+                    if let TrayIconEvent::Click {
                         button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
                         ..
                     } = event
                     {
-                        show_main_window(tray.app_handle());
+                        toggle_main_window_visibility(tray.app_handle());
                     }
                 });
 
@@ -1289,11 +1412,23 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             WindowEvent::Resized(_) => {
                 if window.label() == "main" {
+                    if window.is_minimized().unwrap_or(false) {
+                        if window.is_visible().unwrap_or(false)
+                            && window
+                                .app_handle()
+                                .state::<DesktopState>()
+                                .minimize_to_tray
+                                .load(Ordering::Relaxed)
+                        {
+                            let _ = window.hide();
+                        }
+                        return;
+                    }
                     sync_main_window_maximized_state(window.app_handle(), window);
                 }
             }
             WindowEvent::CloseRequested { api, .. } => {
-                if window.label() == "quick-add" {
+                if window.label() == "quick-add" || window.label() == "update-popup" {
                     api.prevent_close();
                     let _ = window.hide();
                     return;

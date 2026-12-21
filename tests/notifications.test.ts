@@ -258,14 +258,25 @@ describe('changelog, Windows updater, tray menu & sidebar cleanup', () => {
     assert.match(rustSrc, /launch_silent_windows_installer_and_relaunch/);
     assert.match(rustSrc, /taskflow:\/\/window-shown/);
     assert.match(rustSrc, /"check_update"/);
-    assert.match(rustSrc, /emit_tray_action\(app,\s*"check-update"\)/);
+    assert.match(rustSrc, /emit_tray_action_silent\(app,\s*"check-update"\)/);
+    assert.match(rustSrc, /emit_tray_action_silent\(app,\s*"sync"\)/);
+    assert.match(rustSrc, /fn open_or_focus_update_popup/);
+    assert.match(rustSrc, /fn toggle_main_window_visibility/);
+    assert.match(rustSrc, /TrayIconEvent::Click/);
+    assert.match(rustSrc, /window\.is_minimized\(\)/);
 
     const bridgeSrc = readFileSync('src/lib/desktopBridge.ts', 'utf8');
     assert.match(bridgeSrc, /'check-update'/);
+    assert.match(bridgeSrc, /showDesktopUpdatePopup/);
+
+    const mainSrc = readFileSync('src/main.tsx', 'utf8');
+    assert.match(mainSrc, /DesktopUpdatePopup/);
 
     const appSrc = readFileSync('src/App.tsx', 'utf8');
     assert.doesNotMatch(appSrc, /<span>Log Perubahan<\/span>/);
     assert.match(appSrc, /action === 'check-update'/);
+    assert.match(appSrc, /fromTray: true/);
+    assert.match(appSrc, /reason: 'tray_sync'/);
   });
 });
 

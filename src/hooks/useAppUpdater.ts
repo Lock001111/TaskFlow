@@ -9,7 +9,12 @@ import {
   SW_NEED_REFRESH_EVENT,
   type AppUpdateInfo,
 } from '../lib/appUpdater';
-import { isTauriDesktopRuntime } from '../lib/desktopBridge';
+import {
+  isTauriDesktopRuntime,
+  sendDesktopNotification,
+  showDesktopUpdatePopup,
+  subscribeDesktopUpdateDismissed,
+} from '../lib/desktopBridge';
 import { dispatchSystemPushNotification, isCapacitorNativeRuntime } from '../lib/notifications';
 
 interface UseAppUpdaterOptions {
@@ -48,10 +53,15 @@ export function useAppUpdater({
   const autoUpdateCheckedRef = useRef(false);
 
   const handleCheckApkUpdate = useCallback(
-    async (isManual = false) => {
+    async (isManual = false, options?: { fromTray?: boolean }) => {
+      const fromTray = Boolean(options?.fromTray);
       const isNativeAndroid = isCapacitorNativeRuntime();
       const isDesktopApp = !isNativeAndroid && isTauriDesktopRuntime();
       const isPackagedApp = isNativeAndroid || isDesktopApp;
+      const currentTheme =
+        typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+          ? 'dark'
+          : 'light';
       setApkUpdateChecking(true);
       setApkUpdateError(null);
       try {
@@ -153,17 +163,47 @@ export function useAppUpdater({
           }
 
           if (isManual) {
-            setApkUpdateModalOpen(true);
+            if (fromTray && isDesktopApp) {
+              void showDesktopUpdatePopup({
+                updateInfo: res,
+                checking: false,
+                errorMsg: null,
+                dismissedWebVersion,
+                githubUpdateRepo,
+                theme: currentTheme,
+              });
+            } else {
+              setApkUpdateModalOpen(true);
+            }
           }
         } else if (isManual) {
-          showToast('Aplikasi Sudah Terbaru', `Anda sudah memakai v${res.currentVersion}.`, 'success');
+          if (fromTray && isDesktopApp) {
+            void sendDesktopNotification(
+              'Aplikasi Sudah Terbaru',
+              `Anda sudah memakai versi terbaru v${res.currentVersion}.`,
+              { kind: 'reminder', tag: 'tray_update_latest' }
+            );
+          } else {
+            showToast('Aplikasi Sudah Terbaru', `Anda sudah memakai v${res.currentVersion}.`, 'success');
+          }
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Gagal memeriksa pembaruan aplikasi.';
         setApkUpdateError(msg);
         if (isManual) {
-          showToast('Gagal Cek Update', msg, 'warning');
-          setApkUpdateModalOpen(true);
+          if (fromTray && isDesktopApp) {
+            void showDesktopUpdatePopup({
+              updateInfo: null,
+              checking: false,
+              errorMsg: msg,
+              dismissedWebVersion,
+              githubUpdateRepo,
+              theme: currentTheme,
+            });
+          } else {
+            showToast('Gagal Cek Update', msg, 'warning');
+            setApkUpdateModalOpen(true);
+          }
         }
       } finally {
         setApkUpdateChecking(false);
@@ -171,6 +211,19 @@ export function useAppUpdater({
     },
     [dismissedWebVersion, githubUpdateRepo, pushEnabled, setInAppNotifications, showToast]
   );
+
+  useEffect(() => {
+    if (!isTauriDesktopRuntime()) return;
+    let unsub: (() => void) | null = null;
+    void subscribeDesktopUpdateDismissed((version) => {
+      setDismissedWebVersion(version);
+    }).then((cleanup) => {
+      unsub = cleanup;
+    });
+    return () => {
+      if (unsub) unsub();
+    };
+  }, []);
 
   useEffect(() => {
     if (isCapacitorNativeRuntime() || isTauriDesktopRuntime()) return;

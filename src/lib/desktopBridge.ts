@@ -475,3 +475,128 @@ export async function subscribeDesktopWindowShown(
   }
 }
 
+export interface DesktopUpdatePopupPayload {
+  updateInfo: unknown | null;
+  checking: boolean;
+  errorMsg: string | null;
+  dismissedWebVersion?: string;
+  githubUpdateRepo?: string;
+  theme?: 'light' | 'dark';
+}
+
+export async function showDesktopUpdatePopup(
+  payload?: DesktopUpdatePopupPayload
+): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('show_update_popup_window', {
+      payloadJson: payload ? JSON.stringify(payload) : null,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function hideDesktopUpdatePopup(): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('hide_update_popup_window');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function getDesktopUpdatePopupPayload(): Promise<DesktopUpdatePopupPayload | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    const raw = await invoke<string | null>('get_desktop_update_popup_payload');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DesktopUpdatePopupPayload;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setDesktopUpdatePopupPayload(
+  payload: DesktopUpdatePopupPayload
+): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('set_desktop_update_popup_payload', {
+      payloadJson: JSON.stringify(payload),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function subscribeDesktopUpdatePopupData(
+  onData: (payload: DesktopUpdatePopupPayload) => void
+): Promise<() => void> {
+  if (!isTauriDesktopRuntime()) return () => {};
+  const listen = getTauriListen();
+  if (!listen) return () => {};
+  try {
+    const unlisten = await listen<string>('taskflow://update-popup-data', (event) => {
+      try {
+        const parsed = JSON.parse(String(event?.payload || '')) as DesktopUpdatePopupPayload;
+        if (parsed && typeof parsed === 'object') {
+          onData(parsed);
+        }
+      } catch {
+        // Ignore malformed popup payload
+      }
+    });
+    return () => {
+      try {
+        unlisten();
+      } catch {
+        // Ignore unlisten error
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export async function notifyDesktopUpdateDismissed(version: string): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('notify_desktop_update_dismissed', { version });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function subscribeDesktopUpdateDismissed(
+  onDismissed: (version: string) => void
+): Promise<() => void> {
+  if (!isTauriDesktopRuntime()) return () => {};
+  const listen = getTauriListen();
+  if (!listen) return () => {};
+  try {
+    const unlisten = await listen<string>('taskflow://update-dismissed', (event) => {
+      const version = String(event?.payload || '').trim();
+      if (version) onDismissed(version);
+    });
+    return () => {
+      try {
+        unlisten();
+      } catch {
+        // Ignore unlisten error
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}
