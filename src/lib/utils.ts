@@ -322,8 +322,11 @@ export function getDeadlineCountdownLabel(task: TaskItem): string {
   const targetMs = hasDl ? parseDueTimestamp(task) : parseReminderTimestamp(task);
 
   if (hasRem) {
+    if (diffDays < 0) {
+      return `TERLEWAT ${Math.abs(diffDays)} HARI`;
+    }
     if (targetMs !== null && now.getTime() > targetMs) {
-      return diffDays < 0 ? `PENGINGAT ${Math.abs(diffDays)}H LALU` : 'PENGINGAT TIBA';
+      return 'PENGINGAT TIBA';
     }
     if (diffDays === 0) {
       if (targetMs !== null) {
@@ -514,20 +517,57 @@ export function getTaskTriggerList(
   return triggers;
 }
 
+export type TaskOverdueKind = 'deadline' | 'reminder';
+
+/**
+ * Classifies an active task as:
+ * - 'deadline' when it has a valid deadline whose timestamp is past `nowMs`
+ * - 'reminder' when it is a reminder-only task whose reminder date is strictly before `todayStr`
+ * - null otherwise
+ */
+export function getTaskOverdueKind(
+  task: TaskItem,
+  nowMs: number = Date.now(),
+  todayStr: string = toDateStr(new Date(nowMs))
+): TaskOverdueKind | null {
+  if (task.status !== 'active') return null;
+  if (hasValidDeadline(task) && Boolean(task.dueDate)) {
+    const dueMs = parseDueTimestamp(task);
+    return dueMs !== null && dueMs < nowMs ? 'deadline' : null;
+  }
+  if (hasValidReminder(task) && Boolean(task.reminderDate)) {
+    return task.reminderDate! < todayStr ? 'reminder' : null;
+  }
+  return null;
+}
+
+/**
+ * Formats a compact unboxed breakdown string (e.g. "3 DL · 2 Rem"), omitting zero counts.
+ */
+export function formatOverdueBreakdown(deadlineCount: number, reminderCount: number): string {
+  const parts: string[] = [];
+  if (deadlineCount > 0) parts.push(`${deadlineCount} DL`);
+  if (reminderCount > 0) parts.push(`${reminderCount} Rem`);
+  return parts.join(' · ');
+}
+
 export function getTaskDeadlineVisualState(
   task: TaskItem,
   templates: NotificationTemplate[]
-): 'normal' | 'in_notif' | 'overdue' {
+): 'normal' | 'in_notif' | 'overdue' | 'missed_reminder' {
   if (task.status !== 'active') return 'normal';
+  const nowMs = Date.now();
+  const todayStr = toDateStr(new Date(nowMs));
+  const overdueKind = getTaskOverdueKind(task, nowMs, todayStr);
+  if (overdueKind === 'deadline') return 'overdue';
+  if (overdueKind === 'reminder') return 'missed_reminder';
+
   const sched = getTaskScheduleInfo(task);
   if (!sched) return 'normal';
 
-  const nowMs = Date.now();
   const targetMs = new Date(`${sched.date}T${sched.time}:00`).getTime();
   if (Number.isNaN(targetMs)) return 'normal';
-  if (sched.mode === 'deadline' && nowMs > targetMs) return 'overdue';
 
-  const todayStr = toDateStr(new Date());
   for (const tr of getTaskTriggerList(task, templates)) {
     if (tr.isDayUnit && tr.daysCount > 0) {
       const [y, m, d] = sched.date.split('-').map(Number);

@@ -118,6 +118,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       ? 'bg-white/80 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 opacity-75'
       : visualState === 'overdue'
       ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-300 dark:border-rose-800/80'
+      : visualState === 'missed_reminder'
+      ? 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-300 dark:border-amber-800/80'
       : visualState === 'in_notif' && hasRem
       ? 'bg-teal-50/60 dark:bg-teal-950/20 border-teal-300 dark:border-teal-800/70'
       : visualState === 'in_notif'
@@ -128,7 +130,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     task.status === 'completed'
       ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
       : hasRem
-      ? visualState === 'in_notif'
+      ? visualState === 'missed_reminder'
+        ? 'bg-amber-600 dark:bg-amber-600 border-amber-600 text-white'
+        : visualState === 'in_notif'
         ? 'bg-teal-600 dark:bg-teal-600 border-teal-600 text-white'
         : 'bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800 text-teal-700 dark:text-teal-300'
       : !hasDl
@@ -535,7 +539,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 {hasDl
                   ? `${visualState === 'overdue' ? 'TERLAMBAT · ' : ''}${formatDisplayDate(task.dueDate, task.dueTime)}`
                   : hasRem
-                  ? `⏰ ${formatDisplayDate(task.reminderDate, task.reminderTime)}`
+                  ? `${visualState === 'missed_reminder' ? 'TERLEWAT · ' : '⏰ '}${formatDisplayDate(task.reminderDate, task.reminderTime)}`
                   : 'Fleksibel'}
               </span>
 
@@ -625,13 +629,19 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 </div>
               </div>
 
-              {(((visualState === 'in_notif' || visualState === 'overdue') && task.status === 'active') ||
+              {(((visualState === 'in_notif' || visualState === 'overdue' || visualState === 'missed_reminder') && task.status === 'active') ||
                 (task.needsDetails && task.status === 'active')) && (
                 <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
                   {visualState === 'overdue' && task.status === 'active' && (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
                       <AlertTriangle className="w-3 h-3 shrink-0" />
-                      Mendesak / Terlambat
+                      TERLAMBAT · Deadline
+                    </span>
+                  )}
+                  {visualState === 'missed_reminder' && task.status === 'active' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                      <Clock className="w-3 h-3 shrink-0" />
+                      TERLEWAT · Pengingat
                     </span>
                   )}
                   {visualState === 'in_notif' && task.status === 'active' && (
@@ -744,7 +754,13 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               className={`rounded-lg border text-left sm:text-right min-w-0 flex-1 sm:flex-initial tabular-nums px-2.5 sm:px-3 py-1.5 sm:min-w-[168px] ${spotlightClass}`}
             >
               <div className="text-[10px] sm:text-[10.5px] font-bold tracking-wide flex items-center sm:justify-end gap-1 leading-tight">
-                {hasRem && <BellRing className="w-3 h-3 shrink-0" />}
+                {visualState === 'overdue' ? (
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                ) : visualState === 'missed_reminder' ? (
+                  <Clock className="w-3 h-3 shrink-0" />
+                ) : (
+                  hasRem && <BellRing className="w-3 h-3 shrink-0" />
+                )}
                 <span className="truncate">{getDeadlineCountdownLabel(task)}</span>
               </div>
               <div className="text-[11px] sm:text-xs font-bold mt-0.5 leading-tight truncate">

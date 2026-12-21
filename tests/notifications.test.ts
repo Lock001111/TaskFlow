@@ -8,6 +8,13 @@ import {
   collectSuppressedKeysOnUserReschedule,
   evaluateTaskNotificationPure,
 } from '../src/lib/notificationLogic.ts';
+import { evaluateDueAndUrgentNotifications } from '../src/lib/notifications.ts';
+import {
+  formatOverdueBreakdown,
+  getTaskDeadlineVisualState,
+  getTaskOverdueKind,
+  toDateStr,
+} from '../src/lib/utils.ts';
 import { APP_CHANGELOG } from '../src/data/changelog.ts';
 import {
   APP_VERSION,
@@ -244,11 +251,137 @@ describe('notificationLogic (Deduplication & Reschedule Suppression)', () => {
   });
 });
 
-describe('changelog & Windows silent updater metadata', () => {
+describe('changelog, Windows updater, tray menu & sidebar cleanup', () => {
   it('contains changelog entry for current APP_VERSION and silent relaunch command in Rust', () => {
     assert.ok(APP_CHANGELOG.some((c) => c.version === APP_VERSION));
     const rustSrc = readFileSync('src-tauri/src/lib.rs', 'utf8');
     assert.match(rustSrc, /launch_silent_windows_installer_and_relaunch/);
     assert.match(rustSrc, /taskflow:\/\/window-shown/);
+    assert.match(rustSrc, /"check_update"/);
+    assert.match(rustSrc, /emit_tray_action\(app,\s*"check-update"\)/);
+
+    const bridgeSrc = readFileSync('src/lib/desktopBridge.ts', 'utf8');
+    assert.match(bridgeSrc, /'check-update'/);
+
+    const appSrc = readFileSync('src/App.tsx', 'utf8');
+    assert.doesNotMatch(appSrc, /<span>Log Perubahan<\/span>/);
+    assert.match(appSrc, /action === 'check-update'/);
+  });
+});
+
+describe('getTaskOverdueKind & formatOverdueBreakdown', () => {
+  it('classifies overdue deadlines and strictly past-date reminder-only tasks', () => {
+    const nowMs = new Date('2026-12-21T15:00:00').getTime();
+    const todayStr = '2026-12-21';
+
+    const overdueDeadline = makeBaseTask({
+      id: 'dl_late',
+      hasDeadline: true,
+      dueDate: '2026-12-21',
+      dueTime: '14:00',
+    });
+    assert.equal(getTaskOverdueKind(overdueDeadline, nowMs, todayStr), 'deadline');
+
+    const missedReminder = makeBaseTask({
+      id: 'rem_missed',
+      hasDeadline: false,
+      dueDate: null,
+      dueTime: null,
+      hasReminder: true,
+      reminderDate: '2026-12-19',
+      reminderTime: '09:00',
+    });
+    assert.equal(getTaskOverdueKind(missedReminder, nowMs, todayStr), 'reminder');
+
+    const todayReminderPastTime = makeBaseTask({
+      id: 'rem_today_past_time',
+      hasDeadline: false,
+      dueDate: null,
+      dueTime: null,
+      hasReminder: true,
+      reminderDate: '2026-12-21',
+      reminderTime: '08:00',
+    });
+    assert.equal(
+      getTaskOverdueKind(todayReminderPastTime, nowMs, todayStr),
+      null,
+      'Reminder on today must NOT be classified as missed even after its time passes'
+    );
+
+    const completedMissedRem = { ...missedReminder, status: 'completed' as const };
+    assert.equal(getTaskOverdueKind(completedMissedRem, nowMs, todayStr), null);
+
+    assert.equal(formatOverdueBreakdown(3, 2), '3 DL · 2 Rem');
+    assert.equal(formatOverdueBreakdown(3, 0), '3 DL');
+    assert.equal(formatOverdueBreakdown(0, 2), '2 Rem');
+    assert.equal(formatOverdueBreakdown(0, 0), '');
+  });
+
+  it('returns missed_reminder visual state for reminder-only task before today', () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 2);
+    const missedRem = makeBaseTask({
+      id: 'rem_vis',
+      hasDeadline: false,
+      dueDate: null,
+      dueTime: null,
+      hasReminder: true,
+      reminderDate: toDateStr(yesterday),
+      reminderTime: '09:00',
+    });
+    assert.equal(getTaskDeadlineVisualState(missedRem, DEFAULT_NOTIF_TEMPLATES), 'missed_reminder');
+
+    const overdueDl = makeBaseTask({
+      id: 'dl_vis',
+      hasDeadline: true,
+      dueDate: toDateStr(yesterday),
+      dueTime: '09:00',
+    });
+    assert.equal(getTaskDeadlineVisualState(overdueDl, DEFAULT_NOTIF_TEMPLATES), 'overdue');
+  });
+});
+
+describe('concurrent overdue reminder deduplication', () => {
+  it('emits a missed reminder dated the 19th strictly once across 3 simultaneous checks', async () => {
+    const remTask = makeBaseTask({
+      id: 'tsk_rem_19',
+      hasDeadline: false,
+      dueDate: null,
+      dueTime: null,
+      hasReminder: true,
+      reminderDate: '2026-12-19',
+      reminderTime: '09:00',
+      notifyOffsets: ['1h', 'on_time'],
+    });
+    const nowMs = new Date('2026-12-21T10:00:00').getTime();
+    let sharedSent: Record<string, string> = {};
+    const dispatchedTags: string[] = [];
+
+    const mockPush = async (_t: string, _b: string, tag: string) => {
+      await new Promise((r) => setTimeout(r, 15));
+      dispatchedTags.push(tag);
+      return true;
+    };
+
+    const runOnce = () =>
+      evaluateDueAndUrgentNotifications({
+        tasks: [remTask],
+        templates: DEFAULT_NOTIF_TEMPLATES,
+        sentNotifications: sharedSent,
+        soundEnabled: false,
+        pushEnabled: true,
+        nowMs,
+        dispatchPushFn: mockPush as typeof import('../src/lib/notifications.ts').dispatchSystemPushNotification,
+        onReserveSentKeys: (keys) => {
+          sharedSent = { ...sharedSent, ...keys };
+        },
+      });
+
+    const results = await Promise.all([runOnce(), runOnce(), runOnce()]);
+    const totalInApp = results.reduce((sum, r) => sum + r.newInApp.length, 0);
+
+    assert.equal(totalInApp, 1, 'Expected strictly 1 in-app notification across 3 concurrent runs');
+    assert.equal(dispatchedTags.length, 1, 'Expected strictly 1 push dispatch across 3 concurrent runs');
+    assert.equal(dispatchedTags[0], buildReminderFollowupKey('tsk_rem_19', '2026-12-21'));
   });
 });

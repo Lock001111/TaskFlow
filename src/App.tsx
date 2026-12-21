@@ -195,10 +195,12 @@ import {
   collectKnownTags,
   computeNextDueDate,
   downloadBlob,
+  formatOverdueBreakdown,
   formatSnoozeLabel,
   getCategoryColor,
   getPriorityMeta,
   getRecurrenceLabel,
+  getTaskOverdueKind,
   groupItemsByCategoryAndSubcategory,
   hasValidDeadline,
   hasValidReminder,
@@ -469,6 +471,9 @@ export default function App() {
   completedHistoryRef.current = completedHistory;
   const lastCloudErrorToastRef = useRef<number>(0);
   const runUrgentCheckRef = useRef<() => Promise<void>>(async () => {});
+  const urgentCheckInFlightRef = useRef<boolean>(false);
+  const urgentCheckRerunRef = useRef<boolean>(false);
+  const handleCheckApkUpdateRef = useRef<(isManual?: boolean) => Promise<void>>(async () => {});
   const sentNotificationsRef = useRef<Record<string, string>>(sentNotifications);
   sentNotificationsRef.current = sentNotifications;
   const inAppNotificationsRef = useRef<InAppNotification[]>(inAppNotifications);
@@ -663,6 +668,7 @@ export default function App() {
     setInAppNotifications,
     showToast,
   });
+  handleCheckApkUpdateRef.current = handleCheckApkUpdate;
 
   const {
     activeSnoozes,
@@ -1523,37 +1529,55 @@ export default function App() {
     if (!hydrated || !dailySyncGateSettled) return;
     const runCheck = async () => {
       if (!dailySyncGateSettledRef.current) return;
-      evaluateDueSnoozesRef.current();
-      const res = await evaluateDueAndUrgentNotifications({
-        tasks,
-        templates: settings.notificationTemplates,
-        sentNotifications: sentNotificationsRef.current,
-        soundEnabled: settings.soundEnabled !== false,
-        pushEnabled: settings.pushEnabled !== false,
-        deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
-        reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
-        categories: settings.categories,
-      });
+      if (urgentCheckInFlightRef.current) {
+        urgentCheckRerunRef.current = true;
+        return;
+      }
+      urgentCheckInFlightRef.current = true;
+      try {
+        evaluateDueSnoozesRef.current();
+        const res = await evaluateDueAndUrgentNotifications({
+          tasks,
+          templates: settings.notificationTemplates,
+          sentNotifications: sentNotificationsRef.current,
+          soundEnabled: settings.soundEnabled !== false,
+          pushEnabled: settings.pushEnabled !== false,
+          deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
+          reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
+          categories: settings.categories,
+          onReserveSentKeys: (keys) => {
+            const nextSent = { ...sentNotificationsRef.current, ...keys };
+            sentNotificationsRef.current = nextSent;
+            setSentNotifications(nextSent);
+          },
+        });
 
-      const hasNewSentKeys = Object.keys(res.newSentKeys).length > 0;
-      if (res.newInApp.length > 0 || hasNewSentKeys) {
-        const nextSentMap = { ...sentNotificationsRef.current, ...res.newSentKeys };
-        sentNotificationsRef.current = nextSentMap;
-        setSentNotifications(nextSentMap);
-        const clearedCutoff = notificationsClearedAtRef.current;
-        const mergedNotifs =
-          res.newInApp.length > 0
-            ? [...res.newInApp, ...inAppNotificationsRef.current]
-                .filter((n) => !clearedCutoff || n.createdAt > clearedCutoff)
-                .slice(0, 80)
-            : inAppNotificationsRef.current;
-        if (res.newInApp.length > 0) {
-          setInAppNotifications(mergedNotifs);
-          res.urgentLogs.forEach((l) => addLog(l.action, l.description));
-          const first = res.newInApp[0];
-          showToast(first.title, first.body, first.urgent ? 'danger' : 'warning');
+        const hasNewSentKeys = Object.keys(res.newSentKeys).length > 0;
+        if (res.newInApp.length > 0 || hasNewSentKeys) {
+          const nextSentMap = { ...sentNotificationsRef.current, ...res.newSentKeys };
+          sentNotificationsRef.current = nextSentMap;
+          setSentNotifications(nextSentMap);
+          const clearedCutoff = notificationsClearedAtRef.current;
+          const mergedNotifs =
+            res.newInApp.length > 0
+              ? [...res.newInApp, ...inAppNotificationsRef.current]
+                  .filter((n) => !clearedCutoff || n.createdAt > clearedCutoff)
+                  .slice(0, 80)
+              : inAppNotificationsRef.current;
+          if (res.newInApp.length > 0) {
+            setInAppNotifications(mergedNotifs);
+            res.urgentLogs.forEach((l) => addLog(l.action, l.description));
+            const first = res.newInApp[0];
+            showToast(first.title, first.body, first.urgent ? 'danger' : 'warning');
+          }
+          syncNotifStateToCloud(mergedNotifs, clearedCutoff, nextSentMap);
         }
-        syncNotifStateToCloud(mergedNotifs, clearedCutoff, nextSentMap);
+      } finally {
+        urgentCheckInFlightRef.current = false;
+        if (urgentCheckRerunRef.current) {
+          urgentCheckRerunRef.current = false;
+          void runUrgentCheckRef.current();
+        }
       }
     };
 
@@ -4402,6 +4426,8 @@ export default function App() {
               'info'
             );
           }
+        } else if (action === 'check-update') {
+          void handleCheckApkUpdateRef.current(true);
         }
       }).then((cleanup) => {
         unsubDesktopTray = cleanup;
@@ -5122,7 +5148,7 @@ export default function App() {
       if (filterStatus === 'with_reminder' && !(t.status === 'active' && hasRem)) return false;
       if (
         filterStatus === 'overdue' &&
-        !(t.status === 'active' && hasDl && dueMs !== null && dueMs < nowMs)
+        getTaskOverdueKind(t, nowMs, todayStr) === null
       ) {
         return false;
       }
@@ -5217,6 +5243,8 @@ export default function App() {
 
     let calActiveCount = 0;
     let calOverdueCount = 0;
+    let calOverdueDeadlineCount = 0;
+    let calOverdueReminderCount = 0;
     let calUpcomingCount = 0;
 
     active.forEach((t) => {
@@ -5228,7 +5256,12 @@ export default function App() {
 
       if (baseDate >= startStr && baseDate <= endStr) {
         calActiveCount += 1;
-        if (hasDl && ms !== null && ms < nowMs) calOverdueCount += 1;
+        const overdueKind = getTaskOverdueKind(t, nowMs, todayStr);
+        if (overdueKind) {
+          calOverdueCount += 1;
+          if (overdueKind === 'deadline') calOverdueDeadlineCount += 1;
+          else calOverdueReminderCount += 1;
+        }
         if (hasDl && ms !== null && ms >= nowMs && ms <= sevenMs) calUpcomingCount += 1;
       }
       if (t.recurrence !== 'none' && t.autoRegenerate) {
@@ -5265,21 +5298,26 @@ export default function App() {
       return Boolean(ds && ds >= startStr && ds <= endStr);
     }).length;
 
+    let overdueDeadlineCount = 0;
+    let overdueReminderCount = 0;
+    for (const t of active) {
+      const kind = getTaskOverdueKind(t, nowMs, todayStr);
+      if (kind === 'deadline') overdueDeadlineCount += 1;
+      else if (kind === 'reminder') overdueReminderCount += 1;
+    }
+
     return {
       active: active.length,
-      overdue: active.filter((t) => {
-        const ms = parseDueTimestamp(t);
-        return hasValidDeadline(t) && ms !== null && ms < nowMs;
-      }).length,
+      overdue: overdueDeadlineCount + overdueReminderCount,
+      overdueDeadlineCount,
+      overdueReminderCount,
       upcoming: active.filter((t) => {
         const ms = parseDueTimestamp(t);
         return hasValidDeadline(t) && ms !== null && ms >= nowMs && ms <= sevenMs;
       }).length,
       completed: completedHistory.length,
       todayActiveCount: active.filter((t) => {
-        const ms = parseDueTimestamp(t);
-        const isOverdue = hasValidDeadline(t) && ms !== null && ms < nowMs;
-        if (isOverdue) return false;
+        if (getTaskOverdueKind(t, nowMs, todayStr) !== null) return false;
         return (
           (hasValidDeadline(t) && t.dueDate === todayStr) ||
           (!hasValidDeadline(t) && hasValidReminder(t) && t.reminderDate === todayStr)
@@ -5292,6 +5330,8 @@ export default function App() {
       ).length,
       calActive: calActiveCount,
       calOverdue: calOverdueCount,
+      calOverdueDeadlineCount,
+      calOverdueReminderCount,
       calUpcoming: calUpcomingCount,
       calCompleted: calCompletedCount,
       historyOnTime: completedHistory.filter((h) => Boolean(h.dueDate) && h.wasOnTime).length,
@@ -5300,8 +5340,7 @@ export default function App() {
         (h) => h.completedAt && new Date(h.completedAt).getTime() >= sevenAgoMs
       ).length,
       todayFocus: active.filter((t) => {
-        const ms = parseDueTimestamp(t);
-        const isOverdue = hasValidDeadline(t) && ms !== null && ms < nowMs;
+        const isOverdue = getTaskOverdueKind(t, nowMs, todayStr) !== null;
         const isToday =
           (hasValidDeadline(t) && t.dueDate === todayStr) ||
           (!hasValidDeadline(t) && hasValidReminder(t) && t.reminderDate === todayStr);
@@ -5447,9 +5486,9 @@ export default function App() {
           let color = '#64748b';
           let order = 5;
 
-          if (hasDl && dueMs !== null && dueMs < nowMs) {
+          if (getTaskOverdueKind(t, nowMs, todayStr) !== null) {
             key = 'overdue';
-            label = 'Terlambat';
+            label = 'Terlambat/Terlewat';
             color = '#e11d48';
             order = 0;
           } else if (hasDl || hasRem) {
@@ -5676,17 +5715,20 @@ export default function App() {
 
   const getGroupUrgencyCounts = useCallback((items: TaskItem[]) => {
     const nowMs = Date.now();
-    const todayStr = toDateStr(new Date());
+    const todayStr = toDateStr(new Date(nowMs));
     let overdueCount = 0;
+    let overdueDeadlineCount = 0;
+    let overdueReminderCount = 0;
     let todayCount = 0;
     for (const t of items) {
       if (t.status !== 'active') continue;
       const hasDl = hasValidDeadline(t) && Boolean(t.dueDate);
       const hasRem = !hasDl && hasValidReminder(t) && Boolean(t.reminderDate);
-      const dueMs = parseDueTimestamp(t);
-      const isOverdue = hasDl && dueMs !== null && dueMs < nowMs;
-      if (isOverdue) {
+      const overdueKind = getTaskOverdueKind(t, nowMs, todayStr);
+      if (overdueKind) {
         overdueCount += 1;
+        if (overdueKind === 'deadline') overdueDeadlineCount += 1;
+        else overdueReminderCount += 1;
       } else if (
         (hasDl && t.dueDate === todayStr) ||
         (hasRem && t.reminderDate === todayStr)
@@ -5694,7 +5736,7 @@ export default function App() {
         todayCount += 1;
       }
     }
-    return { overdueCount, todayCount };
+    return { overdueCount, overdueDeadlineCount, overdueReminderCount, todayCount };
   }, [currentDateKey, clockTick]);
 
   const activeFilterCount =
@@ -6172,22 +6214,6 @@ export default function App() {
                 </span>
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setChangelogModalOpen(true);
-                setSidebarOpen(false);
-              }}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13.5px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer whitespace-nowrap"
-            >
-              <span className="flex items-center gap-2.5">
-                <History className="w-[18px] h-[18px] text-indigo-500" />
-                <span>Log Perubahan</span>
-              </span>
-              <span className="text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 leading-none">
-                v{APP_VERSION}
-              </span>
-            </button>
           </div>
 
           {/* Backup Mini Info */}
@@ -6605,11 +6631,21 @@ export default function App() {
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight">
-                      Terlambat
+                    <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
+                      Terlambat/Terlewat
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1 tabular-nums leading-none">
-                      {stats.overdue}
+                    <div className="flex items-baseline gap-1.5 mt-1 flex-wrap">
+                      <span className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 tabular-nums leading-none">
+                        {stats.overdue}
+                      </span>
+                      {stats.overdue > 0 && (
+                        <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums leading-none whitespace-nowrap">
+                          {formatOverdueBreakdown(
+                            stats.overdueDeadlineCount,
+                            stats.overdueReminderCount
+                          )}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
@@ -6663,11 +6699,21 @@ export default function App() {
                 >
                   <div className="min-w-0 w-full">
                     <div className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
-                      <span className="sm:hidden">Telat</span>
-                      <span className="hidden sm:inline">Terlambat</span>
+                      <span className="sm:hidden">Telat/Lewat</span>
+                      <span className="hidden sm:inline">Terlambat/Terlewat</span>
                     </div>
-                    <div className="text-base sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5 sm:mt-1 tabular-nums leading-none">
-                      {stats.overdue}
+                    <div className="flex items-baseline gap-1.5 mt-0.5 sm:mt-1 flex-wrap">
+                      <span className="text-base sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 tabular-nums leading-none">
+                        {stats.overdue}
+                      </span>
+                      {stats.overdue > 0 && (
+                        <span className="hidden sm:inline text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums leading-none whitespace-nowrap">
+                          {formatOverdueBreakdown(
+                            stats.overdueDeadlineCount,
+                            stats.overdueReminderCount
+                          )}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="hidden sm:flex w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 items-center justify-center shrink-0">
@@ -6762,10 +6808,20 @@ export default function App() {
                 >
                   <div className="min-w-0">
                     <div className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 leading-tight truncate">
-                      Terlambat
+                      Terlambat/Terlewat
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1 tabular-nums leading-none">
-                      {stats.calOverdue}
+                    <div className="flex items-baseline gap-1.5 mt-1 flex-wrap">
+                      <span className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 tabular-nums leading-none">
+                        {stats.calOverdue}
+                      </span>
+                      {stats.calOverdue > 0 && (
+                        <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums leading-none whitespace-nowrap">
+                          {formatOverdueBreakdown(
+                            stats.calOverdueDeadlineCount,
+                            stats.calOverdueReminderCount
+                          )}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
@@ -7490,7 +7546,7 @@ export default function App() {
                                     >
                                       <option value="active">Aktif</option>
                                       <option value="all">Semua Status</option>
-                                      <option value="overdue">Terlambat</option>
+                                      <option value="overdue">Terlambat/Terlewat</option>
                                       <option value="today">Hari Ini</option>
                                       <option value="tomorrow">Besok</option>
                                       <option value="day_after_tomorrow">Lusa</option>
@@ -7880,7 +7936,7 @@ export default function App() {
                     const kanbanCols =
                       kanbanMode === 'schedule'
                         ? [
-                            { key: 'overdue', label: 'Terlambat', accent: 'border-rose-300 dark:border-rose-800 bg-rose-50/50 dark:bg-rose-950/20' },
+                            { key: 'overdue', label: 'Terlambat/Terlewat', accent: 'border-rose-300 dark:border-rose-800 bg-rose-50/50 dark:bg-rose-950/20' },
                             { key: 'today', label: 'Hari Ini', accent: 'border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20' },
                             { key: 'upcoming', label: 'Mendatang', accent: 'border-sky-300 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/20' },
                             { key: 'flexible', label: 'Fleksibel / Tanpa Jadwal', accent: 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60' },
@@ -7902,8 +7958,7 @@ export default function App() {
                       }
                       const hasDl = hasValidDeadline(t) && Boolean(t.dueDate);
                       const hasRem = !hasDl && hasValidReminder(t) && Boolean(t.reminderDate);
-                      const dueMs = parseDueTimestamp(t);
-                      if (hasDl && dueMs !== null && dueMs < nowMs) {
+                      if (getTaskOverdueKind(t, nowMs, todayStr) !== null) {
                         colItemsMap.get('overdue')?.push(t);
                       } else if (
                         (hasDl && t.dueDate && t.dueDate <= todayStr) ||
@@ -8196,8 +8251,20 @@ export default function App() {
                               {catUrgency.overdueCount > 0 && (
                                 <span className="text-rose-600 dark:text-rose-400">
                                   {catUrgency.overdueCount}{' '}
-                                  <span className="hidden sm:inline">terlambat</span>
-                                  <span className="sm:hidden">telat</span>
+                                  <span className="hidden sm:inline">
+                                    {catUrgency.overdueDeadlineCount > 0 && catUrgency.overdueReminderCount > 0
+                                      ? `(${formatOverdueBreakdown(catUrgency.overdueDeadlineCount, catUrgency.overdueReminderCount)})`
+                                      : catUrgency.overdueReminderCount > 0
+                                      ? 'terlewat'
+                                      : 'terlambat'}
+                                  </span>
+                                  <span className="sm:hidden">
+                                    {catUrgency.overdueDeadlineCount > 0 && catUrgency.overdueReminderCount > 0
+                                      ? 'telat/lewat'
+                                      : catUrgency.overdueReminderCount > 0
+                                      ? 'lewat'
+                                      : 'telat'}
+                                  </span>
                                 </span>
                               )}
                               {catUrgency.todayCount > 0 && (
@@ -8259,7 +8326,12 @@ export default function App() {
                                           <span className="inline-flex items-center gap-2 text-[11px] font-semibold tabular-nums">
                                             {subUrgency.overdueCount > 0 && (
                                               <span className="text-rose-600 dark:text-rose-400">
-                                                {subUrgency.overdueCount} terlambat
+                                                {subUrgency.overdueCount}{' '}
+                                                {subUrgency.overdueDeadlineCount > 0 && subUrgency.overdueReminderCount > 0
+                                                  ? `(${formatOverdueBreakdown(subUrgency.overdueDeadlineCount, subUrgency.overdueReminderCount)})`
+                                                  : subUrgency.overdueReminderCount > 0
+                                                  ? 'terlewat'
+                                                  : 'terlambat'}
                                               </span>
                                             )}
                                             {subUrgency.todayCount > 0 && (
@@ -8332,7 +8404,13 @@ export default function App() {
                                               <span className="tabular-nums">
                                                 Lihat {subHiddenItems.length} tugas lainnya
                                                 {subHiddenUrgency.overdueCount > 0
-                                                  ? ` · ${subHiddenUrgency.overdueCount} terlambat`
+                                                  ? ` · ${subHiddenUrgency.overdueCount} ${
+                                                      subHiddenUrgency.overdueDeadlineCount > 0 && subHiddenUrgency.overdueReminderCount > 0
+                                                        ? 'terlambat/terlewat'
+                                                        : subHiddenUrgency.overdueReminderCount > 0
+                                                        ? 'terlewat'
+                                                        : 'terlambat'
+                                                    }`
                                                   : subHiddenUrgency.todayCount > 0
                                                   ? ` · ${subHiddenUrgency.todayCount} hari ini`
                                                   : ''}
@@ -8368,7 +8446,13 @@ export default function App() {
                                             ? ` (${hiddenSubgroupCount} subkategori)`
                                             : ''}
                                           {categoryHiddenUrgency.overdueCount > 0
-                                            ? ` · ${categoryHiddenUrgency.overdueCount} terlambat`
+                                            ? ` · ${categoryHiddenUrgency.overdueCount} ${
+                                                categoryHiddenUrgency.overdueDeadlineCount > 0 && categoryHiddenUrgency.overdueReminderCount > 0
+                                                  ? 'terlambat/terlewat'
+                                                  : categoryHiddenUrgency.overdueReminderCount > 0
+                                                  ? 'terlewat'
+                                                  : 'terlambat'
+                                              }`
                                             : categoryHiddenUrgency.todayCount > 0
                                             ? ` · ${categoryHiddenUrgency.todayCount} hari ini`
                                             : ''}
@@ -8557,8 +8641,20 @@ export default function App() {
                               {secUrgency.overdueCount > 0 && (
                                 <span className="text-rose-600 dark:text-rose-400">
                                   {secUrgency.overdueCount}{' '}
-                                  <span className="hidden sm:inline">terlambat</span>
-                                  <span className="sm:hidden">telat</span>
+                                  <span className="hidden sm:inline">
+                                    {secUrgency.overdueDeadlineCount > 0 && secUrgency.overdueReminderCount > 0
+                                      ? `(${formatOverdueBreakdown(secUrgency.overdueDeadlineCount, secUrgency.overdueReminderCount)})`
+                                      : secUrgency.overdueReminderCount > 0
+                                      ? 'terlewat'
+                                      : 'terlambat'}
+                                  </span>
+                                  <span className="sm:hidden">
+                                    {secUrgency.overdueDeadlineCount > 0 && secUrgency.overdueReminderCount > 0
+                                      ? 'telat/lewat'
+                                      : secUrgency.overdueReminderCount > 0
+                                      ? 'lewat'
+                                      : 'telat'}
+                                  </span>
                                 </span>
                               )}
                               {secUrgency.todayCount > 0 && (
@@ -8632,7 +8728,13 @@ export default function App() {
                                       <span className="tabular-nums">
                                         Lihat {hiddenItems.length} tugas lainnya
                                         {hiddenUrgency.overdueCount > 0
-                                          ? ` · ${hiddenUrgency.overdueCount} terlambat`
+                                          ? ` · ${hiddenUrgency.overdueCount} ${
+                                              hiddenUrgency.overdueDeadlineCount > 0 && hiddenUrgency.overdueReminderCount > 0
+                                                ? 'terlambat/terlewat'
+                                                : hiddenUrgency.overdueReminderCount > 0
+                                                ? 'terlewat'
+                                                : 'terlambat'
+                                            }`
                                           : hiddenUrgency.todayCount > 0
                                           ? ` · ${hiddenUrgency.todayCount} hari ini`
                                           : ''}
@@ -10138,8 +10240,8 @@ export default function App() {
                         setTaskPage(1);
                       }
                     }}
-                    title="Filter Cepat Tugas Terlambat"
-                    aria-label="Filter Terlambat"
+                    title="Filter Cepat Tugas Terlambat/Terlewat"
+                    aria-label="Filter Terlambat/Terlewat"
                     className={`inline-flex items-center gap-1.5 ${btnBasePad} rounded-lg border font-semibold cursor-pointer transition-colors ${
                       isOverdueOn
                         ? 'bg-rose-600 border-rose-600 text-white'
@@ -10147,7 +10249,7 @@ export default function App() {
                     }`}
                   >
                     <AlertTriangle className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                    <span className={showLabels ? '' : 'sr-only'}>Terlambat</span>
+                    <span className={showLabels ? '' : 'sr-only'}>Terlambat/Terlewat</span>
                   </button>
                 );
               }

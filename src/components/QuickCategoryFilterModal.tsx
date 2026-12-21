@@ -148,7 +148,7 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
     }
     if (currentActiveFilters.status && currentActiveFilters.status !== 'all' && currentActiveFilters.status !== 'active') {
       const statusMap: Record<string, string> = {
-        overdue: 'Terlambat',
+        overdue: 'Terlambat/Terlewat',
         today: 'Hari Ini',
         tomorrow: 'Besok',
         day_after_tomorrow: 'Lusa',
@@ -532,7 +532,7 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
                 >
                   <option value="all">Semua Status</option>
                   <option value="active">Hanya Aktif</option>
-                  <option value="overdue">Terlambat</option>
+                  <option value="overdue">Terlambat/Terlewat</option>
                   <option value="today">Hari Ini</option>
                   <option value="tomorrow">Besok</option>
                   <option value="day_after_tomorrow">Lusa</option>
@@ -712,7 +712,7 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
                   icon: 'flame',
                 },
                 {
-                  label: 'Terlambat Prioritas',
+                  label: 'Terlambat/Terlewat Prioritas',
                   status: 'overdue',
                   priority: 'high',
                   color: '#f59e0b',
@@ -838,7 +838,7 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
                   if (item.status && item.status !== 'all') {
                     const statusLabels: Record<string, string> = {
                       active: 'Aktif',
-                      overdue: 'Terlambat',
+                      overdue: 'Terlambat/Terlewat',
                       today: 'Hari Ini',
                       tomorrow: 'Besok',
                       day_after_tomorrow: 'Lusa',

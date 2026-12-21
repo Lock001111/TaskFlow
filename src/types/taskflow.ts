@@ -68,7 +68,7 @@ export const ALL_FLOATING_BAR_ACTIONS: { id: FloatingBarActionId; label: string;
   { id: 'density', label: 'Mode Padat / Normal', shortLabel: 'Padat' },
   { id: 'viewMode', label: 'Tampilan Daftar / Kanban', shortLabel: 'Kanban' },
   { id: 'filterPanel', label: 'Buka / Tutup Panel Filter', shortLabel: 'Filter' },
-  { id: 'overdue', label: 'Filter Cepat Terlambat', shortLabel: 'Terlambat' },
+  { id: 'overdue', label: 'Filter Cepat Terlambat/Terlewat', shortLabel: 'Terlambat/Terlewat' },
   { id: 'today', label: 'Filter Cepat Hari Ini', shortLabel: 'Hari Ini' },
   { id: 'tomorrow', label: 'Filter Cepat Besok', shortLabel: 'Besok' },
   { id: 'dayAfterTomorrow', label: 'Filter Cepat Lusa', shortLabel: 'Lusa' },

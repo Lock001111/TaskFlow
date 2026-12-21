@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   BellRing,
   CalendarPlus,
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   ExternalLink,
   Hash,
   Pin,
@@ -24,11 +26,11 @@ import {
   formatDisplayDate,
   formatShortDateTime,
   getPriorityMeta,
+  getTaskOverdueKind,
   hasValidDeadline,
   hasValidReminder,
   isSafeHttpUrl,
   isValidDateStr,
-  parseDueTimestamp,
   toDateStr,
 } from '../lib/utils';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -246,6 +248,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     const startStr = toDateStr(new Date(calYear, calMonth, 1));
     const endStr = toDateStr(new Date(calYear, calMonth + 1, 0));
     const nowMs = Date.now();
+    const todayStr = toDateStr(new Date(nowMs));
     const sevenMs = nowMs + 7 * 86400000;
     const highlightedDates = new Set<string>();
 
@@ -290,8 +293,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           highlightedDates.add(ds);
           taskItems.push({ dateStr: ds, entry });
         } else if (activeCardFilter === 'overdue') {
-          const ms = parseDueTimestamp(t);
-          if (!entry.isProjected && hasValidDeadline(t) && ms !== null && ms < nowMs) {
+          if (!entry.isProjected && getTaskOverdueKind(t, nowMs, todayStr) !== null) {
             highlightedDates.add(ds);
             taskItems.push({ dateStr: ds, entry });
           }
@@ -311,7 +313,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     taskItems.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
     const labelMap: Record<Exclude<CalendarCardFilter, 'none' | 'completed'>, string> = {
       active: 'Tugas Aktif di Kalender Ini',
-      overdue: 'Terlambat di Kalender Ini',
+      overdue: 'Terlambat/Terlewat di Kalender Ini',
       upcoming: '7 Hari Kedepan di Kalender Ini',
     };
     return {
@@ -719,6 +721,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   {cardFilterResult.taskItems.map(({ dateStr, entry }, idx) => {
                     const { task, isProjected, isReminder } = entry;
                     const prio = getPriorityMeta(task.priority);
+                    const overdueKind = !isProjected
+                      ? getTaskOverdueKind(task, Date.now(), todayStr)
+                      : null;
                     const schedTime = isReminder
                       ? task.reminderTime || '09:00'
                       : task.dueTime || '09:00';
@@ -726,7 +731,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       <div
                         key={`cal_flt_${task.id}_${dateStr}_${idx}`}
                         className={`p-2.5 rounded-lg border space-y-1.5 ${
-                          isReminder
+                          overdueKind === 'deadline'
+                            ? 'border-rose-200 dark:border-rose-800/80 bg-rose-50/50 dark:bg-rose-950/20'
+                            : overdueKind === 'reminder'
+                            ? 'border-amber-200 dark:border-amber-800/80 bg-amber-50/50 dark:bg-amber-950/20'
+                            : isReminder
                             ? 'border-teal-200 dark:border-teal-800/70 bg-teal-50/40 dark:bg-teal-950/20'
                             : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50'
                         }`}
@@ -761,9 +770,23 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                          <span>
-                            {formatDisplayDate(dateStr, schedTime)} · {task.category}
-                            {isProjected ? ' · Berulang' : ''}
+                          <span className="inline-flex items-center gap-1.5 flex-wrap">
+                            {overdueKind === 'deadline' && (
+                              <span className="inline-flex items-center gap-0.5 font-semibold text-rose-700 dark:text-rose-300">
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                Terlambat ·
+                              </span>
+                            )}
+                            {overdueKind === 'reminder' && (
+                              <span className="inline-flex items-center gap-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                                <Clock className="w-3 h-3 shrink-0" />
+                                Terlewat ·
+                              </span>
+                            )}
+                            <span>
+                              {formatDisplayDate(dateStr, schedTime)} · {task.category}
+                              {isProjected ? ' · Berulang' : ''}
+                            </span>
                           </span>
                           {!isProjected && (
                             <div className="flex items-center gap-1.5">
@@ -906,6 +929,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <>
                 {dayTasks.map(({ task, isProjected, isReminder }, idx) => {
                   const prio = getPriorityMeta(task.priority);
+                  const overdueKind = !isProjected
+                    ? getTaskOverdueKind(task, Date.now(), todayStr)
+                    : null;
                   const schedTime = isReminder
                     ? task.reminderTime || '09:00'
                     : task.dueTime || '09:00';
@@ -913,7 +939,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <div
                       key={`${task.id}_${idx}`}
                       className={`p-3 rounded-lg border space-y-2 ${
-                        isReminder
+                        overdueKind === 'deadline'
+                          ? 'border-rose-200 dark:border-rose-800/80 bg-rose-50/50 dark:bg-rose-950/20'
+                          : overdueKind === 'reminder'
+                          ? 'border-amber-200 dark:border-amber-800/80 bg-amber-50/50 dark:bg-amber-950/20'
+                          : isReminder
                           ? 'border-teal-200 dark:border-teal-800/70 bg-teal-50/40 dark:bg-teal-950/20'
                           : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50'
                       }`}
@@ -945,7 +975,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                        {isReminder && (
+                        {overdueKind === 'deadline' && (
+                          <span className="inline-flex items-center gap-1 font-semibold text-rose-700 dark:text-rose-300 text-[10.5px]">
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            Terlambat
+                          </span>
+                        )}
+                        {overdueKind === 'reminder' && (
+                          <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300 text-[10.5px]">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            Terlewat
+                          </span>
+                        )}
+                        {isReminder && !overdueKind && (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-semibold text-[10px]">
                             <BellRing className="w-2.5 h-2.5" />
                             Pengingat (Tanpa Deadline)

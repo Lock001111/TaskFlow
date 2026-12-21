@@ -4,6 +4,7 @@ import {
   BrushCleaning,
   Calendar,
   CheckSquare,
+  Clock,
   Sparkles,
   SunMedium,
   X,
@@ -12,11 +13,12 @@ import type { CategoryGroup, TaskItem } from '../types/taskflow';
 import {
   addDays,
   formatDisplayDate,
+  formatOverdueBreakdown,
   getCategoryColor,
   getPriorityMeta,
+  getTaskOverdueKind,
   hasValidDeadline,
   hasValidReminder,
-  parseDueTimestamp,
   toDateStr,
 } from '../lib/utils';
 
@@ -42,19 +44,23 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
   const todayStr = toDateStr(new Date());
   const tomorrowStr = toDateStr(addDays(new Date(), 1));
 
-  const { overdueTasks, todayTasks, next7Count } = useMemo(() => {
+  const { overdueTasks, overdueDeadlineCount, overdueReminderCount, todayTasks, next7Count } = useMemo(() => {
     const nowMs = Date.now();
     const active = tasks.filter((t) => t.status === 'active');
     const overdue: TaskItem[] = [];
     const today: TaskItem[] = [];
     const next7End = toDateStr(addDays(new Date(), 7));
     let n7 = 0;
+    let dlCount = 0;
+    let remCount = 0;
 
     active.forEach((t) => {
       const hasDl = hasValidDeadline(t);
-      const dueMs = parseDueTimestamp(t);
-      if (hasDl && dueMs !== null && dueMs < nowMs) {
+      const kind = getTaskOverdueKind(t, nowMs, todayStr);
+      if (kind) {
         overdue.push(t);
+        if (kind === 'deadline') dlCount += 1;
+        else remCount += 1;
       } else if (
         (hasDl && t.dueDate === todayStr) ||
         (hasValidReminder(t) && t.reminderDate === todayStr)
@@ -65,7 +71,13 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
       if (d && d >= todayStr && d <= next7End) n7 += 1;
     });
 
-    return { overdueTasks: overdue, todayTasks: today, next7Count: n7 };
+    return {
+      overdueTasks: overdue,
+      overdueDeadlineCount: dlCount,
+      overdueReminderCount: remCount,
+      todayTasks: today,
+      next7Count: n7,
+    };
   }, [tasks, todayStr, open]);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -180,10 +192,17 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
             <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 p-2.5 sm:p-3">
               <div className="text-[10.5px] sm:text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1 truncate">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Terlambat</span>
+                <span className="truncate">Terlambat/Terlewat</span>
               </div>
-              <div className="text-lg sm:text-xl font-bold text-rose-700 dark:text-rose-300 tabular-nums mt-0.5">
-                {overdueTasks.length}
+              <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap">
+                <span className="text-lg sm:text-xl font-bold text-rose-700 dark:text-rose-300 tabular-nums">
+                  {overdueTasks.length}
+                </span>
+                {overdueTasks.length > 0 && (
+                  <span className="text-[10.5px] font-semibold text-slate-600 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                    {formatOverdueBreakdown(overdueDeadlineCount, overdueReminderCount)}
+                  </span>
+                )}
               </div>
             </div>
             <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/30 p-2.5 sm:p-3">
@@ -225,7 +244,7 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
                     onClick={() => setSelectedIds(overdueTasks.map((t) => t.id))}
                     className="px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-800 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                   >
-                    Hanya Terlambat
+                    Hanya Terlambat/Terlewat
                   </button>
                   <button
                     type="button"
@@ -241,7 +260,9 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
 
               <div className="space-y-1.5 max-h-[34vh] overflow-y-auto pr-1">
                 {allDigestTasks.map((t) => {
-                  const isOver = overdueTasks.some((o) => o.id === t.id);
+                  const overdueKind = getTaskOverdueKind(t, Date.now(), todayStr);
+                  const isOverDeadline = overdueKind === 'deadline';
+                  const isMissedRem = overdueKind === 'reminder';
                   const checked = selectedIds.includes(t.id);
                   const prio = getPriorityMeta(t.priority);
                   const catColor = getCategoryColor(categories, t.category);
@@ -252,6 +273,8 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
                       className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border transition-colors ${
                         checked
                           ? 'border-indigo-300 dark:border-indigo-700 bg-indigo-50/50 dark:bg-indigo-950/30'
+                          : isMissedRem
+                          ? 'border-amber-200 dark:border-amber-900/70 bg-amber-50/40 dark:bg-amber-950/15'
                           : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
                       }`}
                     >
@@ -270,12 +293,22 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
                           <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
                             {t.title}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap tabular-nums">
                             <span>{t.category}</span>
                             <span>·</span>
-                            <span className={isOver ? 'text-rose-600 dark:text-rose-400 font-semibold' : ''}>
-                              {isOver ? `Terlambat (${schedDate})` : `Hari Ini (${schedDate})`}
-                            </span>
+                            {isOverDeadline ? (
+                              <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-300 font-semibold">
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                Terlambat ({schedDate})
+                              </span>
+                            ) : isMissedRem ? (
+                              <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 font-semibold">
+                                <Clock className="w-3 h-3 shrink-0" />
+                                Terlewat ({schedDate})
+                              </span>
+                            ) : (
+                              <span>Hari Ini ({schedDate})</span>
+                            )}
                           </div>
                         </div>
                       </label>

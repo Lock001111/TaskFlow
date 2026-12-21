@@ -213,6 +213,9 @@ export async function requestPushNotificationPermission(): Promise<NotificationP
   return await Notification.requestPermission();
 }
 
+const AUTOMATED_PUSH_TAG_DEDUPE_MS = 120_000;
+const recentAutomatedPushTags = new Map<string, number>();
+
 export async function dispatchSystemPushNotification(
   title: string,
   body: string,
@@ -221,8 +224,24 @@ export async function dispatchSystemPushNotification(
   taskId?: string,
   scheduleAt?: Date,
   kind: 'deadline' | 'reminder' = 'deadline',
-  snoozeMinutes?: number
+  snoozeMinutes?: number,
+  optionsOverride?: { dedupeTag?: boolean }
 ): Promise<boolean> {
+  if (optionsOverride?.dedupeTag && tag) {
+    const now = Date.now();
+    // Prune stale entries occasionally so memory stays bounded.
+    if (recentAutomatedPushTags.size > 200) {
+      for (const [k, ts] of recentAutomatedPushTags.entries()) {
+        if (now - ts > AUTOMATED_PUSH_TAG_DEDUPE_MS) recentAutomatedPushTags.delete(k);
+      }
+    }
+    const prevTs = recentAutomatedPushTags.get(tag);
+    if (prevTs && now - prevTs < AUTOMATED_PUSH_TAG_DEDUPE_MS) {
+      return false;
+    }
+    recentAutomatedPushTags.set(tag, now);
+  }
+
   const effectiveSnooze = Math.max(
     1,
     Math.min(10080, Math.round(Number(snoozeMinutes ?? (kind === 'reminder' ? 60 : 15)) || 15))
@@ -836,6 +855,9 @@ export async function evaluateDueAndUrgentNotifications(params: {
   pushEnabled: boolean;
   deadlineSnoozeMinutes?: number;
   reminderSnoozeMinutes?: number;
+  onReserveSentKeys?: (keys: Record<string, string>) => void;
+  nowMs?: number;
+  dispatchPushFn?: typeof dispatchSystemPushNotification;
 }): Promise<EvaluatedNotificationResult> {
   const {
     tasks,
@@ -846,16 +868,30 @@ export async function evaluateDueAndUrgentNotifications(params: {
     pushEnabled,
     deadlineSnoozeMinutes = 15,
     reminderSnoozeMinutes = 60,
+    onReserveSentKeys,
+    nowMs = Date.now(),
+    dispatchPushFn = dispatchSystemPushNotification,
   } = params;
   const settingsLike = { deadlineSnoozeMinutes, reminderSnoozeMinutes };
-  const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const newInApp: InAppNotification[] = [];
   const newSentKeys: Record<string, string> = {};
+  const seenBatchKeys = new Set<string>();
   const urgentLogs: { action: string; description: string }[] = [];
+  const pendingPushes: {
+    title: string;
+    body: string;
+    key: string;
+    isUrgent: boolean;
+    taskId: string;
+    kind: 'deadline' | 'reminder';
+    snoozeMins: number;
+  }[] = [];
   let hasDeadlineAlert = false;
   let hasReminderAlert = false;
 
+  // Evaluate and reserve all notification keys synchronously before any async push dispatch
+  // so overlapping checks can never emit the same overdue reminder multiple times.
   for (const task of tasks) {
     const evaluated = evaluateTaskNotificationPure({
       task,
@@ -865,7 +901,8 @@ export async function evaluateDueAndUrgentNotifications(params: {
     });
 
     for (const supKey of evaluated.suppressedKeys) {
-      if (!sentNotifications[supKey]) {
+      if (!sentNotifications[supKey] && !seenBatchKeys.has(supKey)) {
+        seenBatchKeys.add(supKey);
         newSentKeys[supKey] = nowIso;
       }
     }
@@ -873,6 +910,9 @@ export async function evaluateDueAndUrgentNotifications(params: {
     if (!evaluated.emit) continue;
 
     const item = evaluated.emit;
+    if (sentNotifications[item.key] || seenBatchKeys.has(item.key)) continue;
+    seenBatchKeys.add(item.key);
+
     const snoozeMins = resolveTaskSnoozeMinutes(task, categories, settingsLike, item.kind);
     newSentKeys[item.key] = nowIso;
     newInApp.push({
@@ -891,17 +931,34 @@ export async function evaluateDueAndUrgentNotifications(params: {
     else hasReminderAlert = true;
 
     if (pushEnabled) {
-      await dispatchSystemPushNotification(
-        item.title,
-        item.body,
-        item.key,
-        item.isUrgent,
-        task.id,
-        undefined,
-        item.kind,
-        snoozeMins
-      );
+      pendingPushes.push({
+        title: item.title,
+        body: item.body,
+        key: item.key,
+        isUrgent: item.isUrgent,
+        taskId: task.id,
+        kind: item.kind,
+        snoozeMins,
+      });
     }
+  }
+
+  if (Object.keys(newSentKeys).length > 0 && onReserveSentKeys) {
+    onReserveSentKeys(newSentKeys);
+  }
+
+  for (const p of pendingPushes) {
+    await dispatchPushFn(
+      p.title,
+      p.body,
+      p.key,
+      p.isUrgent,
+      p.taskId,
+      undefined,
+      p.kind,
+      p.snoozeMins,
+      { dedupeTag: true }
+    );
   }
 
   if (hasDeadlineAlert) {

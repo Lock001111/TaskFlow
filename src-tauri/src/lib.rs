@@ -1189,6 +1189,8 @@ pub fn run() {
                 MenuItem::with_id(app, "calendar", "Kalender Jadwal", true, None::<&str>)?;
             let sync_item =
                 MenuItem::with_id(app, "sync", "Sinkronisasi Sekarang", true, None::<&str>)?;
+            let check_update_item =
+                MenuItem::with_id(app, "check_update", "Cek Update", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
 
             let sep = PredefinedMenuItem::separator(app)?;
@@ -1200,6 +1202,7 @@ pub fn run() {
                     &myday_item,
                     &calendar_item,
                     &sync_item,
+                    &check_update_item,
                     &sep,
                     &quit_item,
                 ],
@@ -1214,6 +1217,7 @@ pub fn run() {
                     "myday" => emit_tray_action(app, "myday"),
                     "calendar" => emit_tray_action(app, "calendar"),
                     "sync" => emit_tray_action(app, "sync"),
+                    "check_update" => emit_tray_action(app, "check-update"),
                     "quit" => {
                         app.exit(0);
                     }

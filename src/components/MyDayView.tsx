@@ -33,6 +33,7 @@ import {
   getCategoryColor,
   getPriorityMeta,
   getTaskDeadlineVisualState,
+  getTaskOverdueKind,
   groupItemsByCategoryAndSubcategory,
   hasValidDeadline,
   hasValidReminder,
@@ -270,6 +271,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
         const state = getTaskDeadlineVisualState(t, templates);
         return (
           state === 'overdue' ||
+          state === 'missed_reminder' ||
           (t.priority === 'critical' && (!hasValidDeadline(t) || (t.dueDate || '') <= todayStr))
         );
       }),
@@ -306,9 +308,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
     const sevenMs = nowMs + 7 * 86400000;
     if (focusScope === 'today') {
       return activeTasks.filter((t) => {
-        const ms = parseDueTimestamp(t);
-        const isOverdue = hasValidDeadline(t) && ms !== null && ms < nowMs;
-        if (isOverdue) return false;
+        if (getTaskOverdueKind(t, nowMs, todayStr) !== null) return false;
         return (
           (hasValidDeadline(t) && t.dueDate === todayStr) ||
           (!hasValidDeadline(t) && hasValidReminder(t) && t.reminderDate === todayStr)
@@ -317,10 +317,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
     }
     if (focusScope === 'active') return activeTasks;
     if (focusScope === 'overdue') {
-      return activeTasks.filter((t) => {
-        const ms = parseDueTimestamp(t);
-        return hasValidDeadline(t) && ms !== null && ms < nowMs;
-      });
+      return activeTasks.filter((t) => getTaskOverdueKind(t, nowMs, todayStr) !== null);
     }
     if (focusScope === 'upcoming') {
       return activeTasks.filter((t) => {
@@ -347,9 +344,9 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
     const catColor = getCategoryColor(categories, task.category);
     const hasDl = hasValidDeadline(task);
     const hasRem = !hasDl && hasValidReminder(task);
-    const isTaskOverdue =
-      badge === 'overdue' ||
-      (hasDl && (parseDueTimestamp(task) ?? Infinity) < Date.now());
+    const overdueKind = getTaskOverdueKind(task, Date.now(), todayStr);
+    const isOverdueDeadline = overdueKind === 'deadline';
+    const isMissedReminder = overdueKind === 'reminder';
     const doneSubs = (task.subtasks || []).filter((s) => s.done).length;
     const tags = task.tags || [];
 
@@ -363,8 +360,10 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
         >
           <div
             className={`rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 transition-colors ${
-            isTaskOverdue
+            isOverdueDeadline
               ? 'border-rose-200 dark:border-rose-900/70 bg-rose-50/60 dark:bg-rose-950/20'
+              : isMissedReminder
+              ? 'border-amber-200 dark:border-amber-900/70 bg-amber-50/60 dark:bg-amber-950/20'
               : badge === 'inbox'
               ? 'border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/15'
               : hasRem
@@ -422,12 +421,31 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
                   </>
                 )}
                 {hasDl ? (
-                  <span className={isTaskOverdue ? 'text-rose-600 dark:text-rose-400 font-semibold' : ''}>
+                  <span
+                    className={
+                      isOverdueDeadline
+                        ? 'inline-flex items-center gap-0.5 text-rose-700 dark:text-rose-300 font-semibold'
+                        : ''
+                    }
+                  >
+                    {isOverdueDeadline && <AlertTriangle className="w-2.5 h-2.5 shrink-0" />}
+                    {isOverdueDeadline ? 'TERLAMBAT · ' : ''}
                     {formatDisplayDate(task.dueDate, task.dueTime)}
                   </span>
                 ) : hasRem ? (
-                  <span className="inline-flex items-center gap-0.5 text-teal-700 dark:text-teal-300 font-medium">
-                    <BellRing className="w-2.5 h-2.5" />
+                  <span
+                    className={`inline-flex items-center gap-0.5 font-semibold ${
+                      isMissedReminder
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-teal-700 dark:text-teal-300 font-medium'
+                    }`}
+                  >
+                    {isMissedReminder ? (
+                      <Clock className="w-2.5 h-2.5 shrink-0" />
+                    ) : (
+                      <BellRing className="w-2.5 h-2.5 shrink-0" />
+                    )}
+                    {isMissedReminder ? 'TERLEWAT · ' : ''}
                     {formatDisplayDate(task.reminderDate, task.reminderTime)}
                   </span>
                 ) : (
@@ -520,8 +538,10 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
       >
         <div
           className={`rounded-xl border p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 transition-colors ${
-          isTaskOverdue
+          isOverdueDeadline
             ? 'border-rose-200 dark:border-rose-900/70 bg-rose-50/60 dark:bg-rose-950/20'
+            : isMissedReminder
+            ? 'border-amber-200 dark:border-amber-900/70 bg-amber-50/60 dark:bg-amber-950/20'
             : badge === 'inbox'
             ? 'border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/15'
             : hasRem
@@ -569,11 +589,32 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
               </span>
               <span aria-hidden="true">·</span>
               {hasDl ? (
-                <span>Deadline: {formatDisplayDate(task.dueDate, task.dueTime)}</span>
+                <span
+                  className={
+                    isOverdueDeadline
+                      ? 'inline-flex items-center gap-1 text-rose-700 dark:text-rose-300 font-semibold'
+                      : ''
+                  }
+                >
+                  {isOverdueDeadline && <AlertTriangle className="w-3 h-3 shrink-0" />}
+                  {isOverdueDeadline ? 'TERLAMBAT · ' : 'Deadline: '}
+                  {formatDisplayDate(task.dueDate, task.dueTime)}
+                </span>
               ) : hasRem ? (
-                <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 font-medium">
-                  <BellRing className="w-3 h-3" />
-                  Pengingat: {formatDisplayDate(task.reminderDate, task.reminderTime)}
+                <span
+                  className={`inline-flex items-center gap-1 font-medium ${
+                    isMissedReminder
+                      ? 'text-amber-700 dark:text-amber-300 font-semibold'
+                      : 'text-teal-700 dark:text-teal-300'
+                  }`}
+                >
+                  {isMissedReminder ? (
+                    <Clock className="w-3 h-3 shrink-0" />
+                  ) : (
+                    <BellRing className="w-3 h-3 shrink-0" />
+                  )}
+                  {isMissedReminder ? 'TERLEWAT · ' : 'Pengingat: '}
+                  {formatDisplayDate(task.reminderDate, task.reminderTime)}
                 </span>
               ) : (
                 <span>Tanpa Deadline</span>
@@ -945,9 +986,9 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
       badge: 'scoped',
     },
     overdue: {
-      title: 'Tugas Terlambat',
-      subtitle: 'Tugas dengan batas waktu terlewat yang perlu segera ditindaklanjuti.',
-      emptyText: 'Tidak ada tugas yang terlambat. Mantap!',
+      title: 'Terlambat & Terlewat',
+      subtitle: 'Deadline terlambat dan pengingat yang telah melewati tanggalnya.',
+      emptyText: 'Tidak ada tugas terlambat atau pengingat terlewat. Mantap!',
       icon: <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
       badge: 'overdue',
     },
@@ -1105,7 +1146,7 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
             <section className="space-y-2.5">
               <h3 className="text-xs font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400 flex items-center gap-1.5 px-1">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                Mendesak & Terlambat ({urgentOverdue.length})
+                Mendesak & Terlambat/Terlewat ({urgentOverdue.length})
               </h3>
               {renderGroupedTaskList(urgentOverdue, 'urgent', 'overdue')}
             </section>

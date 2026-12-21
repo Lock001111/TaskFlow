@@ -1,4 +1,4 @@
-export type DesktopTrayAction = 'quick-add' | 'myday' | 'calendar' | 'sync';
+export type DesktopTrayAction = 'quick-add' | 'myday' | 'calendar' | 'sync' | 'check-update';
 
 export interface DesktopInfo {
   version: string;
@@ -388,7 +388,8 @@ export async function subscribeDesktopTrayActions(
         payload === 'quick-add' ||
         payload === 'myday' ||
         payload === 'calendar' ||
-        payload === 'sync'
+        payload === 'sync' ||
+        payload === 'check-update'
       ) {
         onAction(payload);
       }
