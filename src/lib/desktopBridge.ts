@@ -451,3 +451,26 @@ export async function subscribeDesktopQuickAddReset(
     return () => {};
   }
 }
+
+export async function subscribeDesktopWindowShown(
+  onShown: () => void
+): Promise<() => void> {
+  if (!isTauriDesktopRuntime()) return () => {};
+  const listen = getTauriListen();
+  if (!listen) return () => {};
+  try {
+    const unlisten = await listen<unknown>('taskflow://window-shown', () => {
+      onShown();
+    });
+    return () => {
+      try {
+        unlisten();
+      } catch {
+        // Ignore unlisten error
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}
+

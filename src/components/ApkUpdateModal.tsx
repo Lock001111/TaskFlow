@@ -471,7 +471,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
                 <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>
-                    Unduhan selesai! Memasang pembaruan secara langsung (timpa otomatis tanpa uninstall) — aplikasi akan menutup dan terbuka kembali.
+                    Unduhan selesai! Memasang pembaruan secara otomatis tanpa wizard — aplikasi akan menutup sebentar lalu terbuka ulang di versi terbaru.
                   </span>
                 </div>
               )}

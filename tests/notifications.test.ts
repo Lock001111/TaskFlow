@@ -1,0 +1,254 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  buildOverdueKey,
+  buildReminderFollowupKey,
+  buildTriggerKey,
+  collectSuppressedKeysOnUserReschedule,
+  evaluateTaskNotificationPure,
+} from '../src/lib/notificationLogic.ts';
+import { APP_CHANGELOG } from '../src/data/changelog.ts';
+import {
+  APP_VERSION,
+  DEFAULT_NOTIF_TEMPLATES,
+  type TaskItem,
+} from '../src/types/taskflow.ts';
+
+function makeBaseTask(overrides: Partial<TaskItem> = {}): TaskItem {
+  return {
+    id: 'tsk_test_1',
+    title: 'Bayar Tagihan Cloud',
+    description: 'Cek invoice bulanan',
+    category: 'Keuangan',
+    subcategory: '',
+    priority: 'high',
+    hasDeadline: true,
+    dueDate: '2026-12-21',
+    dueTime: '09:00',
+    hasReminder: false,
+    reminderDate: null,
+    reminderTime: null,
+    recurrence: 'none',
+    customIntervalValue: 1,
+    customIntervalUnit: 'days',
+    autoRegenerate: true,
+    resetSubtasksOnRepeat: true,
+    status: 'active',
+    cycleCount: 1,
+    createdAt: '2026-12-01T08:00:00.000Z',
+    updatedAt: '2026-12-01T08:00:00.000Z',
+    completedAt: null,
+    notifyOffsets: ['H-1', '1h', 'on_time'],
+    customNotifs: [],
+    tags: [],
+    subtasks: [],
+    ...overrides,
+  };
+}
+
+describe('notificationLogic (Deduplication & Reschedule Suppression)', () => {
+  it('emits ONLY overdue notification and suppresses missed H-n & Hari-H triggers for overdue deadline tasks', () => {
+    // Task deadline was 2026-12-19 09:00, now is 2026-12-21 10:00 (2 days overdue)
+    const overdueTask = makeBaseTask({
+      id: 'tsk_overdue',
+      dueDate: '2026-12-19',
+      dueTime: '09:00',
+      notifyOffsets: ['H-1', '1h', 'on_time'],
+    });
+    const nowMs = new Date('2026-12-21T10:00:00').getTime();
+
+    const firstEval = evaluateTaskNotificationPure({
+      task: overdueTask,
+      templates: DEFAULT_NOTIF_TEMPLATES,
+      sentNotifications: {},
+      nowMs,
+    });
+
+    assert.ok(firstEval.emit);
+    assert.equal(firstEval.emit.key, buildOverdueKey('tsk_overdue', '2026-12-21'));
+    assert.match(firstEval.emit.title, /^Terlambat:/);
+    assert.equal(firstEval.emit.isUrgent, true);
+
+    assert.ok(
+      firstEval.suppressedKeys.includes(
+        buildTriggerKey('tsk_overdue', 'deadline', '2026-12-19', '09:00', 'H-1')
+      )
+    );
+    assert.ok(
+      firstEval.suppressedKeys.includes(
+        buildTriggerKey('tsk_overdue', 'deadline', '2026-12-19', '09:00', '1h')
+      )
+    );
+    assert.ok(
+      firstEval.suppressedKeys.includes(
+        buildTriggerKey('tsk_overdue', 'deadline', '2026-12-19', '09:00', 'on_time')
+      )
+    );
+
+    // Second evaluation same day after recording overdueKey + suppressedKeys emits nothing
+    const nextSent: Record<string, string> = {
+      [firstEval.emit.key]: new Date(nowMs).toISOString(),
+    };
+    for (const k of firstEval.suppressedKeys) {
+      nextSent[k] = new Date(nowMs).toISOString();
+    }
+    const secondEval = evaluateTaskNotificationPure({
+      task: overdueTask,
+      templates: DEFAULT_NOTIF_TEMPLATES,
+      sentNotifications: nextSent,
+      nowMs: nowMs + 60_000,
+    });
+    assert.equal(secondEval.emit, null);
+  });
+
+  it('picks only the latest due trigger when multiple upcoming deadline triggers passed simultaneously', () => {
+    // Task due 2026-12-21 15:00; app opens at 2026-12-21 14:30 -> both 1d and 1h passed
+    const task = makeBaseTask({
+      id: 'tsk_multi_due',
+      dueDate: '2026-12-21',
+      dueTime: '15:00',
+      notifyOffsets: ['H-1', '1h', 'on_time'],
+    });
+    const nowMs = new Date('2026-12-21T14:30:00').getTime();
+
+    const res = evaluateTaskNotificationPure({
+      task,
+      templates: DEFAULT_NOTIF_TEMPLATES,
+      sentNotifications: {},
+      nowMs,
+    });
+
+    assert.ok(res.emit);
+    assert.equal(
+      res.emit.key,
+      buildTriggerKey('tsk_multi_due', 'deadline', '2026-12-21', '15:00', '1h')
+    );
+    assert.ok(
+      res.suppressedKeys.includes(
+        buildTriggerKey('tsk_multi_due', 'deadline', '2026-12-21', '15:00', 'H-1')
+      )
+    );
+  });
+
+  it('continues firing uncompleted reminders via daily followup without duplicating old triggers', () => {
+    const remTask = makeBaseTask({
+      id: 'tsk_rem_active',
+      hasDeadline: false,
+      dueDate: null,
+      dueTime: null,
+      hasReminder: true,
+      reminderDate: '2026-12-19',
+      reminderTime: '08:00',
+      notifyOffsets: ['1h', 'on_time'],
+    });
+    const nowMs = new Date('2026-12-21T09:00:00').getTime();
+
+    const res = evaluateTaskNotificationPure({
+      task: remTask,
+      templates: DEFAULT_NOTIF_TEMPLATES,
+      sentNotifications: {},
+      nowMs,
+    });
+
+    assert.ok(res.emit);
+    assert.equal(res.emit.isReminderFollowup, true);
+    assert.equal(res.emit.key, buildReminderFollowupKey('tsk_rem_active', '2026-12-21'));
+    assert.match(res.emit.title, /^Pengingat Aktif:/);
+
+    const completedEval = evaluateTaskNotificationPure({
+      task: { ...remTask, status: 'completed' },
+      templates: DEFAULT_NOTIF_TEMPLATES,
+      sentNotifications: {},
+      nowMs,
+    });
+    assert.equal(completedEval.emit, null);
+  });
+
+  it('suppresses today H-n notifications on user reschedule while keeping future-day triggers active', () => {
+    const now = new Date('2026-12-21T08:00:00');
+
+    // Case A: Task due today (H-1 active) moved to tomorrow -> H-1 falls on today (2026-12-21), so suppress it!
+    const prevToday = makeBaseTask({
+      id: 'tsk_resched_1',
+      dueDate: '2026-12-21',
+      dueTime: '09:00',
+      notifyOffsets: ['H-1', 'on_time'],
+    });
+    const movedTomorrow: TaskItem = {
+      ...prevToday,
+      dueDate: '2026-12-22',
+    };
+
+    const suppressed1 = collectSuppressedKeysOnUserReschedule(
+      prevToday,
+      movedTomorrow,
+      DEFAULT_NOTIF_TEMPLATES,
+      now
+    );
+    const tomorrowH1Key = buildTriggerKey('tsk_resched_1', 'deadline', '2026-12-22', '09:00', 'H-1');
+    const tomorrowOnTimeKey = buildTriggerKey(
+      'tsk_resched_1',
+      'deadline',
+      '2026-12-22',
+      '09:00',
+      'on_time'
+    );
+    assert.ok(suppressed1[tomorrowH1Key], 'H-1 falling today after moving to tomorrow must be suppressed');
+    assert.equal(
+      suppressed1[tomorrowOnTimeKey],
+      undefined,
+      'Hari-H tomorrow must remain active'
+    );
+
+    // Case B: H-7 moved +7 days forward -> H-7 falls today (suppressed); moved +8 days forward -> H-7 falls tomorrow (NOT suppressed)
+    const prev7d = makeBaseTask({
+      id: 'tsk_resched_7d',
+      dueDate: '2026-12-21',
+      dueTime: '09:00',
+      notifyOffsets: ['H-7', 'on_time'],
+    });
+    const movedPlus7: TaskItem = { ...prev7d, dueDate: '2026-12-28' };
+    const suppressedPlus7 = collectSuppressedKeysOnUserReschedule(
+      prev7d,
+      movedPlus7,
+      DEFAULT_NOTIF_TEMPLATES,
+      now
+    );
+    const plus7Key = buildTriggerKey('tsk_resched_7d', 'deadline', '2026-12-28', '09:00', 'H-7');
+    assert.ok(suppressedPlus7[plus7Key], 'H-7 on +7d falls today so must be suppressed');
+
+    const movedPlus8: TaskItem = { ...prev7d, dueDate: '2026-12-29' };
+    const suppressedPlus8 = collectSuppressedKeysOnUserReschedule(
+      prev7d,
+      movedPlus8,
+      DEFAULT_NOTIF_TEMPLATES,
+      now
+    );
+    const plus8Key = buildTriggerKey('tsk_resched_7d', 'deadline', '2026-12-29', '09:00', 'H-7');
+    assert.equal(
+      suppressedPlus8[plus8Key],
+      undefined,
+      'H-7 on +8d falls tomorrow so must remain active'
+    );
+
+    // Case C: Non-schedule metadata edit should NOT suppress anything
+    const renamedOnly: TaskItem = { ...prevToday, title: 'Judul Baru Saja' };
+    const suppressedRename = collectSuppressedKeysOnUserReschedule(
+      prevToday,
+      renamedOnly,
+      DEFAULT_NOTIF_TEMPLATES,
+      now
+    );
+    assert.deepEqual(suppressedRename, {});
+  });
+});
+
+describe('changelog & Windows silent updater metadata', () => {
+  it('contains changelog entry for current APP_VERSION and silent relaunch command in Rust', () => {
+    assert.ok(APP_CHANGELOG.some((c) => c.version === APP_VERSION));
+    const rustSrc = readFileSync('src-tauri/src/lib.rs', 'utf8');
+    assert.match(rustSrc, /launch_silent_windows_installer_and_relaunch/);
+    assert.match(rustSrc, /taskflow:\/\/window-shown/);
+  });
+});

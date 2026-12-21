@@ -374,6 +374,7 @@ fn show_main_window(app: &AppHandle) {
             let _ = window.maximize();
         }
         let _ = window.set_focus();
+        let _ = app.emit("taskflow://window-shown", ());
     }
 }
 
@@ -818,6 +819,61 @@ fn launch_elevated_windows_command(file_path: &str, argument_list: Option<&str>)
     }
 }
 
+#[cfg(target_os = "windows")]
+fn launch_silent_windows_installer_and_relaunch(
+    installer_path: &std::path::Path,
+    is_msi: bool,
+) -> Result<(), String> {
+    let installer_str = installer_path.to_string_lossy().replace('\'', "''");
+    let current_exe_str = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default()
+        .replace('\'', "''");
+    let script_path = std::env::temp_dir().join("taskflow_silent_update.ps1");
+    let script_path_str = script_path.to_string_lossy().to_string();
+
+    let install_step = if is_msi {
+        format!(
+            "$proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', '{installer_str}', '/qn', '/norestart') -Wait -PassThru -WindowStyle Hidden"
+        )
+    } else {
+        format!(
+            "$proc = Start-Process -FilePath '{installer_str}' -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden"
+        )
+    };
+
+    let ps_script = format!(
+        r#"$ErrorActionPreference = 'SilentlyContinue'
+Start-Sleep -Milliseconds 1100
+Get-Process -Name 'TaskFlow Pro' | Wait-Process -Timeout 6
+{install_step}
+Start-Sleep -Milliseconds 600
+$candidates = @(
+  '{current_exe_str}',
+  (Join-Path $env:ProgramFiles 'TaskFlow Pro\TaskFlow Pro.exe'),
+  (Join-Path $env:LOCALAPPDATA 'TaskFlow Pro\TaskFlow Pro.exe'),
+  (Join-Path ${{env:ProgramFiles(x86)}} 'TaskFlow Pro\TaskFlow Pro.exe')
+) | Where-Object {{ $_ -and (Test-Path $_) }}
+$launchExe = $candidates | Select-Object -First 1
+if ($launchExe) {{
+  Start-Process -FilePath $launchExe
+}}
+Remove-Item -Path '{installer_str}' -Force
+Remove-Item -Path $PSCommandPath -Force
+"#
+    );
+
+    std::fs::write(&script_path, ps_script.as_bytes()).map_err(|e| {
+        format!("Gagal menyiapkan skrip instalasi otomatis: {e}")
+    })?;
+
+    let ps_args = format!(
+        "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{}\"",
+        script_path_str
+    );
+    launch_elevated_windows_command("powershell.exe", Some(&ps_args))
+}
+
 #[tauri::command]
 fn download_and_install_desktop_update(
     app: AppHandle,
@@ -870,21 +926,12 @@ fn download_and_install_desktop_update(
                     },
                 );
 
-                // Launch installer with administrator elevation (UAC RunAs) so updates to
-                // C:\Program Files succeed without OS error 740 or access denied errors.
+                // Launch silent unattended installer (/S for NSIS, /qn for MSI) with
+                // administrator elevation (UAC RunAs), then automatically relaunch the updated app.
                 let spawn_result: Result<(), String> = {
                     #[cfg(target_os = "windows")]
                     {
-                        if is_msi {
-                            let args = format!(
-                                "/i \"{}\" /passive",
-                                installer_path.to_string_lossy()
-                            );
-                            launch_elevated_windows_command("msiexec.exe", Some(&args))
-                        } else {
-                            let path_str = installer_path.to_string_lossy().to_string();
-                            launch_elevated_windows_command(&path_str, None)
-                        }
+                        launch_silent_windows_installer_and_relaunch(&installer_path, is_msi)
                     }
                     #[cfg(not(target_os = "windows"))]
                     {
@@ -898,7 +945,7 @@ fn download_and_install_desktop_update(
 
                 match spawn_result {
                     Ok(_) => {
-                        std::thread::sleep(Duration::from_millis(450));
+                        std::thread::sleep(Duration::from_millis(350));
                         app_handle.exit(0);
                     }
                     Err(e) => {

@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   query,
@@ -13,6 +14,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  waitForPendingWrites,
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -299,7 +301,7 @@ function sanitizeSentNotifKeysForCloud(sentMap?: Record<string, string>): string
   if (!sentMap || typeof sentMap !== 'object') return [];
   return Object.entries(sentMap)
     .sort((a, b) => String(b[1] || '').localeCompare(String(a[1] || '')))
-    .slice(0, 100)
+    .slice(0, 180)
     .map(([k]) => String(k).slice(0, 160))
     .filter(Boolean);
 }
@@ -611,13 +613,13 @@ function repairLegacyNotifFieldsFromExisting(
     const raw = existingData.syncedSentNotifKeys;
     if (
       !Array.isArray(raw) ||
-      raw.length > 100 ||
+      raw.length > 180 ||
       (raw.length > 0 && typeof raw[0] !== 'string')
     ) {
       patch.syncedSentNotifKeys = Array.isArray(raw)
         ? raw
             .filter((x): x is string => typeof x === 'string' && x.length > 0)
-            .slice(0, 100)
+            .slice(0, 180)
             .map((x) => x.slice(0, 160))
         : [];
     }
@@ -1433,11 +1435,68 @@ function mapWorkspaceDocToPartial(d: Record<string, unknown>): Partial<Workspace
 
 export interface PulledCloudSnapshot {
   workspace: Partial<WorkspaceSettings> | null;
+  notifications?: ReturnType<typeof mapCloudNotificationsPayload>;
   tasks: TaskItem[];
   trashedTasks: TrashedTaskItem[];
   completedHistory: CompletedHistoryItem[];
   archivedHistory: CompletedHistoryItem[];
   activityLogs: ActivityLogItem[];
+}
+
+function mapSnapshotDocs(
+  wsSnap: Awaited<ReturnType<typeof getDoc>>,
+  tasksSnap: Awaited<ReturnType<typeof getDocs>>,
+  trashSnap: Awaited<ReturnType<typeof getDocs>>,
+  histSnap: Awaited<ReturnType<typeof getDocs>>,
+  archiveSnap: Awaited<ReturnType<typeof getDocs>>,
+  logsSnap: Awaited<ReturnType<typeof getDocs>>,
+  nowIso: string
+): PulledCloudSnapshot {
+  const tasks: TaskItem[] = tasksSnap.docs
+    .map((docSnap) => mapDocToTaskItem(docSnap.id, docSnap.data() as Record<string, unknown>, nowIso))
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const trashedTasks: TrashedTaskItem[] = trashSnap.docs
+    .map((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      return {
+        ...mapDocToTaskItem(docSnap.id, d, nowIso),
+        deletedAt: typeof d.deletedAt === 'string' ? d.deletedAt : nowIso,
+      };
+    })
+    .sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
+
+  const completedHistory: CompletedHistoryItem[] = histSnap.docs
+    .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data() as Record<string, unknown>))
+    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+
+  const archivedHistory: CompletedHistoryItem[] = archiveSnap.docs
+    .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data() as Record<string, unknown>))
+    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+
+  const activityLogs: ActivityLogItem[] = logsSnap.docs
+    .map((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      return {
+        id: docSnap.id,
+        ownerId: typeof d.ownerId === 'string' ? d.ownerId : undefined,
+        timestamp: typeof d.timestamp === 'string' ? d.timestamp : nowIso,
+        action: typeof d.action === 'string' ? d.action : 'Aktivitas',
+        description: typeof d.description === 'string' ? d.description : '',
+      };
+    })
+    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+  const wsData = wsSnap.exists() ? (wsSnap.data() as Record<string, unknown>) : null;
+  return {
+    workspace: wsData ? mapWorkspaceDocToPartial(wsData) : null,
+    notifications: wsData ? mapCloudNotificationsPayload(wsData) : undefined,
+    tasks,
+    trashedTasks,
+    completedHistory,
+    archivedHistory,
+    activityLogs,
+  };
 }
 
 export async function pullUserCloudSnapshot(userId: string): Promise<PulledCloudSnapshot> {
@@ -1472,49 +1531,93 @@ export async function pullUserCloudSnapshot(userId: string): Promise<PulledCloud
     ),
   ]);
 
-  const tasks: TaskItem[] = tasksSnap.docs
-    .map((docSnap) => mapDocToTaskItem(docSnap.id, docSnap.data(), nowIso))
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return mapSnapshotDocs(wsSnap, tasksSnap, trashSnap, histSnap, archiveSnap, logsSnap, nowIso);
+}
 
-  const trashedTasks: TrashedTaskItem[] = trashSnap.docs
-    .map((docSnap) => {
-      const d = docSnap.data();
-      return {
-        ...mapDocToTaskItem(docSnap.id, d, nowIso),
-        deletedAt: typeof d.deletedAt === 'string' ? d.deletedAt : nowIso,
-      };
-    })
-    .sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
+export async function pullUserCloudSnapshotFromServer(
+  userId: string,
+  timeoutMs = 8500
+): Promise<PulledCloudSnapshot> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Perangkat sedang offline. Periksa koneksi internet Anda.');
+  }
+  const nowIso = new Date().toISOString();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const snaps = await Promise.race([
+      Promise.all([
+        getDocFromServer(doc(db, 'users', userId)),
+        getDocsFromServer(
+          query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
+        ),
+        getDocsFromServer(
+          query(
+            collection(db, 'users', userId, 'trashedTasks'),
+            where('ownerId', '==', userId),
+            limit(250)
+          )
+        ),
+        getDocsFromServer(
+          query(
+            collection(db, 'users', userId, 'completedHistory'),
+            where('ownerId', '==', userId),
+            limit(500)
+          )
+        ),
+        getDocsFromServer(
+          query(
+            collection(db, 'users', userId, 'archivedHistory'),
+            where('ownerId', '==', userId),
+            limit(500)
+          )
+        ),
+        getDocsFromServer(
+          query(
+            collection(db, 'users', userId, 'activityLogs'),
+            where('ownerId', '==', userId),
+            limit(300)
+          )
+        ),
+      ]),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Batas waktu sinkronisasi server habis.')),
+          timeoutMs
+        );
+      }),
+    ]);
 
-  const completedHistory: CompletedHistoryItem[] = histSnap.docs
-    .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data()))
-    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+    return mapSnapshotDocs(
+      snaps[0],
+      snaps[1],
+      snaps[2],
+      snaps[3],
+      snaps[4],
+      snaps[5],
+      nowIso
+    );
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
-  const archivedHistory: CompletedHistoryItem[] = archiveSnap.docs
-    .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data()))
-    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
-
-  const activityLogs: ActivityLogItem[] = logsSnap.docs
-    .map((docSnap) => {
-      const d = docSnap.data();
-      return {
-        id: docSnap.id,
-        ownerId: typeof d.ownerId === 'string' ? d.ownerId : undefined,
-        timestamp: typeof d.timestamp === 'string' ? d.timestamp : nowIso,
-        action: typeof d.action === 'string' ? d.action : 'Aktivitas',
-        description: typeof d.description === 'string' ? d.description : '',
-      };
-    })
-    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-
-  return {
-    workspace: wsSnap.exists() ? mapWorkspaceDocToPartial(wsSnap.data()) : null,
-    tasks,
-    trashedTasks,
-    completedHistory,
-    archivedHistory,
-    activityLogs,
-  };
+export async function flushPendingCloudWrites(timeoutMs = 2500): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      waitForPendingWrites(db),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } catch {
+    // Non-fatal flush failure when connection is unstable
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export function subscribeToUserCloudData(

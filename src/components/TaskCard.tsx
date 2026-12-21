@@ -438,8 +438,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                     title={task.category || 'Umum'}
                   />
                   <h3
-                    className={`text-[13px] font-semibold truncate ${
-                      task.description?.trim() ? 'max-w-[62%] sm:max-w-[58%] shrink-0' : ''
+                    className={`text-[13px] font-semibold truncate min-w-0 ${
+                      task.description?.trim() ? 'max-w-[58%] sm:max-w-[52%] shrink-0' : ''
                     } ${
                       task.status === 'completed'
                         ? 'line-through text-slate-500 dark:text-slate-400'
@@ -448,6 +448,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   >
                     {task.title}
                   </h3>
+                  <span
+                    className={`inline-flex items-center justify-center h-[18px] px-1.5 rounded border text-[10px] leading-none font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
+                  >
+                    {prio.label}
+                  </span>
                   {task.description?.trim() && (
                     <span
                       className="text-[11px] font-normal text-slate-500 dark:text-slate-400 truncate min-w-0 flex-1"
@@ -456,17 +461,12 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                       — {task.description.replace(/\s+/g, ' ').trim()}
                     </span>
                   )}
-                  <span
-                    className={`hidden sm:inline-flex items-center px-1.5 py-0 rounded border text-[10px] font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
-                  >
-                    {prio.label}
-                  </span>
                   {task.needsDetails && task.status === 'active' && (
                     <button
                       type="button"
                       onClick={() => onEdit(task.id)}
                       title="Input Cepat · Lengkapi detail"
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10px] font-semibold text-amber-700 dark:text-amber-300 shrink-0 cursor-pointer"
+                      className="inline-flex items-center justify-center gap-0.5 h-[18px] px-1.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10px] leading-none font-semibold text-amber-700 dark:text-amber-300 shrink-0 cursor-pointer"
                     >
                       <Sparkles className="w-2.5 h-2.5" />
                       <span className="hidden md:inline">Lengkapi</span>
@@ -618,7 +618,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                     {task.title}
                   </h3>
                   <span
-                    className={`inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-md border text-[10.5px] sm:text-[11px] font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
+                    className={`inline-flex items-center justify-center px-1.5 sm:px-2 py-0.5 rounded-md border text-[10.5px] sm:text-[11px] leading-none font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
                   >
                     {prio.label}
                   </span>

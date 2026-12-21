@@ -389,15 +389,25 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onEditTask(task.id)}
-                  className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate text-left hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+                  className={`text-xs font-bold text-slate-900 dark:text-slate-100 truncate text-left hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer ${
+                    task.description?.trim() ? 'max-w-[58%] sm:max-w-[52%] shrink-0' : 'min-w-0'
+                  }`}
                 >
                   {task.title}
                 </button>
                 <span
-                  className={`px-1.5 py-0 rounded border text-[9.5px] font-semibold shrink-0 ${prio.badgeClass}`}
+                  className={`inline-flex items-center justify-center h-[18px] px-1.5 rounded border text-[10px] leading-none font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
                 >
                   {prio.label}
                 </span>
+                {task.description?.trim() && (
+                  <span
+                    className="text-[11px] font-normal text-slate-500 dark:text-slate-400 truncate min-w-0 flex-1"
+                    title={task.description}
+                  >
+                    — {task.description.replace(/\s+/g, ' ').trim()}
+                  </span>
+                )}
                 {task.needsDetails && (
                   <Sparkles className="w-3 h-3 text-amber-500 shrink-0" aria-label="Input Cepat" />
                 )}
@@ -528,11 +538,11 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
           />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-              <span className="text-sm font-bold text-slate-900 dark:text-slate-100 break-words">
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-100 break-words leading-snug">
                 {task.title}
               </span>
               <span
-                className={`px-2 py-0.5 rounded-md border text-[10.5px] font-semibold ${prio.badgeClass}`}
+                className={`inline-flex items-center justify-center px-2 py-0.5 rounded-md border text-[10.5px] sm:text-[11px] leading-none font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
               >
                 {prio.label}
               </span>
@@ -543,6 +553,11 @@ export const MyDayView: React.FC<MyDayViewProps> = ({
                 </span>
               )}
             </div>
+            {task.description?.trim() && (
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line">
+                {task.description}
+              </p>
+            )}
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
                 <span

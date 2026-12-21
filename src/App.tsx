@@ -103,9 +103,11 @@ import {
   deleteArchivedHistoryFromCloud,
   deleteCompletedHistoryFromCloud,
   deleteTrashedTaskFromCloud,
+  flushPendingCloudWrites,
   migrateLocalDataToCloud,
   moveTaskToTrashInCloud,
   pullUserCloudSnapshot,
+  pullUserCloudSnapshotFromServer,
   registerPushDeviceInCloud,
   reopenTaskInCloud,
   resetFirestoreSyncSessionCache,
@@ -117,6 +119,7 @@ import {
   updateTaskCalendarLinkInCloud,
   updateTaskCycleOrCompleteInCloud,
   updateTaskDetailsInCloud,
+  type PulledCloudSnapshot,
 } from './lib/firestoreSync';
 import {
   analyzeTwoWayCalendarSync,
@@ -179,7 +182,14 @@ import {
   subscribeDesktopNotificationAction,
   subscribeDesktopQuickAddSubmit,
   subscribeDesktopTrayActions,
+  subscribeDesktopWindowShown,
 } from './lib/desktopBridge';
+import { collectSuppressedKeysOnUserReschedule } from './lib/notificationLogic';
+import {
+  loadVersionInstallHistory,
+  recordInstalledVersionHistory,
+  type VersionInstallRecord,
+} from './data/changelog';
 import {
   addDays,
   collectKnownTags,
@@ -251,6 +261,8 @@ import { TaskModal } from './components/TaskModal';
 import { TemplateModal } from './components/TemplateModal';
 import { TrashModal } from './components/TrashModal';
 import { ApkUpdateModal } from './components/ApkUpdateModal';
+import { ChangelogModal } from './components/ChangelogModal';
+import { DailySyncGateOverlay } from './components/DailySyncGateOverlay';
 import { HashtagManagerModal } from './components/HashtagManagerModal';
 
 type OverlayKey =
@@ -265,6 +277,7 @@ type OverlayKey =
   | 'quickSheet'
   | 'notifModal'
   | 'apkUpdateModal'
+  | 'changelogModal'
   | 'digestModal'
   | 'hashtagProgress'
   | 'hashtagManager'
@@ -299,9 +312,24 @@ export default function App() {
 
   // Auth & Cloud Sync
   const [user, setUser] = useState<User | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
   const [calendarAccessToken, setCalendarAccessToken] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>('local');
+  const [dailySyncGateSettled, setDailySyncGateSettled] = useState(false);
+  const [dailySyncOverlay, setDailySyncOverlay] = useState<{
+    open: boolean;
+    phase: 'checking_auth' | 'syncing' | 'retrying' | 'offline' | 'ready';
+    attempt: number;
+    maxAttempts: number;
+    message: string;
+  }>({
+    open: false,
+    phase: 'checking_auth',
+    attempt: 1,
+    maxAttempts: 3,
+    message: 'Memeriksa sesi sinkronisasi cloud...',
+  });
 
   // Google Calendar
   const [calendars, setCalendars] = useState<GoogleCalendarInfo[]>([]);
@@ -379,6 +407,10 @@ export default function App() {
   const [hashtagProgressOpen, setHashtagProgressOpen] = useState(false);
   const [hashtagManagerOpen, setHashtagManagerOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
+  const [changelogModalOpen, setChangelogModalOpen] = useState(false);
+  const [versionInstallHistory, setVersionInstallHistory] = useState<VersionInstallRecord[]>(() =>
+    loadVersionInstallHistory()
+  );
   const [filterNeedsDetails, setFilterNeedsDetails] = useState(false);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
@@ -447,6 +479,41 @@ export default function App() {
   settingsRef.current = settings;
   const lastCollapseEditAtRef = useRef<number>(0);
   const lastCategoriesEditAtRef = useRef<number>(0);
+  const userRef = useRef<User | null>(user);
+  userRef.current = user;
+  const dailySyncGateSettledRef = useRef<boolean>(dailySyncGateSettled);
+  dailySyncGateSettledRef.current = dailySyncGateSettled;
+  const lastDailySyncDateRef = useRef<string | null>(
+    typeof window !== 'undefined'
+      ? (() => {
+          try {
+            return window.localStorage.getItem('TaskFlowPro_LastDailySyncDate_v1');
+          } catch {
+            return null;
+          }
+        })()
+      : null
+  );
+  const dailyGateClearedDateRef = useRef<string | null>(null);
+  const pendingOnlineAutoSyncRef = useRef<boolean>(
+    typeof window !== 'undefined'
+      ? (() => {
+          try {
+            return window.localStorage.getItem('TaskFlowPro_PendingOnlineSync_v1') === '1';
+          } catch {
+            return false;
+          }
+        })()
+      : false
+  );
+  const dailySyncInFlightRef = useRef<Promise<boolean> | null>(null);
+  const lastHeartbeatMsRef = useRef<number>(Date.now());
+  const runDailyFirstSyncRef = useRef<
+    (
+      uid: string,
+      opts: { blocking: boolean; reason: 'startup' | 'wake' | 'rollover' | 'online_reconnect' }
+    ) => Promise<boolean>
+  >(async () => false);
 
   // Mobile floating navigation bar drag-and-drop (top <-> bottom)
   const [floatingBarMobilePos, setFloatingBarMobilePos] = useState<'bottom' | 'top'>(() => {
@@ -523,6 +590,14 @@ export default function App() {
             lowerErr.includes('offline') ||
             lowerErr.includes('unavailable') ||
             lowerErr.includes('network');
+          if (isOffline) {
+            pendingOnlineAutoSyncRef.current = true;
+            try {
+              window.localStorage.setItem('TaskFlowPro_PendingOnlineSync_v1', '1');
+            } catch {
+              // Ignore storage errors
+            }
+          }
           const isPermission =
             lowerErr.includes('permission') || lowerErr.includes('insufficient');
           const isQuota = lowerErr.includes('quota') || lowerErr.includes('resource-exhausted');
@@ -693,6 +768,12 @@ export default function App() {
       setSentNotifications(payload.sentNotifications);
       const installedVerOnLoad = getEffectiveInstalledVersion();
       const isNativeOnLoad = isCapacitorNativeRuntime();
+      const bootPlatform = isNativeOnLoad
+        ? 'android'
+        : isTauriDesktopRuntime()
+        ? 'windows'
+        : 'web';
+      setVersionInstallHistory(recordInstalledVersionHistory(installedVerOnLoad, bootPlatform));
       setInAppNotifications(
         (payload.inAppNotifications || []).filter((n) => {
           if (n.kind !== 'app_update' && n.taskId !== 'app_update') return true;
@@ -860,30 +941,392 @@ export default function App() {
     [clearActiveSnoozes, settings.theme]
   );
 
+  const applySuppressedKeys = useCallback(
+    (suppressedInput: Record<string, string> | string[]) => {
+      const keys = Array.isArray(suppressedInput)
+        ? suppressedInput
+        : Object.keys(suppressedInput);
+      if (keys.length === 0) return;
+      const nowIso = new Date().toISOString();
+      const nextSent = { ...sentNotificationsRef.current };
+      let changed = false;
+      for (const key of keys) {
+        if (!nextSent[key]) {
+          nextSent[key] = Array.isArray(suppressedInput)
+            ? nowIso
+            : suppressedInput[key] || nowIso;
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      sentNotificationsRef.current = nextSent;
+      setSentNotifications(nextSent);
+      syncNotifStateToCloud(
+        inAppNotificationsRef.current,
+        notificationsClearedAtRef.current,
+        nextSent,
+        activeSnoozesRefProxy.current
+      );
+    },
+    [syncNotifStateToCloud]
+  );
+
+  const applyCloudWorkspacePartial = useCallback((partial: Partial<WorkspaceSettings>) => {
+    const recentlyToggledCollapse = Date.now() - lastCollapseEditAtRef.current < 15000;
+    const recentlyEditedCategories = Date.now() - lastCategoriesEditAtRef.current < 15000;
+    setSettings((prev) => {
+      const nextSettings: WorkspaceSettings = {
+        ...prev,
+        ...partial,
+        tasksCollapseQuickAdd: recentlyToggledCollapse
+          ? prev.tasksCollapseQuickAdd
+          : typeof partial.tasksCollapseQuickAdd === 'boolean'
+          ? partial.tasksCollapseQuickAdd
+          : prev.tasksCollapseQuickAdd,
+        tasksCollapseControls: recentlyToggledCollapse
+          ? prev.tasksCollapseControls
+          : typeof partial.tasksCollapseControls === 'boolean'
+          ? partial.tasksCollapseControls
+          : prev.tasksCollapseControls,
+        tasksCollapseFilters: recentlyToggledCollapse
+          ? prev.tasksCollapseFilters
+          : typeof partial.tasksCollapseFilters === 'boolean'
+          ? partial.tasksCollapseFilters
+          : prev.tasksCollapseFilters,
+        tasksCollapsePeriod: recentlyToggledCollapse
+          ? prev.tasksCollapsePeriod
+          : typeof partial.tasksCollapsePeriod === 'boolean'
+          ? partial.tasksCollapsePeriod
+          : prev.tasksCollapsePeriod,
+        tasksCollapseQuickPresets: recentlyToggledCollapse
+          ? prev.tasksCollapseQuickPresets
+          : typeof partial.tasksCollapseQuickPresets === 'boolean'
+          ? partial.tasksCollapseQuickPresets
+          : prev.tasksCollapseQuickPresets,
+        categories: recentlyEditedCategories
+          ? prev.categories
+          : partial.categories?.length
+          ? partial.categories
+          : prev.categories,
+        notificationTemplates: partial.notificationTemplates?.length
+          ? partial.notificationTemplates
+          : prev.notificationTemplates,
+        quickAddPresets: partial.quickAddPresets?.length
+          ? partial.quickAddPresets
+          : prev.quickAddPresets,
+        pinnedHeaders: recentlyToggledCollapse
+          ? prev.pinnedHeaders
+          : partial.pinnedHeaders
+          ? { ...prev.pinnedHeaders, ...partial.pinnedHeaders }
+          : prev.pinnedHeaders,
+      };
+      try {
+        window.localStorage.setItem(
+          'TaskFlowPro_TasksCollapse_v1',
+          JSON.stringify({
+            tasksCollapseQuickAdd: Boolean(nextSettings.tasksCollapseQuickAdd),
+            tasksCollapseControls: Boolean(nextSettings.tasksCollapseControls),
+            pinnedHeaders: nextSettings.pinnedHeaders,
+          })
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      return nextSettings;
+    });
+  }, []);
+
+  const applyCloudNotificationsPayload = useCallback(
+    ({
+      notifications: cloudNotifs,
+      clearedAt,
+      sentKeys,
+      activeSnoozes: cloudSnoozes,
+      hasNotificationsField,
+      hasSentKeysField,
+      hasActiveSnoozesField,
+    }: NonNullable<PulledCloudSnapshot['notifications']>) => {
+      if (hasSentKeysField && sentKeys.length > 0) {
+        const mergedSent = { ...sentNotificationsRef.current };
+        let addedSent = false;
+        const nowIso = new Date().toISOString();
+        for (const k of sentKeys) {
+          if (!mergedSent[k]) {
+            mergedSent[k] = nowIso;
+            addedSent = true;
+          }
+        }
+        if (addedSent) {
+          sentNotificationsRef.current = mergedSent;
+          setSentNotifications(mergedSent);
+        }
+      }
+      if (hasActiveSnoozesField) {
+        applyCloudSnoozes(cloudSnoozes);
+      }
+      if (!hasNotificationsField) return;
+      const localCleared = notificationsClearedAtRef.current;
+      const effectiveCleared =
+        clearedAt && (!localCleared || clearedAt >= localCleared) ? clearedAt : localCleared;
+      if (effectiveCleared && effectiveCleared !== localCleared) {
+        notificationsClearedAtRef.current = effectiveCleared;
+        setNotificationsClearedAt(effectiveCleared);
+      }
+      setInAppNotifications((prev) => {
+        const currentInstalledVer = getEffectiveInstalledVersion();
+        const isStaleAppUpdate = (n: InAppNotification) => {
+          if (n.kind !== 'app_update' && n.taskId !== 'app_update') return false;
+          const verMatch = /^app_update_(.+)$/.exec(n.id);
+          if (!verMatch) return false;
+          return compareSemver(verMatch[1], currentInstalledVer) <= 0;
+        };
+        const localAppUpdates = prev.filter(
+          (n) =>
+            (n.kind === 'app_update' || n.taskId === 'app_update') &&
+            !isStaleAppUpdate(n) &&
+            (!effectiveCleared || n.createdAt > effectiveCleared)
+        );
+        const byId = new Map<string, InAppNotification>();
+        for (const n of cloudNotifs) {
+          if (n.kind === 'app_update' || n.taskId === 'app_update') continue;
+          if (effectiveCleared && n.createdAt <= effectiveCleared) continue;
+          byId.set(n.id, n);
+        }
+        for (const u of localAppUpdates) {
+          if (!byId.has(u.id)) {
+            byId.set(u.id, u);
+          }
+        }
+        const next = Array.from(byId.values())
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .slice(0, 80);
+        if (
+          next.length === prev.length &&
+          next.every((m, idx) => m.id === prev[idx]?.id && m.read === prev[idx]?.read)
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    },
+    [applyCloudSnoozes]
+  );
+
+  const applyPulledCloudSnapshot = useCallback(
+    (uid: string, snap: PulledCloudSnapshot) => {
+      if (snap.workspace) {
+        applyCloudWorkspacePartial(snap.workspace);
+      }
+      if (snap.notifications) {
+        applyCloudNotificationsPayload(snap.notifications);
+      }
+      setTasks(snap.tasks);
+      const validTrash = purgeExpiredTrashedTasks(snap.trashedTasks);
+      const validIds = new Set(validTrash.map((item) => item.id));
+      snap.trashedTasks.forEach((item) => {
+        if (!validIds.has(item.id)) {
+          trackCloudWrite(
+            deleteTrashedTaskFromCloud(uid, item.id),
+            'Bersihkan sampah kedaluwarsa'
+          );
+        }
+      });
+      setTrashedTasks(validTrash);
+      setCompletedHistory(snap.completedHistory);
+      setArchivedHistory(snap.archivedHistory);
+      if (snap.activityLogs.length > 0) {
+        setActivityLogs(snap.activityLogs);
+      }
+    },
+    [applyCloudWorkspacePartial, applyCloudNotificationsPayload, trackCloudWrite]
+  );
+
+  const runDailyFirstSync = useCallback(
+    async (
+      uid: string,
+      opts: { blocking: boolean; reason: 'startup' | 'wake' | 'rollover' | 'online_reconnect' }
+    ): Promise<boolean> => {
+      if (dailySyncInFlightRef.current) {
+        return dailySyncInFlightRef.current;
+      }
+
+      const taskPromise = (async () => {
+        const retryDelays = [0, 2200, 3000];
+        const maxAttempts = retryDelays.length;
+
+        if (opts.blocking) {
+          dailySyncGateSettledRef.current = false;
+          setDailySyncGateSettled(false);
+          setDailySyncOverlay({
+            open: true,
+            phase: 'syncing',
+            attempt: 1,
+            maxAttempts,
+            message:
+              opts.reason === 'wake'
+                ? 'Perangkat baru aktif kembali hari ini. Mengambil pembaruan data cloud terbaru...'
+                : opts.reason === 'rollover'
+                ? 'Hari baru dimulai. Menyinkronkan data dan jadwal terbaru dari cloud...'
+                : 'Menyinkronkan data tugas, pengaturan, dan notifikasi hari ini sebelum membuka aplikasi...',
+          });
+        }
+        setCloudStatus('syncing');
+
+        for (let idx = 0; idx < maxAttempts; idx++) {
+          const attemptNum = idx + 1;
+          const waitMs = retryDelays[idx];
+          if (waitMs > 0) {
+            if (opts.blocking) {
+              setDailySyncOverlay({
+                open: true,
+                phase: 'retrying',
+                attempt: attemptNum,
+                maxAttempts,
+                message: `Koneksi internet belum stabil. Mencoba menyambung ulang (${attemptNum}/${maxAttempts})...`,
+              });
+            }
+            await new Promise<void>((resolve) => window.setTimeout(resolve, waitMs));
+          } else if (opts.blocking) {
+            setDailySyncOverlay((prev) => ({
+              ...prev,
+              open: true,
+              phase: 'syncing',
+              attempt: attemptNum,
+              maxAttempts,
+            }));
+          }
+
+          try {
+            await refreshFirestoreConnection();
+            await flushPendingCloudWrites(2000);
+            const snap = await pullUserCloudSnapshotFromServer(uid, 7000);
+            applyPulledCloudSnapshot(uid, snap);
+            const syncedDay = toDateStr(new Date());
+            lastDailySyncDateRef.current = syncedDay;
+            dailyGateClearedDateRef.current = syncedDay;
+            pendingOnlineAutoSyncRef.current = false;
+            try {
+              window.localStorage.setItem('TaskFlowPro_LastDailySyncDate_v1', syncedDay);
+              window.localStorage.removeItem('TaskFlowPro_PendingOnlineSync_v1');
+            } catch {
+              // Ignore storage errors
+            }
+            setCloudStatus('synced');
+            if (opts.blocking) {
+              setDailySyncOverlay({
+                open: false,
+                phase: 'ready',
+                attempt: attemptNum,
+                maxAttempts,
+                message: 'Sinkronisasi berhasil.',
+              });
+              dailySyncGateSettledRef.current = true;
+              setDailySyncGateSettled(true);
+            } else if (opts.reason === 'online_reconnect') {
+              showToast('Koneksi Pulih', 'Data cloud berhasil disinkronkan otomatis.', 'success');
+            }
+            window.setTimeout(() => {
+              void runUrgentCheckRef.current();
+            }, 120);
+            return true;
+          } catch (err) {
+            console.warn(
+              `Daily sync attempt ${attemptNum}/${maxAttempts} failed:`,
+              err instanceof Error ? err.message : err
+            );
+          }
+        }
+
+        const fallbackDay = toDateStr(new Date());
+        dailyGateClearedDateRef.current = fallbackDay;
+        pendingOnlineAutoSyncRef.current = true;
+        try {
+          window.localStorage.setItem('TaskFlowPro_PendingOnlineSync_v1', '1');
+        } catch {
+          // Ignore storage errors
+        }
+        setCloudStatus('error');
+
+        if (opts.blocking) {
+          setDailySyncOverlay({
+            open: true,
+            phase: 'offline',
+            attempt: maxAttempts,
+            maxAttempts,
+            message:
+              'Tidak dapat terhubung ke server setelah beberapa percobaan. Menggunakan data lokal/offline.',
+          });
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 950));
+          setDailySyncOverlay((prev) => ({ ...prev, open: false }));
+          dailySyncGateSettledRef.current = true;
+          setDailySyncGateSettled(true);
+          showToast(
+            'Mode Offline Aktif',
+            'Data lokal digunakan sementara. Sinkronisasi akan berjalan otomatis saat internet terhubung.',
+            'warning'
+          );
+        } else {
+          dailySyncGateSettledRef.current = true;
+          setDailySyncGateSettled(true);
+        }
+
+        window.setTimeout(() => {
+          void runUrgentCheckRef.current();
+        }, 120);
+        return false;
+      })().finally(() => {
+        dailySyncInFlightRef.current = null;
+      });
+
+      dailySyncInFlightRef.current = taskPromise;
+      return taskPromise;
+    },
+    [applyPulledCloudSnapshot, showToast]
+  );
+
+  runDailyFirstSyncRef.current = runDailyFirstSync;
+
   // 4. Subscribe to Firebase Auth & Real-time Firestore Listeners
   useEffect(() => {
+    const authFallbackTimer = window.setTimeout(() => {
+      setAuthResolved(true);
+    }, 3500);
+
     const unsubAuth = subscribeAuthState((authUser, token) => {
+      window.clearTimeout(authFallbackTimer);
       setUser(authUser);
       setCalendarAccessToken(token);
+      setAuthResolved(true);
       if (!authUser) {
         migratedUidRef.current = null;
         resetFirestoreSyncSessionCache();
         setCloudStatus('local');
         setCalendars([]);
         setGoogleEvents([]);
+        setDailySyncOverlay((prev) => (prev.open ? { ...prev, open: false } : prev));
+        dailySyncGateSettledRef.current = true;
+        setDailySyncGateSettled(true);
       }
     });
     const unsubTokenBridge = subscribeCloudAuthBridge((sessionJson) => {
       saveNativeCloudAuthSession(sessionJson);
     });
     return () => {
+      window.clearTimeout(authFallbackTimer);
       unsubAuth();
       unsubTokenBridge();
     };
   }, []);
 
   useEffect(() => {
-    if (!hydrated || !user) return;
+    if (!hydrated || !authResolved) return;
+    if (!user) {
+      dailySyncGateSettledRef.current = true;
+      setDailySyncGateSettled(true);
+      setDailySyncOverlay((prev) => (prev.open ? { ...prev, open: false } : prev));
+      return;
+    }
+
     let unsubCloud: (() => void) | null = null;
     let cancelled = false;
 
@@ -926,144 +1369,40 @@ export default function App() {
       }
       if (cancelled) return;
 
+      const todayStr = toDateStr(new Date());
+      const needsFirstSyncToday =
+        lastDailySyncDateRef.current !== todayStr &&
+        dailyGateClearedDateRef.current !== todayStr;
+
+      if (needsFirstSyncToday) {
+        await runDailyFirstSyncRef.current(user.uid, {
+          blocking: true,
+          reason: 'startup',
+        });
+      } else {
+        dailySyncGateSettledRef.current = true;
+        setDailySyncGateSettled(true);
+        setDailySyncOverlay((prev) => (prev.open ? { ...prev, open: false } : prev));
+        if (
+          pendingOnlineAutoSyncRef.current &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          void runDailyFirstSyncRef.current(user.uid, {
+            blocking: false,
+            reason: 'online_reconnect',
+          });
+        }
+      }
+      if (cancelled) return;
+
       try {
         unsubCloud = subscribeToUserCloudData(user.uid, {
           onWorkspaceUpdate: (partial) => {
-            const recentlyToggledCollapse = Date.now() - lastCollapseEditAtRef.current < 15000;
-            const recentlyEditedCategories = Date.now() - lastCategoriesEditAtRef.current < 15000;
-            setSettings((prev) => {
-              const nextSettings: WorkspaceSettings = {
-                ...prev,
-                ...partial,
-                tasksCollapseQuickAdd: recentlyToggledCollapse
-                  ? prev.tasksCollapseQuickAdd
-                  : typeof partial.tasksCollapseQuickAdd === 'boolean'
-                  ? partial.tasksCollapseQuickAdd
-                  : prev.tasksCollapseQuickAdd,
-                tasksCollapseControls: recentlyToggledCollapse
-                  ? prev.tasksCollapseControls
-                  : typeof partial.tasksCollapseControls === 'boolean'
-                  ? partial.tasksCollapseControls
-                  : prev.tasksCollapseControls,
-                tasksCollapseFilters: recentlyToggledCollapse
-                  ? prev.tasksCollapseFilters
-                  : typeof partial.tasksCollapseFilters === 'boolean'
-                  ? partial.tasksCollapseFilters
-                  : prev.tasksCollapseFilters,
-                tasksCollapsePeriod: recentlyToggledCollapse
-                  ? prev.tasksCollapsePeriod
-                  : typeof partial.tasksCollapsePeriod === 'boolean'
-                  ? partial.tasksCollapsePeriod
-                  : prev.tasksCollapsePeriod,
-                tasksCollapseQuickPresets: recentlyToggledCollapse
-                  ? prev.tasksCollapseQuickPresets
-                  : typeof partial.tasksCollapseQuickPresets === 'boolean'
-                  ? partial.tasksCollapseQuickPresets
-                  : prev.tasksCollapseQuickPresets,
-                categories: recentlyEditedCategories
-                  ? prev.categories
-                  : partial.categories?.length
-                  ? partial.categories
-                  : prev.categories,
-                notificationTemplates: partial.notificationTemplates?.length
-                  ? partial.notificationTemplates
-                  : prev.notificationTemplates,
-                quickAddPresets: partial.quickAddPresets?.length
-                  ? partial.quickAddPresets
-                  : prev.quickAddPresets,
-                pinnedHeaders: recentlyToggledCollapse
-                  ? prev.pinnedHeaders
-                  : partial.pinnedHeaders
-                  ? { ...prev.pinnedHeaders, ...partial.pinnedHeaders }
-                  : prev.pinnedHeaders,
-              };
-              try {
-                window.localStorage.setItem(
-                  'TaskFlowPro_TasksCollapse_v1',
-                  JSON.stringify({
-                    tasksCollapseQuickAdd: Boolean(nextSettings.tasksCollapseQuickAdd),
-                    tasksCollapseControls: Boolean(nextSettings.tasksCollapseControls),
-                    pinnedHeaders: nextSettings.pinnedHeaders,
-                  })
-                );
-              } catch {
-                // Ignore storage errors
-              }
-              return nextSettings;
-            });
+            applyCloudWorkspacePartial(partial);
             setCloudStatus('synced');
           },
-          onNotificationsSync: ({
-            notifications: cloudNotifs,
-            clearedAt,
-            sentKeys,
-            activeSnoozes: cloudSnoozes,
-            hasNotificationsField,
-            hasSentKeysField,
-            hasActiveSnoozesField,
-          }) => {
-            if (hasSentKeysField && sentKeys.length > 0) {
-              const mergedSent = { ...sentNotificationsRef.current };
-              let addedSent = false;
-              const nowIso = new Date().toISOString();
-              for (const k of sentKeys) {
-                if (!mergedSent[k]) {
-                  mergedSent[k] = nowIso;
-                  addedSent = true;
-                }
-              }
-              if (addedSent) {
-                sentNotificationsRef.current = mergedSent;
-                setSentNotifications(mergedSent);
-              }
-            }
-            if (hasActiveSnoozesField) {
-              applyCloudSnoozes(cloudSnoozes);
-            }
-            if (!hasNotificationsField) return;
-            const localCleared = notificationsClearedAtRef.current;
-            const effectiveCleared =
-              clearedAt && (!localCleared || clearedAt >= localCleared) ? clearedAt : localCleared;
-            if (effectiveCleared && effectiveCleared !== localCleared) {
-              notificationsClearedAtRef.current = effectiveCleared;
-              setNotificationsClearedAt(effectiveCleared);
-            }
-            setInAppNotifications((prev) => {
-              const currentInstalledVer = getEffectiveInstalledVersion();
-              const isStaleAppUpdate = (n: InAppNotification) => {
-                if (n.kind !== 'app_update' && n.taskId !== 'app_update') return false;
-                const verMatch = /^app_update_(.+)$/.exec(n.id);
-                if (!verMatch) return false;
-                return compareSemver(verMatch[1], currentInstalledVer) <= 0;
-              };
-              const localAppUpdates = prev.filter(
-                (n) =>
-                  (n.kind === 'app_update' || n.taskId === 'app_update') &&
-                  !isStaleAppUpdate(n) &&
-                  (!effectiveCleared || n.createdAt > effectiveCleared)
-              );
-              const byId = new Map<string, InAppNotification>();
-              for (const n of cloudNotifs) {
-                if (n.kind === 'app_update' || n.taskId === 'app_update') continue;
-                if (effectiveCleared && n.createdAt <= effectiveCleared) continue;
-                byId.set(n.id, n);
-              }
-              for (const u of localAppUpdates) {
-                if (!byId.has(u.id)) {
-                  byId.set(u.id, u);
-                }
-              }
-              const next = Array.from(byId.values())
-                .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-                .slice(0, 80);
-              if (
-                next.length === prev.length &&
-                next.every((m, idx) => m.id === prev[idx]?.id && m.read === prev[idx]?.read)
-              ) {
-                return prev;
-              }
-              return next;
-            });
+          onNotificationsSync: (notifPayload) => {
+            applyCloudNotificationsPayload(notifPayload);
           },
           onTasksUpdate: (cloudTasks) => {
             setTasks(cloudTasks);
@@ -1096,6 +1435,21 @@ export default function App() {
           onError: (err) => {
             console.error('Cloud listener error:', err);
             setCloudStatus('error');
+            const errMsg = err instanceof Error ? err.message : String(err || '');
+            const lowerErr = errMsg.toLowerCase();
+            if (
+              (typeof navigator !== 'undefined' && !navigator.onLine) ||
+              lowerErr.includes('offline') ||
+              lowerErr.includes('unavailable') ||
+              lowerErr.includes('network')
+            ) {
+              pendingOnlineAutoSyncRef.current = true;
+              try {
+                window.localStorage.setItem('TaskFlowPro_PendingOnlineSync_v1', '1');
+              } catch {
+                // Ignore storage errors
+              }
+            }
             const now = Date.now();
             if (
               (typeof navigator === 'undefined' || navigator.onLine) &&
@@ -1120,9 +1474,9 @@ export default function App() {
       cancelled = true;
       if (unsubCloud) unsubCloud();
     };
-    // Only re-subscribe when authenticated uid or hydration changes
+    // Only re-subscribe when authenticated uid, auth resolution, or hydration changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, user?.uid]);
+  }, [hydrated, authResolved, user?.uid]);
 
   // 5. Load Google Calendar List & Month Events when Calendar access token is active
   const refreshGoogleCalendarData = useCallback(
@@ -1164,10 +1518,11 @@ export default function App() {
     }
   }, [calendarAccessToken, calYear, calMonth, settings.selectedCalendarIds, refreshGoogleCalendarData]);
 
-  // 6. Urgent & Reminder Push Notification Evaluator Interval (15s)
+  // 6. Urgent & Reminder Push Notification Evaluator Interval (15s) — Gated until Daily First-Sync Settles
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !dailySyncGateSettled) return;
     const runCheck = async () => {
+      if (!dailySyncGateSettledRef.current) return;
       evaluateDueSnoozesRef.current();
       const res = await evaluateDueAndUrgentNotifications({
         tasks,
@@ -1180,28 +1535,35 @@ export default function App() {
         categories: settings.categories,
       });
 
-      if (res.newInApp.length > 0) {
+      const hasNewSentKeys = Object.keys(res.newSentKeys).length > 0;
+      if (res.newInApp.length > 0 || hasNewSentKeys) {
         const nextSentMap = { ...sentNotificationsRef.current, ...res.newSentKeys };
         sentNotificationsRef.current = nextSentMap;
         setSentNotifications(nextSentMap);
         const clearedCutoff = notificationsClearedAtRef.current;
-        const mergedNotifs = [...res.newInApp, ...inAppNotificationsRef.current]
-          .filter((n) => !clearedCutoff || n.createdAt > clearedCutoff)
-          .slice(0, 80);
-        setInAppNotifications(mergedNotifs);
+        const mergedNotifs =
+          res.newInApp.length > 0
+            ? [...res.newInApp, ...inAppNotificationsRef.current]
+                .filter((n) => !clearedCutoff || n.createdAt > clearedCutoff)
+                .slice(0, 80)
+            : inAppNotificationsRef.current;
+        if (res.newInApp.length > 0) {
+          setInAppNotifications(mergedNotifs);
+          res.urgentLogs.forEach((l) => addLog(l.action, l.description));
+          const first = res.newInApp[0];
+          showToast(first.title, first.body, first.urgent ? 'danger' : 'warning');
+        }
         syncNotifStateToCloud(mergedNotifs, clearedCutoff, nextSentMap);
-        res.urgentLogs.forEach((l) => addLog(l.action, l.description));
-        const first = res.newInApp[0];
-        showToast(first.title, first.body, first.urgent ? 'danger' : 'warning');
       }
     };
 
     runUrgentCheckRef.current = runCheck;
-    runCheck();
+    void runCheck();
     const timer = setInterval(runCheck, 15000);
     return () => clearInterval(timer);
   }, [
     hydrated,
+    dailySyncGateSettled,
     tasks,
     settings.notificationTemplates,
     settings.soundEnabled,
@@ -1211,11 +1573,12 @@ export default function App() {
     settings.categories,
     addLog,
     showToast,
+    syncNotifStateToCloud,
   ]);
 
   // 6b. Sync Upcoming Task Reminders & Snooze Action Labels to Android OS AlarmManager
   useEffect(() => {
-    if (!hydrated || !isCapacitorNativeRuntime()) return;
+    if (!hydrated || !dailySyncGateSettled || !isCapacitorNativeRuntime()) return;
     const dlMins = settings.deadlineSnoozeMinutes ?? 15;
     const remMins = settings.reminderSnoozeMinutes ?? 60;
     const extraSpecs: { kind: 'deadline' | 'reminder'; minutes: number }[] = [];
@@ -1246,7 +1609,9 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [
     hydrated,
+    dailySyncGateSettled,
     tasks,
+    sentNotifications,
     settings.notificationTemplates,
     settings.pushEnabled,
     settings.deadlineSnoozeMinutes,
@@ -1399,6 +1764,9 @@ export default function App() {
       case 'apkUpdateModal':
         setApkUpdateModalOpen(false);
         break;
+      case 'changelogModal':
+        setChangelogModalOpen(false);
+        break;
       case 'digestModal':
         setDigestModalOpen(false);
         break;
@@ -1470,6 +1838,7 @@ export default function App() {
     ['digestModal', digestModalOpen],
     ['notifModal', notifModalOpen],
     ['apkUpdateModal', apkUpdateModalOpen],
+    ['changelogModal', changelogModalOpen],
     ['quickSheet', quickSheetOpen],
     ['taskModal', taskModalOpen],
     ['templateModal', templateModalOpen],
@@ -1539,6 +1908,7 @@ export default function App() {
     digestModalOpen,
     notifModalOpen,
     apkUpdateModalOpen,
+    changelogModalOpen,
     quickSheetOpen,
     taskModalOpen,
     templateModalOpen,
@@ -1938,6 +2308,9 @@ export default function App() {
         updatedAt: nowIso,
       };
       setTasks((prev) => prev.map((t) => (t.id === editingId ? updatedTask : t)));
+      applySuppressedKeys(
+        collectSuppressedKeysOnUserReschedule(target, updatedTask, settings.notificationTemplates)
+      );
       if (user) {
         trackCloudWrite(updateTaskDetailsInCloud(user.uid, updatedTask), 'Perbarui tugas');
       }
@@ -2424,6 +2797,17 @@ export default function App() {
             };
           });
         const changedMap = new Map(changedTasks.map((nt) => [nt.id, nt]));
+        const suppressedFromGcal: Record<string, string> = {};
+        changedTasks.forEach((nt) => {
+          const prevTask = tasks.find((p) => p.id === nt.id);
+          if (prevTask) {
+            Object.assign(
+              suppressedFromGcal,
+              collectSuppressedKeysOnUserReschedule(prevTask, nt, settings.notificationTemplates)
+            );
+          }
+        });
+        applySuppressedKeys(suppressedFromGcal);
         setTasks((prev) => prev.map((t) => changedMap.get(t.id) || t));
         if (user) {
           for (const nt of changedTasks) {
@@ -2901,6 +3285,9 @@ export default function App() {
         };
 
     setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    applySuppressedKeys(
+      collectSuppressedKeysOnUserReschedule(target, updated, settings.notificationTemplates)
+    );
     if (user) {
       trackCloudWrite(updateTaskDetailsInCloud(user.uid, updated), 'Geser ke besok');
     }
@@ -2938,6 +3325,9 @@ export default function App() {
           updatedAt: nowIso,
         };
     setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
+    applySuppressedKeys(
+      collectSuppressedKeysOnUserReschedule(target, updated, settings.notificationTemplates)
+    );
     if (user) {
       trackCloudWrite(updateTaskDetailsInCloud(user.uid, updated), 'Pindah tanggal tugas');
     }
@@ -2994,6 +3384,17 @@ export default function App() {
     if (changed.length === 0) return;
     const changedMap = new Map(changed.map((nt) => [nt.id, nt]));
     setTasks((prev) => prev.map((t) => changedMap.get(t.id) || t));
+    const bulkSuppressed: Record<string, string> = {};
+    changed.forEach((nt) => {
+      const prevTask = prevMap.get(nt.id);
+      if (prevTask) {
+        Object.assign(
+          bulkSuppressed,
+          collectSuppressedKeysOnUserReschedule(prevTask, nt, settings.notificationTemplates)
+        );
+      }
+    });
+    applySuppressedKeys(bulkSuppressed);
 
     if (user) {
       changed.forEach((nt) => trackCloudWrite(updateTaskDetailsInCloud(user.uid, nt), 'Smart reschedule'));
@@ -3069,6 +3470,11 @@ export default function App() {
     if (!updated) return;
     const finalUpdated = updated;
     setTasks((prev) => prev.map((t) => (t.id === taskId ? finalUpdated : t)));
+    if (kanbanMode === 'schedule') {
+      applySuppressedKeys(
+        collectSuppressedKeysOnUserReschedule(target, finalUpdated, settings.notificationTemplates)
+      );
+    }
     if (user) {
       trackCloudWrite(updateTaskDetailsInCloud(user.uid, finalUpdated), 'Pindah kartu Kanban');
     }
@@ -3902,7 +4308,9 @@ export default function App() {
           });
         }
         void checkNativeNotificationPermission().then(setPushPermission);
-        void runUrgentCheckRef.current();
+        if (dailySyncGateSettledRef.current) {
+          void runUrgentCheckRef.current();
+        }
         window.dispatchEvent(new CustomEvent('taskflow:native-quick-capture'));
         publishWidgetFocusSnapshot(
           runtimeHandlersRef.current.tasks,
@@ -3941,9 +4349,35 @@ export default function App() {
     let unsubDesktopTray: (() => void) | null = null;
     let unsubDesktopQuickAdd: (() => void) | null = null;
     let unsubDesktopNotifAction: (() => void) | null = null;
+    let unsubDesktopWindowShown: (() => void) | null = null;
     if (isTauriDesktopRuntime()) {
       void getDesktopInfo();
       void setDesktopMinimizeToTray(getStoredMinimizeToTrayPreference());
+      void subscribeDesktopWindowShown(() => {
+        syncClockAndDateRef.current();
+        const activeUser = userRef.current;
+        if (!activeUser) return;
+        const todayStr = toDateStr(new Date());
+        const needsDaily =
+          lastDailySyncDateRef.current !== todayStr &&
+          dailyGateClearedDateRef.current !== todayStr;
+        if (needsDaily) {
+          void runDailyFirstSyncRef.current(activeUser.uid, {
+            blocking: true,
+            reason: 'wake',
+          });
+        } else if (
+          pendingOnlineAutoSyncRef.current &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          void runDailyFirstSyncRef.current(activeUser.uid, {
+            blocking: false,
+            reason: 'online_reconnect',
+          });
+        }
+      }).then((cleanup) => {
+        unsubDesktopWindowShown = cleanup;
+      });
       void subscribeDesktopTrayActions((action) => {
         if (action === 'quick-add') {
           launchedFromWidgetRef.current = null;
@@ -3954,15 +4388,20 @@ export default function App() {
         } else if (action === 'calendar') {
           setCurrentView('calendar');
         } else if (action === 'sync') {
-          if (auth.currentUser) {
-            void refreshFirestoreConnection();
+          const activeUser = userRef.current;
+          if (activeUser) {
+            void runDailyFirstSyncRef.current(activeUser.uid, {
+              blocking: true,
+              reason: 'wake',
+            });
+          } else {
+            void runUrgentCheckRef.current();
+            runtimeHandlersRef.current.showToast(
+              'Sinkronisasi Dimulai',
+              'Memeriksa pembaruan data dan jadwal pengingat...',
+              'info'
+            );
           }
-          void runUrgentCheckRef.current();
-          runtimeHandlersRef.current.showToast(
-            'Sinkronisasi Dimulai',
-            'Memeriksa pembaruan data dan jadwal pengingat...',
-            'info'
-          );
         }
       }).then((cleanup) => {
         unsubDesktopTray = cleanup;
@@ -4002,6 +4441,7 @@ export default function App() {
       if (unsubFcm) unsubFcm();
       if (unsubNativeNotifs) void unsubNativeNotifs();
       if (unsubCapacitorLifecycle) void unsubCapacitorLifecycle();
+      if (unsubDesktopWindowShown) unsubDesktopWindowShown();
       if (unsubDesktopTray) unsubDesktopTray();
       if (unsubDesktopQuickAdd) unsubDesktopQuickAdd();
       if (unsubDesktopNotifAction) unsubDesktopNotifAction();
@@ -4278,6 +4718,8 @@ export default function App() {
     const now = new Date();
     const nextDay = toDateStr(now);
     const prevDay = currentDateKeyRef.current;
+    const activeUser = userRef.current;
+
     if (nextDay !== prevDay) {
       currentDateKeyRef.current = nextDay;
       setCurrentDateKey(nextDay);
@@ -4288,7 +4730,22 @@ export default function App() {
         setCalYear((y) => (y === prevYear ? now.getFullYear() : y));
         setCalMonth((m) => (m === prevMonthIdx ? now.getMonth() : m));
       }
-      void runUrgentCheckRef.current();
+
+      if (
+        activeUser &&
+        lastDailySyncDateRef.current !== nextDay &&
+        dailyGateClearedDateRef.current !== nextDay
+      ) {
+        dailySyncGateSettledRef.current = false;
+        setDailySyncGateSettled(false);
+        void runDailyFirstSyncRef.current(activeUser.uid, {
+          blocking: true,
+          reason: 'rollover',
+        });
+      } else {
+        void runUrgentCheckRef.current();
+      }
+
       if (hydrated) {
         publishWidgetFocusSnapshot(
           runtimeHandlersRef.current.tasks,
@@ -4298,6 +4755,15 @@ export default function App() {
           runtimeHandlersRef.current.defaultTimeConfig
         );
       }
+    } else if (
+      activeUser &&
+      lastDailySyncDateRef.current !== nextDay &&
+      dailyGateClearedDateRef.current !== nextDay
+    ) {
+      void runDailyFirstSyncRef.current(activeUser.uid, {
+        blocking: true,
+        reason: 'wake',
+      });
     }
     setClockTick((t) => (t + 1) % 1000000);
   }, [hydrated]);
@@ -4306,6 +4772,7 @@ export default function App() {
 
   useEffect(() => {
     let midnightTimer: number | null = null;
+    let onlineDebounceTimer: number | null = null;
     const scheduleMidnightRollover = () => {
       const now = new Date();
       const nextMidnight = new Date(
@@ -4325,6 +4792,37 @@ export default function App() {
     };
     scheduleMidnightRollover();
 
+    // Heartbeat setiap 15 detik untuk mendeteksi PC wake dari sleep/hibernate
+    const heartbeatTimer = window.setInterval(() => {
+      const nowMs = Date.now();
+      const gapMs = nowMs - lastHeartbeatMsRef.current;
+      lastHeartbeatMsRef.current = nowMs;
+      if (gapMs > 90_000) {
+        syncClockAndDateRef.current();
+        const activeUser = userRef.current;
+        if (activeUser) {
+          const todayStr = toDateStr(new Date());
+          const needsDaily =
+            lastDailySyncDateRef.current !== todayStr &&
+            dailyGateClearedDateRef.current !== todayStr;
+          if (needsDaily) {
+            void runDailyFirstSyncRef.current(activeUser.uid, {
+              blocking: true,
+              reason: 'wake',
+            });
+          } else if (
+            pendingOnlineAutoSyncRef.current &&
+            (typeof navigator === 'undefined' || navigator.onLine)
+          ) {
+            void runDailyFirstSyncRef.current(activeUser.uid, {
+              blocking: false,
+              reason: 'online_reconnect',
+            });
+          }
+        }
+      }
+    }, 15000);
+
     const minuteTimer = window.setInterval(() => {
       if (
         document.visibilityState === 'visible' ||
@@ -4342,14 +4840,38 @@ export default function App() {
     const onWindowFocus = () => {
       syncClockAndDateRef.current();
     };
+    const onOnlineReconnect = () => {
+      if (onlineDebounceTimer !== null) {
+        window.clearTimeout(onlineDebounceTimer);
+      }
+      onlineDebounceTimer = window.setTimeout(() => {
+        const activeUser = userRef.current;
+        if (!activeUser) return;
+        const todayStr = toDateStr(new Date());
+        const needsSync =
+          pendingOnlineAutoSyncRef.current ||
+          (lastDailySyncDateRef.current !== todayStr &&
+            dailyGateClearedDateRef.current !== todayStr);
+        if (needsSync) {
+          void runDailyFirstSyncRef.current(activeUser.uid, {
+            blocking: false,
+            reason: 'online_reconnect',
+          });
+        }
+      }, 1200);
+    };
 
     document.addEventListener('visibilitychange', onVisibilityOrFocus);
     window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('online', onOnlineReconnect);
     return () => {
       if (midnightTimer !== null) window.clearTimeout(midnightTimer);
+      if (onlineDebounceTimer !== null) window.clearTimeout(onlineDebounceTimer);
+      window.clearInterval(heartbeatTimer);
       window.clearInterval(minuteTimer);
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
       window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('online', onOnlineReconnect);
     };
   }, []);
 
@@ -5649,6 +6171,22 @@ export default function App() {
                   {trashedTasks.length}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setChangelogModalOpen(true);
+                setSidebarOpen(false);
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13.5px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 cursor-pointer whitespace-nowrap"
+            >
+              <span className="flex items-center gap-2.5">
+                <History className="w-[18px] h-[18px] text-indigo-500" />
+                <span>Log Perubahan</span>
+              </span>
+              <span className="text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 leading-none">
+                v{APP_VERSION}
+              </span>
             </button>
           </div>
 
@@ -8875,6 +9413,7 @@ export default function App() {
                 }}
                 onCheckApkUpdate={handleCheckApkUpdate}
                 onOpenApkUpdateModal={() => setApkUpdateModalOpen(true)}
+                onOpenChangelogModal={() => setChangelogModalOpen(true)}
                 onRequestPushPermission={handleRequestPushPermission}
                 onTestUrgentPush={handleTestUrgentPush}
                 onTestReminderPush={handleTestReminderPush}
@@ -9385,6 +9924,40 @@ export default function App() {
           lastExitBackAtRef.current = 0;
           setConfirmDialog(null);
         }}
+      />
+
+      <ChangelogModal
+        open={changelogModalOpen}
+        zIndex={getOverlayZIndex('changelogModal')}
+        installHistory={versionInstallHistory}
+        latestRemoteRelease={
+          availableApkUpdate
+            ? {
+                version: availableApkUpdate.latestVersion,
+                releaseNotes: availableApkUpdate.releaseNotes,
+                publishedAt: availableApkUpdate.publishedAt,
+              }
+            : null
+        }
+        onClose={() => setChangelogModalOpen(false)}
+      />
+
+      <DailySyncGateOverlay
+        open={
+          dailySyncOverlay.open ||
+          (hydrated &&
+            !authResolved &&
+            Boolean(lastOwnerUidRef.current) &&
+            lastDailySyncDateRef.current !== currentDateKey)
+        }
+        phase={dailySyncOverlay.open ? dailySyncOverlay.phase : 'checking_auth'}
+        attempt={dailySyncOverlay.attempt}
+        maxAttempts={dailySyncOverlay.maxAttempts}
+        statusMessage={
+          dailySyncOverlay.open
+            ? dailySyncOverlay.message
+            : 'Memverifikasi sesi akun untuk sinkronisasi harian...'
+        }
       />
 
       <OfflineIndicator />

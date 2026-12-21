@@ -13,6 +13,7 @@ import type {
 } from '../types/taskflow';
 import { isTauriDesktopRuntime, sendDesktopNotification } from './desktopBridge';
 import { app } from './firebase';
+import { evaluateTaskNotificationPure } from './notificationLogic';
 import {
   formatDisplayDate,
   formatSnoozeLabel,
@@ -848,6 +849,7 @@ export async function evaluateDueAndUrgentNotifications(params: {
   } = params;
   const settingsLike = { deadlineSnoozeMinutes, reminderSnoozeMinutes };
   const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   const newInApp: InAppNotification[] = [];
   const newSentKeys: Record<string, string> = {};
   const urgentLogs: { action: string; description: string }[] = [];
@@ -855,115 +857,50 @@ export async function evaluateDueAndUrgentNotifications(params: {
   let hasReminderAlert = false;
 
   for (const task of tasks) {
-    if (task.status !== 'active') continue;
-    const sched = getTaskScheduleInfo(task);
-    if (!sched) continue;
-    const targetMs = new Date(`${sched.date}T${sched.time}:00`).getTime();
-    if (Number.isNaN(targetMs)) continue;
+    const evaluated = evaluateTaskNotificationPure({
+      task,
+      templates,
+      sentNotifications,
+      nowMs,
+    });
 
-    const isCriticalOrHigh = task.priority === 'critical' || task.priority === 'high';
-    const isDeadlineMode = sched.mode === 'deadline';
-    const kind: 'deadline' | 'reminder' = isDeadlineMode ? 'deadline' : 'reminder';
-    const snoozeMins = resolveTaskSnoozeMinutes(task, categories, settingsLike, kind);
-
-    // 1. Check overdue urgent alert ONLY for tasks with actual deadline (fires once per day)
-    if (isDeadlineMode && nowMs > targetMs) {
-      const todayKey = new Date().toISOString().slice(0, 10);
-      const overdueKey = `${task.id}__overdue__${todayKey}`;
-      if (!sentNotifications[overdueKey]) {
-        const title = `Terlambat: ${task.title}`;
-        const body = `Deadline terlewati (${formatDisplayDate(sched.date, sched.time)}) · ${task.category}`;
-        newSentKeys[overdueKey] = new Date().toISOString();
-        newInApp.push({
-          id: uid('ntf'),
-          title,
-          body,
-          taskId: task.id,
-          urgent: true,
-          kind: 'deadline',
-          createdAt: new Date().toISOString(),
-          read: false,
-        });
-        urgentLogs.push({ action: 'Push Mendesak', description: title });
-        hasDeadlineAlert = true;
-        if (pushEnabled) {
-          await dispatchSystemPushNotification(
-            title,
-            body,
-            overdueKey,
-            true,
-            task.id,
-            undefined,
-            'deadline',
-            snoozeMins
-          );
-        }
+    for (const supKey of evaluated.suppressedKeys) {
+      if (!sentNotifications[supKey]) {
+        newSentKeys[supKey] = nowIso;
       }
     }
 
-    // 2. Check configured notification triggers (H-7..on_time + custom) for both deadline and reminder
-    const dueMs = parseDueTimestamp(task);
-    const effectiveMs = dueMs ?? targetMs;
-    const triggers = getTaskTriggerList(task, templates);
-    const effectiveTriggers =
-      !isDeadlineMode && !triggers.some((t) => t.key === 'on_time')
-        ? [
-            ...triggers,
-            {
-              key: 'on_time',
-              leadMs: 0,
-              label: 'Waktunya Sekarang!',
-              isDayUnit: false,
-              daysCount: 0,
-            },
-          ]
-        : triggers;
+    if (!evaluated.emit) continue;
 
-    for (const tr of effectiveTriggers) {
-      const trigMs = effectiveMs - tr.leadMs;
-      if (nowMs >= trigMs && nowMs - trigMs <= 86400000) {
-        const key = `${task.id}__${sched.mode}__${sched.date}__${sched.time}__${tr.key}`;
-        if (!sentNotifications[key]) {
-          const isUrgent = isCriticalOrHigh || tr.leadMs <= 3600000;
-          const shortTiming =
-            tr.key === 'on_time'
-              ? 'Hari-H'
-              : tr.label.replace(/\s*\([^)]*\)/g, '').replace(/\s+Sebelum$/i, '').trim() || tr.key;
-          const prefix = isDeadlineMode ? 'Deadline' : 'Pengingat';
-          const title = `${prefix} (${shortTiming}): ${task.title}`;
-          const body = `${isDeadlineMode ? 'Jadwal Deadline' : 'Pengingat'}: ${formatDisplayDate(sched.date, sched.time)} · ${task.category}`;
-          newSentKeys[key] = new Date().toISOString();
-          newInApp.push({
-            id: uid('ntf'),
-            title,
-            body,
-            taskId: task.id,
-            urgent: isUrgent,
-            kind,
-            createdAt: new Date().toISOString(),
-            read: false,
-          });
-          urgentLogs.push({
-            action: isDeadlineMode ? (isUrgent ? 'Push Mendesak' : 'Notifikasi') : 'Pengingat',
-            description: title,
-          });
-          if (isDeadlineMode) hasDeadlineAlert = true;
-          else hasReminderAlert = true;
+    const item = evaluated.emit;
+    const snoozeMins = resolveTaskSnoozeMinutes(task, categories, settingsLike, item.kind);
+    newSentKeys[item.key] = nowIso;
+    newInApp.push({
+      id: uid('ntf'),
+      title: item.title,
+      body: item.body,
+      taskId: task.id,
+      urgent: item.isUrgent,
+      kind: item.kind,
+      createdAt: nowIso,
+      read: false,
+    });
+    urgentLogs.push({ action: item.logAction, description: item.title });
 
-          if (pushEnabled) {
-            await dispatchSystemPushNotification(
-              title,
-              body,
-              key,
-              isUrgent,
-              task.id,
-              undefined,
-              kind,
-              snoozeMins
-            );
-          }
-        }
-      }
+    if (item.kind === 'deadline') hasDeadlineAlert = true;
+    else hasReminderAlert = true;
+
+    if (pushEnabled) {
+      await dispatchSystemPushNotification(
+        item.title,
+        item.body,
+        item.key,
+        item.isUrgent,
+        task.id,
+        undefined,
+        item.kind,
+        snoozeMins
+      );
     }
   }
 
@@ -978,3 +915,4 @@ export async function evaluateDueAndUrgentNotifications(params: {
 
   return { newInApp, newSentKeys, urgentLogs };
 }
+

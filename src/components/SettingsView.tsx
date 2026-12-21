@@ -26,6 +26,7 @@ import {
   FileSpreadsheet,
   GripVertical,
   Hash,
+  History,
   ListOrdered,
   Pencil,
   Pin,
@@ -205,6 +206,7 @@ interface SettingsViewProps {
   onClearDismissedWebVersion?: () => void;
   onCheckApkUpdate?: (manual?: boolean) => void;
   onOpenApkUpdateModal?: () => void;
+  onOpenChangelogModal?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -285,6 +287,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onClearDismissedWebVersion,
   onCheckApkUpdate,
   onOpenApkUpdateModal,
+  onOpenChangelogModal,
 }) => {
   const [newCatName, setNewCatName] = useState('');
   const [newCatColor, setNewCatColor] = useState('#4f46e5');
@@ -983,6 +986,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {onOpenChangelogModal && (
+                        <button
+                          type="button"
+                          onClick={onOpenChangelogModal}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-indigo-400 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          <History className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                          Log Perubahan
+                        </button>
+                      )}
                       {onCheckApkUpdate && (
                         <button
                           type="button"
