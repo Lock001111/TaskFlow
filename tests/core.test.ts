@@ -256,6 +256,95 @@ describe('quickParse (Indonesian Quick-Add Parser)', () => {
     assert.equal(notifKeyword.hasDeadline, false);
     assert.ok(notifKeyword.reminderDate?.endsWith('-15'));
   });
+
+  it('rolls past day/month (without year) and past time-only inputs forward to the next upcoming occurrence', () => {
+    const fixedNow = new Date('2026-12-23T17:05:00');
+
+    // Past day+month without year rolls to next year across all 3 formats
+    assert.equal(
+      parseQuickTaskInput('Bayar pajak 5 Jan', SAMPLE_CATEGORIES, [], null, fixedNow).dueDate,
+      '2027-01-05'
+    );
+    assert.equal(
+      parseQuickTaskInput('Bayar pajak Jan 5', SAMPLE_CATEGORIES, [], null, fixedNow).dueDate,
+      '2027-01-05'
+    );
+    assert.equal(
+      parseQuickTaskInput('Bayar pajak 5/1', SAMPLE_CATEGORIES, [], null, fixedNow).dueDate,
+      '2027-01-05'
+    );
+
+    // Leap day rolls forward to next leap year (2028)
+    assert.equal(
+      parseQuickTaskInput('Ulang tahun 29 Feb', SAMPLE_CATEGORIES, [], null, fixedNow).dueDate,
+      '2028-02-29'
+    );
+
+    // Upcoming day+month stays in current year
+    assert.equal(
+      parseQuickTaskInput('Tutup buku 30 Des', SAMPLE_CATEGORIES, [], null, fixedNow).dueDate,
+      '2026-12-30'
+    );
+
+    // Today's day+month without year: past time -> next year, future time -> stays today
+    const sameDayPastTime = parseQuickTaskInput(
+      'Rapat 23 Des 09:00',
+      SAMPLE_CATEGORIES,
+      [],
+      null,
+      fixedNow
+    );
+    assert.equal(sameDayPastTime.dueDate, '2027-12-23');
+    assert.equal(sameDayPastTime.dueTime, '09:00');
+
+    const sameDayFutureTime = parseQuickTaskInput(
+      'Rapat 23 Des 20:00',
+      SAMPLE_CATEGORIES,
+      [],
+      null,
+      fixedNow
+    );
+    assert.equal(sameDayFutureTime.dueDate, '2026-12-23');
+    assert.equal(sameDayFutureTime.dueTime, '20:00');
+
+    // Explicit year is preserved verbatim
+    assert.equal(
+      parseQuickTaskInput('Arsip 5 Jan 2026', SAMPLE_CATEGORIES, [], null, fixedNow).dueDate,
+      '2026-01-05'
+    );
+
+    // Time-only without date: past time -> tomorrow, future time -> today
+    const pastTimeOnly = parseQuickTaskInput(
+      'Minum obat 08:00',
+      SAMPLE_CATEGORIES,
+      [],
+      null,
+      fixedNow
+    );
+    assert.equal(pastTimeOnly.dueDate, '2026-12-24');
+    assert.equal(pastTimeOnly.dueTime, '08:00');
+
+    const futureTimeOnly = parseQuickTaskInput(
+      'Ingatkan evaluasi 19:30',
+      SAMPLE_CATEGORIES,
+      [],
+      null,
+      fixedNow
+    );
+    assert.equal(futureTimeOnly.reminderDate, '2026-12-23');
+    assert.equal(futureTimeOnly.reminderTime, '19:30');
+
+    // Keyword-only with default fixed time 09:00 already passed -> tomorrow 09:00
+    const keywordOnlyPastDefault = parseQuickTaskInput(
+      'Reminder cek server',
+      SAMPLE_CATEGORIES,
+      [],
+      { quickAddDefaultTimeMode: 'fixed', quickAddDefaultTimeFixed: '09:00' },
+      fixedNow
+    );
+    assert.equal(keywordOnlyPastDefault.reminderDate, '2026-12-24');
+    assert.equal(keywordOnlyPastDefault.reminderTime, '09:00');
+  });
 });
 
 describe('utils (Recurrence, Date Validation, Snooze Resolution)', () => {

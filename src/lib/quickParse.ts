@@ -291,6 +291,37 @@ function formatValidYmd(yearNum: number, monthNum: number, dayNum: number): stri
   return isValidDateStr(candidate) ? candidate : null;
 }
 
+function resolveUpcomingDayMonthDate(
+  monthNum: number,
+  dayNum: number,
+  base: Date
+): string | null {
+  const todayStr = toDateStr(base);
+  const startYear = base.getFullYear();
+  for (let offset = 0; offset <= 8; offset++) {
+    const candidate = formatValidYmd(startYear + offset, monthNum, dayNum);
+    if (candidate && candidate >= todayStr) return candidate;
+  }
+  return null;
+}
+
+function resolveNextYearSameMonthDay(
+  monthNum: number,
+  dayNum: number,
+  startYear: number
+): string | null {
+  for (let offset = 1; offset <= 8; offset++) {
+    const candidate = formatValidYmd(startYear + offset, monthNum, dayNum);
+    if (candidate) return candidate;
+  }
+  return null;
+}
+
+function isDateTimePastOrNow(dateStr: string, timeStr: string, now: Date): boolean {
+  const ts = new Date(`${dateStr}T${timeStr}:00`).getTime();
+  return !Number.isNaN(ts) && ts <= now.getTime();
+}
+
 function addMonthsClamped(base: Date, monthsToAdd: number): Date {
   const y = base.getFullYear();
   const m = base.getMonth();
@@ -405,6 +436,7 @@ interface MatchedDateCandidate {
   dateStr: string;
   label: string;
   derivedTimeStr?: string;
+  implicitYearMonthDay?: { month: number; day: number };
 }
 
 interface MatchedTimeCandidate {
@@ -417,7 +449,8 @@ function parseQuickTaskInputInternal(
   rawInput: string,
   categories: CategoryGroup[],
   knownTags: string[] = [],
-  defaultTimeConfig?: QuickAddDefaultTimeConfig | null
+  defaultTimeConfig?: QuickAddDefaultTimeConfig | null,
+  now: Date = new Date()
 ): { parsed: ParsedQuickTask; leftoverForPreset: string } {
   let working = ` ${rawInput} `;
   const tokensDetected: string[] = [];
@@ -564,7 +597,7 @@ function parseQuickTaskInputInternal(
     }
   }
 
-  const today = new Date();
+  const today = now;
   const todayStr = toDateStr(today);
 
   // 3. Recurrence parsing (most specific first)
@@ -719,6 +752,7 @@ function parseQuickTaskInputInternal(
       dateStr: string;
       label: string;
       derivedTimeStr?: string;
+      implicitYearMonthDay?: { month: number; day: number };
     } | null
   ) => {
     const globalRx = new RegExp(rx.source, rx.flags.includes('g') ? rx.flags : `${rx.flags}g`);
@@ -736,6 +770,7 @@ function parseQuickTaskInputInternal(
         dateStr: res.dateStr,
         label: res.label,
         derivedTimeStr: res.derivedTimeStr,
+        implicitYearMonthDay: res.implicitYearMonthDay,
       });
     }
   };
@@ -913,10 +948,19 @@ function parseQuickTaskInputInternal(
       'i'
     ),
     (m) => {
+      const dNum = Number(m[1]);
       const mNum = MONTH_NAME_MAP[m[2].toLowerCase()];
-      const yNum = m[3] ? Number(m[3]) : today.getFullYear();
-      const valid = mNum ? formatValidYmd(yNum, mNum, Number(m[1])) : null;
-      return valid ? { dateStr: valid, label: m[0].trim() } : null;
+      if (!mNum) return null;
+      const valid = m[3]
+        ? formatValidYmd(Number(m[3]), mNum, dNum)
+        : resolveUpcomingDayMonthDate(mNum, dNum, today);
+      return valid
+        ? {
+            dateStr: valid,
+            label: m[0].trim(),
+            implicitYearMonthDay: m[3] ? undefined : { month: mNum, day: dNum },
+          }
+        : null;
     }
   );
 
@@ -927,18 +971,36 @@ function parseQuickTaskInputInternal(
     ),
     (m) => {
       const mNum = MONTH_NAME_MAP[m[1].toLowerCase()];
-      const yNum = m[3] ? Number(m[3]) : today.getFullYear();
-      const valid = mNum ? formatValidYmd(yNum, mNum, Number(m[2])) : null;
-      return valid ? { dateStr: valid, label: m[0].trim() } : null;
+      const dNum = Number(m[2]);
+      if (!mNum) return null;
+      const valid = m[3]
+        ? formatValidYmd(Number(m[3]), mNum, dNum)
+        : resolveUpcomingDayMonthDate(mNum, dNum, today);
+      return valid
+        ? {
+            dateStr: valid,
+            label: m[0].trim(),
+            implicitYearMonthDay: m[3] ? undefined : { month: mNum, day: dNum },
+          }
+        : null;
     }
   );
 
   scanAndMaskDatePattern(
     /(?:^|\s)(?:tanggal\s+|tgl\s+)?(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?(?=\s|$)/i,
     (m) => {
-      const yNum = m[3] ? Number(m[3]) : today.getFullYear();
-      const valid = formatValidYmd(yNum, Number(m[2]), Number(m[1]));
-      return valid ? { dateStr: valid, label: m[0].trim() } : null;
+      const dNum = Number(m[1]);
+      const mNum = Number(m[2]);
+      const valid = m[3]
+        ? formatValidYmd(Number(m[3]), mNum, dNum)
+        : resolveUpcomingDayMonthDate(mNum, dNum, today);
+      return valid
+        ? {
+            dateStr: valid,
+            label: m[0].trim(),
+            implicitYearMonthDay: m[3] ? undefined : { month: mNum, day: dNum },
+          }
+        : null;
     }
   );
 
@@ -1079,19 +1141,40 @@ function parseQuickTaskInputInternal(
   let explicitSchedule: ParsedQuickTask['explicitSchedule'] = 'unspecified';
 
   const defDateTime = resolveQuickAddDefaultDateTime(defaultTimeConfig, today);
-  const fallbackDate = parsedDate || recurrenceAnchorDate || (parsedTime || recurrence ? todayStr : defDateTime.date);
   const resolvedTime = parsedTime || defDateTime.time;
+  let effectiveDate =
+    parsedDate || recurrenceAnchorDate || (parsedTime || recurrence ? todayStr : defDateTime.date);
+
+  if (
+    winningDate?.implicitYearMonthDay &&
+    effectiveDate === todayStr &&
+    isDateTimePastOrNow(effectiveDate, resolvedTime, today)
+  ) {
+    const nextValid = resolveNextYearSameMonthDay(
+      winningDate.implicitYearMonthDay.month,
+      winningDate.implicitYearMonthDay.day,
+      today.getFullYear()
+    );
+    if (nextValid) effectiveDate = nextValid;
+  } else if (
+    !parsedDate &&
+    !recurrence &&
+    effectiveDate === todayStr &&
+    isDateTimePastOrNow(effectiveDate, resolvedTime, today)
+  ) {
+    effectiveDate = toDateStr(addDays(today, 1));
+  }
 
   if (explicitNoDeadline) {
     explicitSchedule = 'none';
   } else if (explicitReminder && !explicitDeadlineWord) {
     hasReminder = true;
-    reminderDate = parsedDate || recurrenceAnchorDate || (parsedTime || recurrence ? todayStr : defDateTime.date);
+    reminderDate = effectiveDate;
     reminderTime = resolvedTime;
     explicitSchedule = 'reminder';
   } else if (explicitDeadlineWord || parsedDate || parsedTime || recurrence !== null) {
     hasDeadline = true;
-    dueDate = parsedDate || recurrenceAnchorDate || fallbackDate;
+    dueDate = effectiveDate;
     dueTime = resolvedTime;
     explicitSchedule = 'deadline';
   }
@@ -1140,9 +1223,10 @@ export function parseQuickTaskInput(
   rawInput: string,
   categories: CategoryGroup[],
   knownTags: string[] = [],
-  defaultTimeConfig?: QuickAddDefaultTimeConfig | null
+  defaultTimeConfig?: QuickAddDefaultTimeConfig | null,
+  now: Date = new Date()
 ): ParsedQuickTask {
-  return parseQuickTaskInputInternal(rawInput, categories, knownTags, defaultTimeConfig).parsed;
+  return parseQuickTaskInputInternal(rawInput, categories, knownTags, defaultTimeConfig, now).parsed;
 }
 
 export interface QuickPresetSuggestion {

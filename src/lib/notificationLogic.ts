@@ -297,3 +297,50 @@ export function collectSuppressedKeysOnUserReschedule(
 
   return out;
 }
+
+export interface NotificationSyncGateState {
+  hasCloudUser: boolean;
+  dailyGateSettled: boolean;
+  syncInFlight: boolean;
+  todayKey: string;
+  lastDailySyncDate: string | null;
+  dailyGateClearedDate: string | null;
+  nowMs: number;
+  lastCheckWallMs: number;
+  wakeGapThresholdMs?: number;
+}
+
+export type NotificationGateDecision =
+  | { allow: true }
+  | { allow: false; reason: 'gate_closed' | 'sync_in_flight' | 'wake_gap' | 'needs_daily_sync' };
+
+/**
+ * Guards automated notification evaluation against firing on stale local tasks
+ * before a fresh cloud sync completes after app startup, midnight rollover, or
+ * PC wake from sleep/hibernate.
+ */
+export function evaluateNotificationSyncGate(
+  state: NotificationSyncGateState
+): NotificationGateDecision {
+  if (!state.dailyGateSettled) {
+    return { allow: false, reason: 'gate_closed' };
+  }
+  if (!state.hasCloudUser) {
+    return { allow: true };
+  }
+  if (state.syncInFlight) {
+    return { allow: false, reason: 'sync_in_flight' };
+  }
+  const wakeThreshold = state.wakeGapThresholdMs ?? 60_000;
+  if (state.lastCheckWallMs > 0 && state.nowMs - state.lastCheckWallMs > wakeThreshold) {
+    return { allow: false, reason: 'wake_gap' };
+  }
+  if (
+    state.lastDailySyncDate !== state.todayKey &&
+    state.dailyGateClearedDate !== state.todayKey
+  ) {
+    return { allow: false, reason: 'needs_daily_sync' };
+  }
+  return { allow: true };
+}
+

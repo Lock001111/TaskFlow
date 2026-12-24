@@ -185,7 +185,10 @@ import {
   subscribeDesktopTrayActions,
   subscribeDesktopWindowShown,
 } from './lib/desktopBridge';
-import { collectSuppressedKeysOnUserReschedule } from './lib/notificationLogic';
+import {
+  collectSuppressedKeysOnUserReschedule,
+  evaluateNotificationSyncGate,
+} from './lib/notificationLogic';
 import {
   loadVersionInstallHistory,
   recordInstalledVersionHistory,
@@ -515,7 +518,11 @@ export default function App() {
       : false
   );
   const dailySyncInFlightRef = useRef<Promise<boolean> | null>(null);
+  const dailySyncBlockingRef = useRef<boolean>(false);
+  const dailySyncOverlayOpenRef = useRef<boolean>(false);
+  dailySyncOverlayOpenRef.current = dailySyncOverlay.open;
   const lastHeartbeatMsRef = useRef<number>(Date.now());
+  const lastNotifCheckWallMsRef = useRef<number>(Date.now());
   const runDailyFirstSyncRef = useRef<
     (
       uid: string,
@@ -1132,6 +1139,7 @@ export default function App() {
       if (snap.notifications) {
         applyCloudNotificationsPayload(snap.notifications);
       }
+      tasksRef.current = snap.tasks;
       setTasks(snap.tasks);
       const validTrash = purgeExpiredTrashedTasks(snap.trashedTasks);
       const validIds = new Set(validTrash.map((item) => item.id));
@@ -1162,14 +1170,38 @@ export default function App() {
       }
     ): Promise<boolean> => {
       if (dailySyncInFlightRef.current) {
+        if (opts.blocking && !dailySyncOverlayOpenRef.current) {
+          dailySyncBlockingRef.current = true;
+          setDailySyncGateSettled(false);
+          setDailySyncOverlay({
+            open: true,
+            phase: 'syncing',
+            attempt: 1,
+            maxAttempts: opts.reason === 'wake' ? 4 : 3,
+            message:
+              opts.reason === 'wake'
+                ? 'Perangkat baru aktif kembali hari ini. Mengambil pembaruan data cloud terbaru...'
+                : opts.reason === 'rollover'
+                ? 'Hari baru dimulai. Menyinkronkan data dan jadwal terbaru dari cloud...'
+                : 'Menyinkronkan data tugas, pengaturan, dan notifikasi hari ini sebelum membuka aplikasi...',
+          });
+        }
         return dailySyncInFlightRef.current;
       }
 
+      dailySyncBlockingRef.current = opts.blocking;
+      const shouldPauseNotifications = opts.blocking || opts.reason === 'wake';
+      if (shouldPauseNotifications) {
+        dailySyncGateSettledRef.current = false;
+      }
+
       const taskPromise = (async () => {
-        const retryDelays = [0, 2200, 3000];
+        const retryDelays =
+          opts.reason === 'wake' ? [0, 2000, 3500, 5000] : [0, 2200, 3000];
+        const pullTimeoutMs = opts.reason === 'wake' ? 9000 : 7000;
         const maxAttempts = retryDelays.length;
 
-        if (opts.blocking) {
+        if (opts.blocking || dailySyncBlockingRef.current) {
           dailySyncGateSettledRef.current = false;
           setDailySyncGateSettled(false);
           setDailySyncOverlay({
@@ -1191,7 +1223,7 @@ export default function App() {
           const attemptNum = idx + 1;
           const waitMs = retryDelays[idx];
           if (waitMs > 0) {
-            if (opts.blocking) {
+            if (opts.blocking || dailySyncBlockingRef.current) {
               setDailySyncOverlay({
                 open: true,
                 phase: 'retrying',
@@ -1201,7 +1233,7 @@ export default function App() {
               });
             }
             await new Promise<void>((resolve) => window.setTimeout(resolve, waitMs));
-          } else if (opts.blocking) {
+          } else if (opts.blocking || dailySyncBlockingRef.current) {
             setDailySyncOverlay((prev) => ({
               ...prev,
               open: true,
@@ -1214,11 +1246,14 @@ export default function App() {
           try {
             await refreshFirestoreConnection();
             await flushPendingCloudWrites(2000);
-            const snap = await pullUserCloudSnapshotFromServer(uid, 7000);
+            const snap = await pullUserCloudSnapshotFromServer(uid, pullTimeoutMs);
             applyPulledCloudSnapshot(uid, snap);
-            const syncedDay = toDateStr(new Date());
+            const syncedNowMs = Date.now();
+            const syncedDay = toDateStr(new Date(syncedNowMs));
             lastDailySyncDateRef.current = syncedDay;
             dailyGateClearedDateRef.current = syncedDay;
+            lastHeartbeatMsRef.current = syncedNowMs;
+            lastNotifCheckWallMsRef.current = syncedNowMs;
             pendingOnlineAutoSyncRef.current = false;
             try {
               window.localStorage.setItem('TaskFlowPro_LastDailySyncDate_v1', syncedDay);
@@ -1227,7 +1262,7 @@ export default function App() {
               // Ignore storage errors
             }
             setCloudStatus('synced');
-            if (opts.blocking) {
+            if (opts.blocking || dailySyncBlockingRef.current) {
               setDailySyncOverlay({
                 open: false,
                 phase: 'ready',
@@ -1235,8 +1270,6 @@ export default function App() {
                 maxAttempts,
                 message: 'Sinkronisasi berhasil.',
               });
-              dailySyncGateSettledRef.current = true;
-              setDailySyncGateSettled(true);
             } else if (opts.reason === 'online_reconnect') {
               showToast('Koneksi Pulih', 'Data cloud berhasil disinkronkan otomatis.', 'success');
             } else if (opts.reason === 'tray_sync') {
@@ -1249,9 +1282,11 @@ export default function App() {
                 );
               }
             }
+            dailySyncGateSettledRef.current = true;
+            setDailySyncGateSettled(true);
             window.setTimeout(() => {
               void runUrgentCheckRef.current();
-            }, 120);
+            }, 150);
             return true;
           } catch (err) {
             console.warn(
@@ -1261,8 +1296,11 @@ export default function App() {
           }
         }
 
-        const fallbackDay = toDateStr(new Date());
+        const fallbackNowMs = Date.now();
+        const fallbackDay = toDateStr(new Date(fallbackNowMs));
         dailyGateClearedDateRef.current = fallbackDay;
+        lastHeartbeatMsRef.current = fallbackNowMs;
+        lastNotifCheckWallMsRef.current = fallbackNowMs;
         pendingOnlineAutoSyncRef.current = true;
         try {
           window.localStorage.setItem('TaskFlowPro_PendingOnlineSync_v1', '1');
@@ -1271,7 +1309,7 @@ export default function App() {
         }
         setCloudStatus('error');
 
-        if (opts.blocking) {
+        if (opts.blocking || dailySyncBlockingRef.current) {
           setDailySyncOverlay({
             open: true,
             phase: 'offline',
@@ -1310,10 +1348,11 @@ export default function App() {
 
         window.setTimeout(() => {
           void runUrgentCheckRef.current();
-        }, 120);
+        }, 150);
         return false;
       })().finally(() => {
         dailySyncInFlightRef.current = null;
+        dailySyncBlockingRef.current = false;
       });
 
       dailySyncInFlightRef.current = taskPromise;
@@ -1443,6 +1482,7 @@ export default function App() {
             applyCloudNotificationsPayload(notifPayload);
           },
           onTasksUpdate: (cloudTasks) => {
+            tasksRef.current = cloudTasks;
             setTasks(cloudTasks);
             setCloudStatus('synced');
           },
@@ -1560,7 +1600,46 @@ export default function App() {
   useEffect(() => {
     if (!hydrated || !dailySyncGateSettled) return;
     const runCheck = async () => {
-      if (!dailySyncGateSettledRef.current) return;
+      const nowMs = Date.now();
+      const todayKey = toDateStr(new Date(nowMs));
+      const activeUser = userRef.current;
+      const gateDecision = evaluateNotificationSyncGate({
+        hasCloudUser: Boolean(activeUser),
+        dailyGateSettled: dailySyncGateSettledRef.current,
+        syncInFlight: Boolean(dailySyncInFlightRef.current),
+        todayKey,
+        lastDailySyncDate: lastDailySyncDateRef.current,
+        dailyGateClearedDate: dailyGateClearedDateRef.current,
+        nowMs,
+        lastCheckWallMs: lastNotifCheckWallMsRef.current,
+      });
+
+      if (!gateDecision.allow) {
+        if (gateDecision.reason === 'wake_gap' && activeUser) {
+          dailySyncGateSettledRef.current = false;
+          lastNotifCheckWallMsRef.current = nowMs;
+          lastHeartbeatMsRef.current = nowMs;
+          const needsDaily =
+            lastDailySyncDateRef.current !== todayKey &&
+            dailyGateClearedDateRef.current !== todayKey;
+          syncClockAndDateRef.current();
+          void runDailyFirstSyncRef.current(activeUser.uid, {
+            blocking: needsDaily,
+            reason: 'wake',
+          });
+        } else if (gateDecision.reason === 'needs_daily_sync' && activeUser) {
+          dailySyncGateSettledRef.current = false;
+          lastNotifCheckWallMsRef.current = nowMs;
+          syncClockAndDateRef.current();
+          void runDailyFirstSyncRef.current(activeUser.uid, {
+            blocking: true,
+            reason: 'rollover',
+          });
+        }
+        return;
+      }
+
+      lastNotifCheckWallMsRef.current = nowMs;
       if (urgentCheckInFlightRef.current) {
         urgentCheckRerunRef.current = true;
         return;
@@ -1568,15 +1647,16 @@ export default function App() {
       urgentCheckInFlightRef.current = true;
       try {
         evaluateDueSnoozesRef.current();
+        const latestSettings = settingsRef.current;
         const res = await evaluateDueAndUrgentNotifications({
-          tasks,
-          templates: settings.notificationTemplates,
+          tasks: tasksRef.current,
+          templates: latestSettings.notificationTemplates,
           sentNotifications: sentNotificationsRef.current,
-          soundEnabled: settings.soundEnabled !== false,
-          pushEnabled: settings.pushEnabled !== false,
-          deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
-          reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
-          categories: settings.categories,
+          soundEnabled: latestSettings.soundEnabled !== false,
+          pushEnabled: latestSettings.pushEnabled !== false,
+          deadlineSnoozeMinutes: latestSettings.deadlineSnoozeMinutes ?? 15,
+          reminderSnoozeMinutes: latestSettings.reminderSnoozeMinutes ?? 60,
+          categories: latestSettings.categories,
           onReserveSentKeys: (keys) => {
             const nextSent = { ...sentNotificationsRef.current, ...keys };
             sentNotificationsRef.current = nextSent;
@@ -4855,28 +4935,22 @@ export default function App() {
       const nowMs = Date.now();
       const gapMs = nowMs - lastHeartbeatMsRef.current;
       lastHeartbeatMsRef.current = nowMs;
-      if (gapMs > 90_000) {
-        syncClockAndDateRef.current();
+      if (gapMs > 60_000) {
         const activeUser = userRef.current;
+        lastNotifCheckWallMsRef.current = nowMs;
         if (activeUser) {
-          const todayStr = toDateStr(new Date());
+          dailySyncGateSettledRef.current = false;
+          const todayStr = toDateStr(new Date(nowMs));
           const needsDaily =
             lastDailySyncDateRef.current !== todayStr &&
             dailyGateClearedDateRef.current !== todayStr;
-          if (needsDaily) {
-            void runDailyFirstSyncRef.current(activeUser.uid, {
-              blocking: true,
-              reason: 'wake',
-            });
-          } else if (
-            pendingOnlineAutoSyncRef.current &&
-            (typeof navigator === 'undefined' || navigator.onLine)
-          ) {
-            void runDailyFirstSyncRef.current(activeUser.uid, {
-              blocking: false,
-              reason: 'online_reconnect',
-            });
-          }
+          syncClockAndDateRef.current();
+          void runDailyFirstSyncRef.current(activeUser.uid, {
+            blocking: needsDaily,
+            reason: 'wake',
+          });
+        } else {
+          syncClockAndDateRef.current();
         }
       }
     }, 15000);

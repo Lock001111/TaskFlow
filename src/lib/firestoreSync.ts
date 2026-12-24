@@ -373,7 +373,7 @@ function mapCloudNotificationsPayload(d: Record<string, unknown>): {
     });
   }
   const sentKeys = Array.isArray(d.syncedSentNotifKeys)
-    ? d.syncedSentNotifKeys.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 100)
+    ? d.syncedSentNotifKeys.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 180)
     : [];
   const rawSnoozes = Array.isArray(d.activeSnoozes) ? d.activeSnoozes : [];
   const activeSnoozes = sanitizeActiveSnoozesForCloud(rawSnoozes as ActiveSnoozeItem[]);

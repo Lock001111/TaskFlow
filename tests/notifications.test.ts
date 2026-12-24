@@ -6,6 +6,7 @@ import {
   buildReminderFollowupKey,
   buildTriggerKey,
   collectSuppressedKeysOnUserReschedule,
+  evaluateNotificationSyncGate,
   evaluateTaskNotificationPure,
 } from '../src/lib/notificationLogic.ts';
 import { evaluateDueAndUrgentNotifications } from '../src/lib/notifications.ts';
@@ -402,3 +403,104 @@ describe('concurrent overdue reminder deduplication', () => {
     assert.equal(dispatchedTags[0], buildReminderFollowupKey('tsk_rem_19', '2026-12-21'));
   });
 });
+
+describe('evaluateNotificationSyncGate (sleep/hibernate wake protection)', () => {
+  it('blocks notifications on wake gap, unsynced day rollover, in-flight sync, or closed gate', () => {
+    const baseMs = new Date('2026-12-23T08:00:00').getTime();
+
+    // Wake after sleep/hibernate (>60s jump) even on the same day
+    assert.deepEqual(
+      evaluateNotificationSyncGate({
+        hasCloudUser: true,
+        dailyGateSettled: true,
+        syncInFlight: false,
+        todayKey: '2026-12-23',
+        lastDailySyncDate: '2026-12-23',
+        dailyGateClearedDate: '2026-12-23',
+        nowMs: baseMs,
+        lastCheckWallMs: baseMs - 120_000,
+      }),
+      { allow: false, reason: 'wake_gap' }
+    );
+
+    // Day rolled over while app stayed open with yesterday's settled gate
+    assert.deepEqual(
+      evaluateNotificationSyncGate({
+        hasCloudUser: true,
+        dailyGateSettled: true,
+        syncInFlight: false,
+        todayKey: '2026-12-23',
+        lastDailySyncDate: '2026-12-22',
+        dailyGateClearedDate: '2026-12-22',
+        nowMs: baseMs,
+        lastCheckWallMs: baseMs - 15_000,
+      }),
+      { allow: false, reason: 'needs_daily_sync' }
+    );
+
+    // Cloud sync currently in flight
+    assert.deepEqual(
+      evaluateNotificationSyncGate({
+        hasCloudUser: true,
+        dailyGateSettled: true,
+        syncInFlight: true,
+        todayKey: '2026-12-23',
+        lastDailySyncDate: '2026-12-23',
+        dailyGateClearedDate: '2026-12-23',
+        nowMs: baseMs,
+        lastCheckWallMs: baseMs - 15_000,
+      }),
+      { allow: false, reason: 'sync_in_flight' }
+    );
+
+    // Gate explicitly closed
+    assert.deepEqual(
+      evaluateNotificationSyncGate({
+        hasCloudUser: true,
+        dailyGateSettled: false,
+        syncInFlight: false,
+        todayKey: '2026-12-23',
+        lastDailySyncDate: '2026-12-23',
+        dailyGateClearedDate: '2026-12-23',
+        nowMs: baseMs,
+        lastCheckWallMs: baseMs - 15_000,
+      }),
+      { allow: false, reason: 'gate_closed' }
+    );
+
+    // Allowed after today's sync settled with normal 15s heartbeat
+    assert.deepEqual(
+      evaluateNotificationSyncGate({
+        hasCloudUser: true,
+        dailyGateSettled: true,
+        syncInFlight: false,
+        todayKey: '2026-12-23',
+        lastDailySyncDate: '2026-12-23',
+        dailyGateClearedDate: '2026-12-23',
+        nowMs: baseMs,
+        lastCheckWallMs: baseMs - 15_000,
+      }),
+      { allow: true }
+    );
+
+    // Local-only user is never blocked by cloud wake gap
+    assert.deepEqual(
+      evaluateNotificationSyncGate({
+        hasCloudUser: false,
+        dailyGateSettled: true,
+        syncInFlight: false,
+        todayKey: '2026-12-23',
+        lastDailySyncDate: null,
+        dailyGateClearedDate: null,
+        nowMs: baseMs,
+        lastCheckWallMs: baseMs - 3_600_000,
+      }),
+      { allow: true }
+    );
+
+    // firestoreSync read cap matches write cap for syncedSentNotifKeys
+    const syncSrc = readFileSync('src/lib/firestoreSync.ts', 'utf8');
+    assert.match(syncSrc, /d\.syncedSentNotifKeys\.filter\([\s\S]{0,120}\.slice\(0,\s*180\)/);
+  });
+});
+
