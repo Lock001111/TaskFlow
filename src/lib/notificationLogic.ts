@@ -298,6 +298,8 @@ export function collectSuppressedKeysOnUserReschedule(
   return out;
 }
 
+export const NOTIFICATION_CLOUD_GRACE_PERIOD_MS = 15 * 60 * 1000;
+
 export interface NotificationSyncGateState {
   hasCloudUser: boolean;
   dailyGateSettled: boolean;
@@ -308,16 +310,29 @@ export interface NotificationSyncGateState {
   nowMs: number;
   lastCheckWallMs: number;
   wakeGapThresholdMs?: number;
+  awaitingCloudReconnect?: boolean;
+  cloudWaitStartedAtMs?: number | null;
+  gracePeriodMs?: number;
 }
 
 export type NotificationGateDecision =
   | { allow: true }
-  | { allow: false; reason: 'gate_closed' | 'sync_in_flight' | 'wake_gap' | 'needs_daily_sync' };
+  | {
+      allow: false;
+      reason:
+        | 'gate_closed'
+        | 'sync_in_flight'
+        | 'wake_gap'
+        | 'needs_daily_sync'
+        | 'awaiting_cloud_grace';
+    };
 
 /**
  * Guards automated notification evaluation against firing on stale local tasks
  * before a fresh cloud sync completes after app startup, midnight rollover, or
- * PC wake from sleep/hibernate.
+ * PC wake from sleep/hibernate. Holds notifications up to 15 minutes while
+ * waiting for internet connectivity, then falls back to local tasks so reminders
+ * are not silently lost during prolonged offline work.
  */
 export function evaluateNotificationSyncGate(
   state: NotificationSyncGateState
@@ -334,6 +349,15 @@ export function evaluateNotificationSyncGate(
   const wakeThreshold = state.wakeGapThresholdMs ?? 60_000;
   if (state.lastCheckWallMs > 0 && state.nowMs - state.lastCheckWallMs > wakeThreshold) {
     return { allow: false, reason: 'wake_gap' };
+  }
+  if (state.awaitingCloudReconnect) {
+    const graceMs = state.gracePeriodMs ?? NOTIFICATION_CLOUD_GRACE_PERIOD_MS;
+    const waitStart = state.cloudWaitStartedAtMs;
+    const elapsedMs = waitStart && waitStart > 0 ? Math.max(0, state.nowMs - waitStart) : 0;
+    if (elapsedMs < graceMs) {
+      return { allow: false, reason: 'awaiting_cloud_grace' };
+    }
+    return { allow: true };
   }
   if (
     state.lastDailySyncDate !== state.todayKey &&

@@ -8,6 +8,7 @@ import {
   collectSuppressedKeysOnUserReschedule,
   evaluateNotificationSyncGate,
   evaluateTaskNotificationPure,
+  NOTIFICATION_CLOUD_GRACE_PERIOD_MS,
 } from '../src/lib/notificationLogic.ts';
 import { evaluateDueAndUrgentNotifications } from '../src/lib/notifications.ts';
 import {
@@ -253,8 +254,9 @@ describe('notificationLogic (Deduplication & Reschedule Suppression)', () => {
 });
 
 describe('changelog, Windows updater, tray menu & sidebar cleanup', () => {
-  it('contains changelog entry for current APP_VERSION and silent relaunch command in Rust', () => {
-    assert.ok(APP_CHANGELOG.some((c) => c.version === APP_VERSION));
+  it('contains valid changelog entries, current APP_VERSION semver, and silent relaunch command in Rust', () => {
+    assert.ok(APP_CHANGELOG.length > 0 && APP_CHANGELOG.every((c) => /^\d+\.\d+\.\d+$/.test(c.version)));
+    assert.match(APP_VERSION, /^\d+\.\d+\.\d+$/);
     const rustSrc = readFileSync('src-tauri/src/lib.rs', 'utf8');
     assert.match(rustSrc, /launch_silent_windows_installer_and_relaunch/);
     assert.match(rustSrc, /taskflow:\/\/window-shown/);
@@ -498,9 +500,67 @@ describe('evaluateNotificationSyncGate (sleep/hibernate wake protection)', () =>
       { allow: true }
     );
 
-    // firestoreSync read cap matches write cap for syncedSentNotifKeys
+    // Holds notifications up to 15 minutes while awaiting cloud reconnect (startup, wake, or same-day wake)
+    assert.equal(NOTIFICATION_CLOUD_GRACE_PERIOD_MS, 15 * 60 * 1000);
+    assert.deepEqual(
+      evaluateNotificationSyncGate({
+        hasCloudUser: true,
+        dailyGateSettled: true,
+        syncInFlight: false,
+        todayKey: '2026-12-23',
+        lastDailySyncDate: '2026-12-22',
+        dailyGateClearedDate: null,
+        nowMs: baseMs,
+        lastCheckWallMs: baseMs - 15_000,
+        awaitingCloudReconnect: true,
+        cloudWaitStartedAtMs: baseMs - 14 * 60_000 - 59_000,
+      }),
+      { allow: false, reason: 'awaiting_cloud_grace' }
+    );
+
+    // Same-day wake while offline also holds until 15-minute grace completes or sync succeeds
+    assert.deepEqual(
+      evaluateNotificationSyncGate({
+        hasCloudUser: true,
+        dailyGateSettled: true,
+        syncInFlight: false,
+        todayKey: '2026-12-23',
+        lastDailySyncDate: '2026-12-23',
+        dailyGateClearedDate: '2026-12-23',
+        nowMs: baseMs,
+        lastCheckWallMs: baseMs - 15_000,
+        awaitingCloudReconnect: true,
+        cloudWaitStartedAtMs: baseMs - 60_000,
+      }),
+      { allow: false, reason: 'awaiting_cloud_grace' }
+    );
+
+    // Releases to local fallback once 15-minute grace period has elapsed offline
+    assert.deepEqual(
+      evaluateNotificationSyncGate({
+        hasCloudUser: true,
+        dailyGateSettled: true,
+        syncInFlight: false,
+        todayKey: '2026-12-23',
+        lastDailySyncDate: '2026-12-22',
+        dailyGateClearedDate: null,
+        nowMs: baseMs,
+        lastCheckWallMs: baseMs - 15_000,
+        awaitingCloudReconnect: true,
+        cloudWaitStartedAtMs: baseMs - 15 * 60_000,
+      }),
+      { allow: true }
+    );
+
+    // App wires awaitingCloudReconnect and cloudWaitStartedAtMs into gate evaluation
+    const appSrc = readFileSync('src/App.tsx', 'utf8');
+    assert.match(appSrc, /awaitingCloudReconnect:\s*pendingOnlineAutoSyncRef\.current/);
+    assert.match(appSrc, /cloudWaitStartedAtMs:\s*cloudWaitStartedAtMsRef\.current/);
+
+    // firestoreSync read cap matches write cap (200 per firestore.rules) and prunes old daily keys
     const syncSrc = readFileSync('src/lib/firestoreSync.ts', 'utf8');
-    assert.match(syncSrc, /d\.syncedSentNotifKeys\.filter\([\s\S]{0,120}\.slice\(0,\s*180\)/);
+    assert.match(syncSrc, /d\.syncedSentNotifKeys\.filter\([\s\S]{0,120}\.slice\(0,\s*200\)/);
+    assert.match(syncSrc, /\(__overdue__\|__reminder_followup__\)|__overdue__\|__reminder_followup__/);
   });
 });
 

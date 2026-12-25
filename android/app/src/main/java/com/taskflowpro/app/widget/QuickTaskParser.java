@@ -123,6 +123,40 @@ public final class QuickTaskParser {
         }
     }
 
+    private static String resolveUpcomingDayMonthDate(int monthNum, int dayNum, Calendar base) {
+        String todayStr = toDateStr(base);
+        int startYear = base.get(Calendar.YEAR);
+        for (int offset = 0; offset <= 8; offset++) {
+            String candidate = formatValidYmd(startYear + offset, monthNum, dayNum);
+            if (candidate != null && candidate.compareTo(todayStr) >= 0) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static String resolveNextYearSameMonthDay(int monthNum, int dayNum, int startYear) {
+        for (int offset = 1; offset <= 8; offset++) {
+            String candidate = formatValidYmd(startYear + offset, monthNum, dayNum);
+            if (candidate != null) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isDateTimePastOrNow(String dateStr, String timeStr, Calendar now) {
+        if (dateStr == null || timeStr == null) return false;
+        try {
+            SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+            fmt.setLenient(false);
+            Date parsed = fmt.parse(dateStr.trim() + " " + timeStr.trim());
+            return parsed != null && parsed.getTime() <= now.getTimeInMillis();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private static Calendar addDaysCal(Calendar base, int days) {
         Calendar cal = (Calendar) base.clone();
         cal.add(Calendar.DAY_OF_MONTH, days);
@@ -227,10 +261,26 @@ public final class QuickTaskParser {
     private static class MatchedDateCandidate {
         final int pos;
         final String dateStr;
+        final boolean hasImplicitYear;
+        final int implicitMonth;
+        final int implicitDay;
 
         MatchedDateCandidate(int pos, String dateStr) {
+            this(pos, dateStr, false, 0, 0);
+        }
+
+        MatchedDateCandidate(
+            int pos,
+            String dateStr,
+            boolean hasImplicitYear,
+            int implicitMonth,
+            int implicitDay
+        ) {
             this.pos = pos;
             this.dateStr = dateStr;
+            this.hasImplicitYear = hasImplicitYear;
+            this.implicitMonth = implicitMonth;
+            this.implicitDay = implicitDay;
         }
     }
 
@@ -604,8 +654,13 @@ public final class QuickTaskParser {
                 Pattern.CASE_INSENSITIVE
             ).matcher(working);
             if (wdRecM.find()) {
-                Integer wdIdx = WEEKDAY_MAP.get(wdRecM.group(1).toLowerCase(Locale.ROOT));
-                if (wdIdx != null) {
+                String wdToken = wdRecM.group(1).toLowerCase(Locale.ROOT);
+                boolean hasExplicitHari = Pattern.compile(
+                    "(?:setiap|tiap)\\s+hari\\s+",
+                    Pattern.CASE_INSENSITIVE
+                ).matcher(wdRecM.group(0)).find();
+                Integer wdIdx = WEEKDAY_MAP.get(wdToken);
+                if (wdIdx != null && (!"minggu".equals(wdToken) || hasExplicitHari)) {
                     out.recurrence = "weekly";
                     recurrenceAnchorDate = toDateStr(sameOrNextWeekday(wdIdx, todayCal));
                     working = working.substring(0, wdRecM.start()) + " " + working.substring(wdRecM.end());
@@ -893,13 +948,22 @@ public final class QuickTaskParser {
             Pattern.CASE_INSENSITIVE
         ).matcher(workSb.toString());
         while (dmM.find()) {
+            int dNum = Integer.parseInt(dmM.group(1));
             Integer mNum = MONTH_NAME_MAP.get(dmM.group(2).toLowerCase(Locale.ROOT));
-            int yNum = dmM.group(3) != null ? Integer.parseInt(dmM.group(3)) : todayCal.get(Calendar.YEAR);
-            String valid = mNum != null ? formatValidYmd(yNum, mNum, Integer.parseInt(dmM.group(1))) : null;
+            boolean implicitYear = dmM.group(3) == null;
+            String valid = mNum == null
+                ? null
+                : (implicitYear
+                    ? resolveUpcomingDayMonthDate(mNum, dNum, todayCal)
+                    : formatValidYmd(Integer.parseInt(dmM.group(3)), mNum, dNum));
             if (valid != null) {
                 int tokStart = dmM.start() + countLeadingSpaces(dmM.group(0));
                 maskSpan(workSb, tokStart, dmM.end());
-                dateCandidates.add(new MatchedDateCandidate(tokStart, valid));
+                dateCandidates.add(
+                    implicitYear
+                        ? new MatchedDateCandidate(tokStart, valid, true, mNum, dNum)
+                        : new MatchedDateCandidate(tokStart, valid)
+                );
             }
         }
 
@@ -909,12 +973,21 @@ public final class QuickTaskParser {
         ).matcher(workSb.toString());
         while (mdM.find()) {
             Integer mNum = MONTH_NAME_MAP.get(mdM.group(1).toLowerCase(Locale.ROOT));
-            int yNum = mdM.group(3) != null ? Integer.parseInt(mdM.group(3)) : todayCal.get(Calendar.YEAR);
-            String valid = mNum != null ? formatValidYmd(yNum, mNum, Integer.parseInt(mdM.group(2))) : null;
+            int dNum = Integer.parseInt(mdM.group(2));
+            boolean implicitYear = mdM.group(3) == null;
+            String valid = mNum == null
+                ? null
+                : (implicitYear
+                    ? resolveUpcomingDayMonthDate(mNum, dNum, todayCal)
+                    : formatValidYmd(Integer.parseInt(mdM.group(3)), mNum, dNum));
             if (valid != null) {
                 int tokStart = mdM.start() + countLeadingSpaces(mdM.group(0));
                 maskSpan(workSb, tokStart, mdM.end());
-                dateCandidates.add(new MatchedDateCandidate(tokStart, valid));
+                dateCandidates.add(
+                    implicitYear
+                        ? new MatchedDateCandidate(tokStart, valid, true, mNum, dNum)
+                        : new MatchedDateCandidate(tokStart, valid)
+                );
             }
         }
 
@@ -923,12 +996,20 @@ public final class QuickTaskParser {
             Pattern.CASE_INSENSITIVE
         ).matcher(workSb.toString());
         while (dmyM.find()) {
-            int yNum = dmyM.group(3) != null ? Integer.parseInt(dmyM.group(3)) : todayCal.get(Calendar.YEAR);
-            String valid = formatValidYmd(yNum, Integer.parseInt(dmyM.group(2)), Integer.parseInt(dmyM.group(1)));
+            int dNum = Integer.parseInt(dmyM.group(1));
+            int mNum = Integer.parseInt(dmyM.group(2));
+            boolean implicitYear = dmyM.group(3) == null;
+            String valid = implicitYear
+                ? resolveUpcomingDayMonthDate(mNum, dNum, todayCal)
+                : formatValidYmd(Integer.parseInt(dmyM.group(3)), mNum, dNum);
             if (valid != null) {
                 int tokStart = dmyM.start() + countLeadingSpaces(dmyM.group(0));
                 maskSpan(workSb, tokStart, dmyM.end());
-                dateCandidates.add(new MatchedDateCandidate(tokStart, valid));
+                dateCandidates.add(
+                    implicitYear
+                        ? new MatchedDateCandidate(tokStart, valid, true, mNum, dNum)
+                        : new MatchedDateCandidate(tokStart, valid)
+                );
             }
         }
 
@@ -938,7 +1019,9 @@ public final class QuickTaskParser {
                 return Integer.compare(a.pos, b.pos);
             }
         });
-        String parsedDate = dateCandidates.isEmpty() ? null : dateCandidates.get(dateCandidates.size() - 1).dateStr;
+        MatchedDateCandidate winningDate =
+            dateCandidates.isEmpty() ? null : dateCandidates.get(dateCandidates.size() - 1);
+        String parsedDate = winningDate != null ? winningDate.dateStr : null;
 
         // 6. Time parsing (LAST WINS by character position, ALL matched tokens masked)
         Matcher timeM = Pattern.compile(
@@ -1062,23 +1145,46 @@ public final class QuickTaskParser {
             : new String[]{ todayStr, "09:00" };
         String defDate = defDateTime[0];
         String defTime = defDateTime[1];
-        String fallbackDate = parsedDate != null
+        String resolvedTime = parsedTime != null ? parsedTime : defTime;
+        String effectiveDate = parsedDate != null
             ? parsedDate
             : (recurrenceAnchorDate != null
                 ? recurrenceAnchorDate
                 : ((parsedTime != null || out.recurrence != null) ? todayStr : defDate));
-        String resolvedTime = parsedTime != null ? parsedTime : defTime;
+
+        if (
+            winningDate != null &&
+            winningDate.hasImplicitYear &&
+            todayStr.equals(effectiveDate) &&
+            isDateTimePastOrNow(effectiveDate, resolvedTime, todayCal)
+        ) {
+            String nextValid = resolveNextYearSameMonthDay(
+                winningDate.implicitMonth,
+                winningDate.implicitDay,
+                todayCal.get(Calendar.YEAR)
+            );
+            if (nextValid != null) {
+                effectiveDate = nextValid;
+            }
+        } else if (
+            parsedDate == null &&
+            out.recurrence == null &&
+            todayStr.equals(effectiveDate) &&
+            isDateTimePastOrNow(effectiveDate, resolvedTime, todayCal)
+        ) {
+            effectiveDate = toDateStr(addDaysCal(todayCal, 1));
+        }
 
         if (explicitNoDeadline) {
             out.explicitSchedule = "none";
         } else if (explicitReminder && !explicitDeadlineWord) {
             out.hasReminder = true;
-            out.reminderDate = fallbackDate;
+            out.reminderDate = effectiveDate;
             out.reminderTime = resolvedTime;
             out.explicitSchedule = "reminder";
         } else if (explicitDeadlineWord || parsedDate != null || parsedTime != null || out.recurrence != null) {
             out.hasDeadline = true;
-            out.dueDate = fallbackDate;
+            out.dueDate = effectiveDate;
             out.dueTime = resolvedTime;
             out.explicitSchedule = "deadline";
         }

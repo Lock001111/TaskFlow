@@ -299,9 +299,15 @@ function sanitizeInAppNotificationsForCloud(list?: InAppNotification[]) {
 
 function sanitizeSentNotifKeysForCloud(sentMap?: Record<string, string>): string[] {
   if (!sentMap || typeof sentMap !== 'object') return [];
+  const cutoffD = new Date(Date.now() - 14 * 86_400_000);
+  const cutoffDateStr = `${cutoffD.getFullYear()}-${String(cutoffD.getMonth() + 1).padStart(2, '0')}-${String(cutoffD.getDate()).padStart(2, '0')}`;
   return Object.entries(sentMap)
+    .filter(([k]) => {
+      const m = /(?:__overdue__|__reminder_followup__)(\d{4}-\d{2}-\d{2})$/.exec(String(k));
+      return !m || m[1] >= cutoffDateStr;
+    })
     .sort((a, b) => String(b[1] || '').localeCompare(String(a[1] || '')))
-    .slice(0, 180)
+    .slice(0, 200)
     .map(([k]) => String(k).slice(0, 160))
     .filter(Boolean);
 }
@@ -373,7 +379,7 @@ function mapCloudNotificationsPayload(d: Record<string, unknown>): {
     });
   }
   const sentKeys = Array.isArray(d.syncedSentNotifKeys)
-    ? d.syncedSentNotifKeys.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 180)
+    ? d.syncedSentNotifKeys.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 200)
     : [];
   const rawSnoozes = Array.isArray(d.activeSnoozes) ? d.activeSnoozes : [];
   const activeSnoozes = sanitizeActiveSnoozesForCloud(rawSnoozes as ActiveSnoozeItem[]);
@@ -566,7 +572,7 @@ function isValidExistingNotifFields(d: Record<string, unknown>): boolean {
   if ('syncedSentNotifKeys' in d) {
     if (
       !Array.isArray(d.syncedSentNotifKeys) ||
-      d.syncedSentNotifKeys.length > 100 ||
+      d.syncedSentNotifKeys.length > 200 ||
       (d.syncedSentNotifKeys.length > 0 && typeof d.syncedSentNotifKeys[0] !== 'string')
     ) {
       return false;
@@ -613,13 +619,13 @@ function repairLegacyNotifFieldsFromExisting(
     const raw = existingData.syncedSentNotifKeys;
     if (
       !Array.isArray(raw) ||
-      raw.length > 180 ||
+      raw.length > 200 ||
       (raw.length > 0 && typeof raw[0] !== 'string')
     ) {
       patch.syncedSentNotifKeys = Array.isArray(raw)
         ? raw
             .filter((x): x is string => typeof x === 'string' && x.length > 0)
-            .slice(0, 180)
+            .slice(0, 200)
             .map((x) => x.slice(0, 160))
         : [];
     }

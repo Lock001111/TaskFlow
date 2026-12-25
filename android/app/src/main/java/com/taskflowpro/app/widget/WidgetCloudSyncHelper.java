@@ -409,6 +409,8 @@ public final class WidgetCloudSyncHelper {
 
             List<ParsedCloudTask> activeList = new ArrayList<>();
             int overdueCount = 0;
+            int overdueDeadlineCount = 0;
+            int overdueReminderCount = 0;
             int todayActiveCount = 0;
             int inboxPendingCount = 0;
 
@@ -448,9 +450,13 @@ public final class WidgetCloudSyncHelper {
                 String createdAt = readTimestampOrString(fields, "createdAt");
 
                 Long dueMs = hasDl ? parseLocalDateTimeMs(dueDate, dueTime) : null;
-                boolean isOverdue = hasDl && dueMs != null && dueMs < nowMs;
+                boolean isOverdueDeadline = hasDl && dueMs != null && dueMs < nowMs;
+                boolean isMissedReminder = hasRem && remDate != null && remDate.compareTo(todayStr) < 0;
+                boolean isOverdue = isOverdueDeadline || isMissedReminder;
                 boolean isToday = (hasDl && todayStr.equals(dueDate)) || (hasRem && todayStr.equals(remDate));
 
+                if (isOverdueDeadline) overdueDeadlineCount++;
+                else if (isMissedReminder) overdueReminderCount++;
                 if (isOverdue) overdueCount++;
                 if (isToday) todayActiveCount++;
                 if (needsDetails) inboxPendingCount++;
@@ -527,6 +533,8 @@ public final class WidgetCloudSyncHelper {
             snap.put("todayStr", todayStr);
             snap.put("todayActiveCount", todayActiveCount);
             snap.put("overdueCount", overdueCount);
+            snap.put("overdueDeadlineCount", overdueDeadlineCount);
+            snap.put("overdueReminderCount", overdueReminderCount);
             snap.put("inboxPendingCount", inboxPendingCount);
             snap.put("activeCount", activeList.size());
             snap.put("categories", new JSONArray(categories));

@@ -517,6 +517,19 @@ export default function App() {
         })()
       : false
   );
+  const cloudWaitStartedAtMsRef = useRef<number | null>(
+    typeof window !== 'undefined'
+      ? (() => {
+          try {
+            const raw = Number(window.localStorage.getItem('TaskFlowPro_CloudWaitStartedAt_v1'));
+            return Number.isFinite(raw) && raw > 0 ? raw : null;
+          } catch {
+            return null;
+          }
+        })()
+      : null
+  );
+  const lastCloudReconnectAttemptAtRef = useRef<number>(0);
   const dailySyncInFlightRef = useRef<Promise<boolean> | null>(null);
   const dailySyncBlockingRef = useRef<boolean>(false);
   const dailySyncOverlayOpenRef = useRef<boolean>(false);
@@ -1190,14 +1203,22 @@ export default function App() {
       }
 
       dailySyncBlockingRef.current = opts.blocking;
-      const shouldPauseNotifications = opts.blocking || opts.reason === 'wake';
+      const shouldPauseNotifications =
+        opts.blocking ||
+        opts.reason === 'wake' ||
+        opts.reason === 'startup' ||
+        opts.reason === 'rollover';
       if (shouldPauseNotifications) {
         dailySyncGateSettledRef.current = false;
       }
 
       const taskPromise = (async () => {
         const retryDelays =
-          opts.reason === 'wake' ? [0, 2000, 3500, 5000] : [0, 2200, 3000];
+          opts.reason === 'wake'
+            ? [0, 2000, 3500, 5000]
+            : opts.reason === 'online_reconnect'
+              ? [0]
+              : [0, 2200, 3000];
         const pullTimeoutMs = opts.reason === 'wake' ? 9000 : 7000;
         const maxAttempts = retryDelays.length;
 
@@ -1255,9 +1276,12 @@ export default function App() {
             lastHeartbeatMsRef.current = syncedNowMs;
             lastNotifCheckWallMsRef.current = syncedNowMs;
             pendingOnlineAutoSyncRef.current = false;
+            cloudWaitStartedAtMsRef.current = null;
+            lastCloudReconnectAttemptAtRef.current = syncedNowMs;
             try {
               window.localStorage.setItem('TaskFlowPro_LastDailySyncDate_v1', syncedDay);
               window.localStorage.removeItem('TaskFlowPro_PendingOnlineSync_v1');
+              window.localStorage.removeItem('TaskFlowPro_CloudWaitStartedAt_v1');
             } catch {
               // Ignore storage errors
             }
@@ -1297,13 +1321,25 @@ export default function App() {
         }
 
         const fallbackNowMs = Date.now();
-        const fallbackDay = toDateStr(new Date(fallbackNowMs));
-        dailyGateClearedDateRef.current = fallbackDay;
         lastHeartbeatMsRef.current = fallbackNowMs;
         lastNotifCheckWallMsRef.current = fallbackNowMs;
+        lastCloudReconnectAttemptAtRef.current = fallbackNowMs;
         pendingOnlineAutoSyncRef.current = true;
+        if (
+          !cloudWaitStartedAtMsRef.current ||
+          opts.reason === 'startup' ||
+          opts.reason === 'wake' ||
+          opts.reason === 'rollover' ||
+          opts.reason === 'tray_sync'
+        ) {
+          cloudWaitStartedAtMsRef.current = fallbackNowMs;
+        }
         try {
           window.localStorage.setItem('TaskFlowPro_PendingOnlineSync_v1', '1');
+          window.localStorage.setItem(
+            'TaskFlowPro_CloudWaitStartedAt_v1',
+            String(cloudWaitStartedAtMsRef.current)
+          );
         } catch {
           // Ignore storage errors
         }
@@ -1316,7 +1352,7 @@ export default function App() {
             attempt: maxAttempts,
             maxAttempts,
             message:
-              'Tidak dapat terhubung ke server setelah beberapa percobaan. Menggunakan data lokal/offline.',
+              'Belum ada koneksi internet. Notifikasi ditahan hingga 15 menit sambil menunggu sinkronisasi cloud.',
           });
           await new Promise<void>((resolve) => window.setTimeout(resolve, 950));
           setDailySyncOverlay((prev) => ({ ...prev, open: false }));
@@ -1324,7 +1360,7 @@ export default function App() {
           setDailySyncGateSettled(true);
           showToast(
             'Mode Offline Aktif',
-            'Data lokal digunakan sementara. Sinkronisasi akan berjalan otomatis saat internet terhubung.',
+            'Data lokal ditampilkan sementara. Notifikasi otomatis menunggu koneksi internet hingga 15 menit.',
             'warning'
           );
         } else {
@@ -1333,13 +1369,13 @@ export default function App() {
           if (opts.reason === 'tray_sync') {
             showToast(
               'Mode Offline Aktif',
-              'Data lokal digunakan sementara. Sinkronisasi akan berjalan otomatis saat internet terhubung.',
+              'Data lokal ditampilkan sementara. Notifikasi otomatis menunggu koneksi internet hingga 15 menit.',
               'warning'
             );
             if (isTauriDesktopRuntime()) {
               void sendDesktopNotification(
                 'Sinkronisasi Tertunda (Offline)',
-                'Tidak dapat terhubung ke server. Data lokal digunakan sementara.',
+                'Menunggu koneksi internet untuk memperbarui jadwal notifikasi terbaru (maks. 15 menit).',
                 { kind: 'reminder', tag: 'tray_sync_offline' }
               );
             }
@@ -1380,6 +1416,9 @@ export default function App() {
         setCloudStatus('local');
         setCalendars([]);
         setGoogleEvents([]);
+        pendingOnlineAutoSyncRef.current = false;
+        cloudWaitStartedAtMsRef.current = null;
+        dailyGateClearedDateRef.current = null;
         setDailySyncOverlay((prev) => (prev.open ? { ...prev, open: false } : prev));
         dailySyncGateSettledRef.current = true;
         setDailySyncGateSettled(true);
@@ -1451,25 +1490,10 @@ export default function App() {
         lastDailySyncDateRef.current !== todayStr &&
         dailyGateClearedDateRef.current !== todayStr;
 
-      if (needsFirstSyncToday) {
-        await runDailyFirstSyncRef.current(user.uid, {
-          blocking: true,
-          reason: 'startup',
-        });
-      } else {
-        dailySyncGateSettledRef.current = true;
-        setDailySyncGateSettled(true);
-        setDailySyncOverlay((prev) => (prev.open ? { ...prev, open: false } : prev));
-        if (
-          pendingOnlineAutoSyncRef.current &&
-          (typeof navigator === 'undefined' || navigator.onLine)
-        ) {
-          void runDailyFirstSyncRef.current(user.uid, {
-            blocking: false,
-            reason: 'online_reconnect',
-          });
-        }
-      }
+      await runDailyFirstSyncRef.current(user.uid, {
+        blocking: needsFirstSyncToday,
+        reason: 'startup',
+      });
       if (cancelled) return;
 
       try {
@@ -1612,6 +1636,8 @@ export default function App() {
         dailyGateClearedDate: dailyGateClearedDateRef.current,
         nowMs,
         lastCheckWallMs: lastNotifCheckWallMsRef.current,
+        awaitingCloudReconnect: pendingOnlineAutoSyncRef.current,
+        cloudWaitStartedAtMs: cloudWaitStartedAtMsRef.current,
       });
 
       if (!gateDecision.allow) {
@@ -1635,8 +1661,18 @@ export default function App() {
             blocking: true,
             reason: 'rollover',
           });
+        } else if (
+          gateDecision.reason === 'awaiting_cloud_grace' ||
+          gateDecision.reason === 'sync_in_flight'
+        ) {
+          lastNotifCheckWallMsRef.current = nowMs;
+          lastHeartbeatMsRef.current = nowMs;
         }
         return;
+      }
+
+      if (pendingOnlineAutoSyncRef.current && activeUser) {
+        dailyGateClearedDateRef.current = todayKey;
       }
 
       lastNotifCheckWallMsRef.current = nowMs;
@@ -4646,37 +4682,52 @@ export default function App() {
           liveKnownTags,
           liveDefaultTimeCfg
         );
-        const finalHasDeadline = wt.hasDeadline || (!wt.hasReminder && parsed.hasDeadline);
-        const finalHasReminder = !finalHasDeadline && (wt.hasReminder || parsed.hasReminder);
-        const finalDueDate = finalHasDeadline ? wt.dueDate || parsed.dueDate : null;
+        const scheduleLocked = Boolean(wt.scheduleOverridden);
+        const finalHasDeadline = scheduleLocked
+          ? Boolean(wt.hasDeadline && wt.dueDate)
+          : wt.hasDeadline || (!wt.hasReminder && parsed.hasDeadline);
+        const finalHasReminder = scheduleLocked
+          ? !finalHasDeadline && Boolean(wt.hasReminder && wt.reminderDate)
+          : !finalHasDeadline && (wt.hasReminder || parsed.hasReminder);
+        const finalDueDate = finalHasDeadline
+          ? wt.dueDate || (scheduleLocked ? null : parsed.dueDate)
+          : null;
         const finalDueTime = finalHasDeadline
-          ? wt.dueTime || parsed.dueTime || resolvedFallbackTime
+          ? wt.dueTime || (scheduleLocked ? resolvedFallbackTime : parsed.dueTime || resolvedFallbackTime)
           : null;
-        const finalRemDate = finalHasReminder ? wt.reminderDate || parsed.reminderDate : null;
+        const finalRemDate = finalHasReminder
+          ? wt.reminderDate || (scheduleLocked ? null : parsed.reminderDate)
+          : null;
         const finalRemTime = finalHasReminder
-          ? wt.reminderTime || parsed.reminderTime || resolvedFallbackTime
+          ? wt.reminderTime ||
+            (scheduleLocked ? resolvedFallbackTime : parsed.reminderTime || resolvedFallbackTime)
           : null;
-        const finalPriority = wt.priority !== 'medium' ? wt.priority : parsed.priority || 'medium';
-        const finalCategory = parsed.category || wt.category || liveCats[0]?.name || 'Umum';
-        const finalSubcategory = parsed.subcategory || wt.subcategory || '';
-        const finalRecurrence = parsed.recurrence || wt.recurrence || 'none';
+        const hasAnySchedule = finalHasDeadline || finalHasReminder;
+        const finalPriority = wt.priority || parsed.priority || 'medium';
+        const finalCategory = wt.category || parsed.category || liveCats[0]?.name || 'Umum';
+        const finalSubcategory = wt.subcategory || parsed.subcategory || '';
+        const finalRecurrence = !hasAnySchedule
+          ? 'none'
+          : wt.recurrence && wt.recurrence !== 'none'
+            ? wt.recurrence
+            : parsed.recurrence || 'none';
         const finalCustomVal =
           finalRecurrence === 'custom'
-            ? parsed.recurrence === 'custom'
-              ? parsed.customIntervalValue
-              : wt.customIntervalValue || 1
+            ? wt.recurrence === 'custom'
+              ? wt.customIntervalValue || 1
+              : parsed.customIntervalValue || 1
             : 1;
         const finalCustomUnit =
           finalRecurrence === 'custom'
-            ? parsed.recurrence === 'custom'
-              ? parsed.customIntervalUnit
-              : wt.customIntervalUnit || 'days'
+            ? wt.recurrence === 'custom'
+              ? wt.customIntervalUnit || 'days'
+              : parsed.customIntervalUnit || 'days'
             : 'days';
         const mergedTags = Array.from(new Set([...(wt.tags || []), ...parsed.tags]));
 
         quickCreateFn({
           id: wt.id,
-          title: parsed.title || wt.title,
+          title: wt.title || parsed.title,
           description: '',
           category: finalCategory,
           subcategory: finalSubcategory,
@@ -4930,13 +4981,13 @@ export default function App() {
     };
     scheduleMidnightRollover();
 
-    // Heartbeat setiap 15 detik untuk mendeteksi PC wake dari sleep/hibernate
+    // Heartbeat setiap 15 detik: deteksi PC wake dari sleep/hibernate & retry sinkronisasi adaptif saat offline/tray
     const heartbeatTimer = window.setInterval(() => {
       const nowMs = Date.now();
       const gapMs = nowMs - lastHeartbeatMsRef.current;
       lastHeartbeatMsRef.current = nowMs;
+      const activeUser = userRef.current;
       if (gapMs > 60_000) {
-        const activeUser = userRef.current;
         lastNotifCheckWallMsRef.current = nowMs;
         if (activeUser) {
           dailySyncGateSettledRef.current = false;
@@ -4952,6 +5003,23 @@ export default function App() {
         } else {
           syncClockAndDateRef.current();
         }
+      } else if (
+        pendingOnlineAutoSyncRef.current &&
+        activeUser &&
+        !dailySyncInFlightRef.current &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        const waitStart = cloudWaitStartedAtMsRef.current || nowMs;
+        const waitElapsed = Math.max(0, nowMs - waitStart);
+        const retryIntervalMs =
+          waitElapsed < 120_000 ? 14_000 : waitElapsed < 900_000 ? 29_000 : 59_000;
+        if (nowMs - lastCloudReconnectAttemptAtRef.current >= retryIntervalMs) {
+          lastCloudReconnectAttemptAtRef.current = nowMs;
+          void runDailyFirstSyncRef.current(activeUser.uid, {
+            blocking: false,
+            reason: 'online_reconnect',
+          });
+        }
       }
     }, 15000);
 
@@ -4961,6 +5029,18 @@ export default function App() {
         toDateStr(new Date()) !== currentDateKeyRef.current
       ) {
         syncClockAndDateRef.current();
+      }
+      if (
+        pendingOnlineAutoSyncRef.current &&
+        userRef.current &&
+        !dailySyncInFlightRef.current &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        lastCloudReconnectAttemptAtRef.current = Date.now();
+        void runDailyFirstSyncRef.current(userRef.current.uid, {
+          blocking: false,
+          reason: 'online_reconnect',
+        });
       }
     }, 60000);
 
@@ -4985,12 +5065,13 @@ export default function App() {
           (lastDailySyncDateRef.current !== todayStr &&
             dailyGateClearedDateRef.current !== todayStr);
         if (needsSync) {
+          lastCloudReconnectAttemptAtRef.current = Date.now();
           void runDailyFirstSyncRef.current(activeUser.uid, {
             blocking: false,
             reason: 'online_reconnect',
           });
         }
-      }, 1200);
+      }, 800);
     };
 
     document.addEventListener('visibilitychange', onVisibilityOrFocus);

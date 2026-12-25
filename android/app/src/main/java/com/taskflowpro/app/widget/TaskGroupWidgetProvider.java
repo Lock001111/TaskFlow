@@ -74,8 +74,14 @@ public class TaskGroupWidgetProvider extends AppWidgetProvider {
         String groupLabel = WidgetPrefs.getGroupSelectionLabel(context, appWidgetId);
 
         int overdueInGroup = 0;
+        int overdueDlInGroup = 0;
+        int overdueRemInGroup = 0;
         for (WidgetTaskRow row : rows) {
-            if (row.isOverdue) overdueInGroup++;
+            if (row.isOverdue) {
+                overdueInGroup++;
+                if (row.hasReminder && !row.hasDeadline) overdueRemInGroup++;
+                else overdueDlInGroup++;
+            }
         }
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_task_group);
@@ -98,7 +104,8 @@ public class TaskGroupWidgetProvider extends AppWidgetProvider {
 
         String subtitle = rows.size() + " Tugas";
         if (overdueInGroup > 0) {
-            subtitle += " · " + overdueInGroup + " Terlambat";
+            String bd = WidgetSnapshotData.formatBreakdown(overdueDlInGroup, overdueRemInGroup);
+            subtitle += " · " + overdueInGroup + " Terlambat/Terlewat" + (bd.isEmpty() ? "" : " (" + bd + ")");
         }
         views.setTextViewText(R.id.widget_group_subtitle, subtitle);
         views.setTextColor(R.id.widget_group_subtitle, Color.parseColor(isDark ? "#94A3B8" : "#64748B"));

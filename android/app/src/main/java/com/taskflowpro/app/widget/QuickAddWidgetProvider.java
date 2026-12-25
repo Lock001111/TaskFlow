@@ -53,7 +53,7 @@ public class QuickAddWidgetProvider extends AppWidgetProvider {
 
         String subtitle = snapshot.todayActiveCount + " Hari Ini · " + snapshot.activeCount + " Aktif";
         if (snapshot.overdueCount > 0) {
-            subtitle = snapshot.overdueCount + " Terlambat · " + snapshot.todayActiveCount + " Hari Ini";
+            subtitle = snapshot.formatOverdueBadgeText() + " · " + snapshot.todayActiveCount + " Hari Ini";
         }
         views.setTextViewText(R.id.widget_qa_subtitle, subtitle);
 

@@ -527,6 +527,7 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
                 pendingObj.put("customIntervalValue", resolved.customIntervalValue);
                 pendingObj.put("customIntervalUnit", resolved.customIntervalUnit);
                 pendingObj.put("tags", new JSONArray(resolved.tags));
+                pendingObj.put("scheduleOverridden", userOverrodeKind || userOverrodeDate || userOverrodeTime);
                 pendingObj.put("rawText", rawInput);
                 pendingObj.put("createdAt", nowIso);
 

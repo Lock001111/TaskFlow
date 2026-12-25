@@ -651,8 +651,10 @@ function parseQuickTaskInputInternal(
     );
     const wdRecMatch = working.match(wdRecRegex);
     if (wdRecMatch) {
-      const wdIdx = WEEKDAY_MAP[wdRecMatch[1].toLowerCase()];
-      if (wdIdx !== undefined) {
+      const wdToken = wdRecMatch[1].toLowerCase();
+      const hasExplicitHari = /(?:setiap|tiap)\s+hari\s+/i.test(wdRecMatch[0]);
+      const wdIdx = WEEKDAY_MAP[wdToken];
+      if (wdIdx !== undefined && (wdToken !== 'minggu' || hasExplicitHari)) {
         recurrence = 'weekly';
         recurrenceAnchorDate = toDateStr(sameOrNextWeekdayDate(wdIdx, today));
         tokensDetected.push(`Setiap ${smartTitleCase(wdRecMatch[1])}`);

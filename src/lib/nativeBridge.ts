@@ -10,6 +10,7 @@ import type {
 } from '../types/taskflow';
 import {
   getCategoryColor,
+  getTaskOverdueKind,
   hasValidDeadline,
   hasValidReminder,
   parseDueTimestamp,
@@ -47,6 +48,8 @@ export interface WidgetFocusSnapshot {
   todayStr: string;
   todayActiveCount: number;
   overdueCount: number;
+  overdueDeadlineCount?: number;
+  overdueReminderCount?: number;
   inboxPendingCount: number;
   activeCount: number;
   categories?: string[];
@@ -84,6 +87,7 @@ export interface NativePendingWidgetTask {
   customIntervalUnit?: CustomIntervalUnit;
   tags?: string[];
   rawText: string;
+  scheduleOverridden?: boolean;
   createdAt: string;
   syncedToCloud?: boolean;
 }
@@ -139,9 +143,13 @@ export function buildWidgetFocusSnapshot(
   const nowMs = Date.now();
   const active = tasks.filter((t) => t.status === 'active');
 
+  let overdueDeadlineCount = 0;
+  let overdueReminderCount = 0;
   const overdue = active.filter((t) => {
-    const dueMs = parseDueTimestamp(t);
-    return hasValidDeadline(t) && dueMs !== null && dueMs < nowMs;
+    const kind = getTaskOverdueKind(t, nowMs, todayStr);
+    if (kind === 'deadline') overdueDeadlineCount++;
+    else if (kind === 'reminder') overdueReminderCount++;
+    return kind !== null;
   });
 
   const todayActive = active.filter((t) => {
@@ -174,7 +182,7 @@ export function buildWidgetFocusSnapshot(
   const toWidgetItem = (t: TaskItem): WidgetFocusTaskItem => {
     const isDl = hasValidDeadline(t);
     const isRem = !isDl && hasValidReminder(t);
-    const dueMs = parseDueTimestamp(t);
+    const isOver = getTaskOverdueKind(t, nowMs, todayStr) !== null;
     return {
       id: t.id,
       title: t.title,
@@ -185,7 +193,7 @@ export function buildWidgetFocusSnapshot(
       priority: t.priority,
       scheduleDate: isDl ? t.dueDate : isRem ? t.reminderDate || null : null,
       scheduleTime: isDl ? t.dueTime : isRem ? t.reminderTime || null : null,
-      isOverdue: Boolean(isDl && dueMs !== null && dueMs < nowMs),
+      isOverdue: isOver,
       hasDeadline: isDl,
       hasReminder: isRem,
       createdAt: t.createdAt || '',
@@ -195,8 +203,8 @@ export function buildWidgetFocusSnapshot(
   const mergedMap = new Map<string, TaskItem>();
   [...overdue, ...todayActive].forEach((t) => mergedMap.set(t.id, t));
   const sortedFocus = Array.from(mergedMap.values()).sort((a, b) => {
-    const aOver = hasValidDeadline(a) && (parseDueTimestamp(a) ?? Infinity) < nowMs ? 0 : 1;
-    const bOver = hasValidDeadline(b) && (parseDueTimestamp(b) ?? Infinity) < nowMs ? 0 : 1;
+    const aOver = getTaskOverdueKind(a, nowMs, todayStr) !== null ? 0 : 1;
+    const bOver = getTaskOverdueKind(b, nowMs, todayStr) !== null ? 0 : 1;
     if (aOver !== bOver) return aOver - bOver;
     return (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2);
   });
@@ -212,8 +220,8 @@ export function buildWidgetFocusSnapshot(
       : hasValidReminder(b) && b.reminderDate
       ? new Date(`${b.reminderDate}T${b.reminderTime || '23:59'}:00`).getTime()
       : Infinity;
-    const aOver = hasValidDeadline(a) && aDue < nowMs ? 0 : 1;
-    const bOver = hasValidDeadline(b) && bDue < nowMs ? 0 : 1;
+    const aOver = getTaskOverdueKind(a, nowMs, todayStr) !== null ? 0 : 1;
+    const bOver = getTaskOverdueKind(b, nowMs, todayStr) !== null ? 0 : 1;
     if (aOver !== bOver) return aOver - bOver;
     if (aDue !== bDue) return aDue - bDue;
     return (priorityRank[a.priority] ?? 2) - (priorityRank[b.priority] ?? 2);
@@ -229,6 +237,8 @@ export function buildWidgetFocusSnapshot(
     todayStr,
     todayActiveCount: todayActive.length,
     overdueCount: overdue.length,
+    overdueDeadlineCount,
+    overdueReminderCount,
     inboxPendingCount: inboxPending.length,
     activeCount: active.length,
     ...(catList.length > 0

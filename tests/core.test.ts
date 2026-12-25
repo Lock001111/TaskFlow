@@ -344,6 +344,39 @@ describe('quickParse (Indonesian Quick-Add Parser)', () => {
     );
     assert.equal(keywordOnlyPastDefault.reminderDate, '2026-12-24');
     assert.equal(keywordOnlyPastDefault.reminderTime, '09:00');
+
+    // Verify Android native widget QuickTaskParser.java mirrors the exact same rollover & weekly/weekday logic
+    const javaParserSrc = readFileSync(
+      'android/app/src/main/java/com/taskflowpro/app/widget/QuickTaskParser.java',
+      'utf8'
+    );
+    assert.match(javaParserSrc, /resolveUpcomingDayMonthDate/);
+    assert.match(javaParserSrc, /resolveNextYearSameMonthDay/);
+    assert.match(javaParserSrc, /isDateTimePastOrNow/);
+    assert.match(javaParserSrc, /winningDate\.hasImplicitYear/);
+    assert.match(javaParserSrc, /"minggu"\.equals\(wdToken\)\s*\|\|\s*hasExplicitHari/);
+
+    // Verify widget Terlambat/Terlewat parity across JS bridge & Android widget files
+    const nativeBridgeSrc = readFileSync('src/lib/nativeBridge.ts', 'utf8');
+    const cloudSyncWidgetSrc = readFileSync(
+      'android/app/src/main/java/com/taskflowpro/app/widget/WidgetCloudSyncHelper.java',
+      'utf8'
+    );
+    assert.match(nativeBridgeSrc, /overdueDeadlineCount/);
+    assert.match(nativeBridgeSrc, /overdueReminderCount/);
+    assert.match(nativeBridgeSrc, /getTaskOverdueKind/);
+    assert.match(cloudSyncWidgetSrc, /overdueDeadlineCount/);
+    assert.match(cloudSyncWidgetSrc, /overdueReminderCount/);
+    assert.match(cloudSyncWidgetSrc, /isMissedReminder/);
+
+    // Verify widget chip override preservation on import into App
+    const widgetActivitySrc = readFileSync(
+      'android/app/src/main/java/com/taskflowpro/app/widget/WidgetQuickAddActivity.java',
+      'utf8'
+    );
+    const appSrc = readFileSync('src/App.tsx', 'utf8');
+    assert.match(widgetActivitySrc, /pendingObj\.put\("scheduleOverridden"/);
+    assert.match(appSrc, /const scheduleLocked = Boolean\(wt\.scheduleOverridden\)/);
   });
 });
 

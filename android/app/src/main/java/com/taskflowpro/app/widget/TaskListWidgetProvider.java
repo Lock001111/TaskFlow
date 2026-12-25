@@ -167,7 +167,7 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
 
         String subtitle = WidgetPrefs.getFilterLabel(filterMode) + " · " + rows.size() + " Tugas";
         if (snapshot.overdueCount > 0) {
-            subtitle += " · " + snapshot.overdueCount + " Terlambat";
+            subtitle += " · " + snapshot.formatOverdueBadgeText();
         }
         views.setTextViewText(R.id.widget_subtitle, subtitle);
 

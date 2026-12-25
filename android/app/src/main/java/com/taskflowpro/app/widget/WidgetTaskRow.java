@@ -85,7 +85,11 @@ public class WidgetTaskRow {
     public String formatMeta() {
         StringBuilder sb = new StringBuilder();
         if (isOverdue) {
-            sb.append("Terlambat");
+            if (hasReminder && !hasDeadline) {
+                sb.append("Terlewat (Rem)");
+            } else {
+                sb.append("Terlambat");
+            }
         } else if (hasReminder && !hasDeadline && !scheduleDate.isEmpty()) {
             sb.append("Reminder");
         }
@@ -113,7 +117,8 @@ public class WidgetTaskRow {
 
     public String formatCompactMeta() {
         if (isOverdue) {
-            return !scheduleTime.isEmpty() ? "Terlambat " + scheduleTime : "Terlambat";
+            String tag = (hasReminder && !hasDeadline) ? "Terlewat" : "Terlambat";
+            return !scheduleTime.isEmpty() ? tag + " " + scheduleTime : tag;
         }
         if (!scheduleTime.isEmpty()) {
             return scheduleTime;

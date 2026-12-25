@@ -96,7 +96,7 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
 
         String badge = snapshot.todayActiveCount + " Hari Ini · " + snapshot.activeCount + " Aktif";
         if (snapshot.overdueCount > 0) {
-            badge = snapshot.overdueCount + " Terlambat · " + badge;
+            badge = snapshot.formatOverdueBadgeText() + " · " + badge;
         }
         views.setTextViewText(R.id.widget_compact_badge, badge);
         views.setTextColor(R.id.widget_compact_badge, Color.parseColor(isDark ? "#94A3B8" : "#64748B"));

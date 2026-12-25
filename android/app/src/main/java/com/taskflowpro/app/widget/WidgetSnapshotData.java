@@ -12,6 +12,8 @@ public class WidgetSnapshotData {
     public final String todayStr;
     public final int todayActiveCount;
     public final int overdueCount;
+    public final int overdueDeadlineCount;
+    public final int overdueReminderCount;
     public final int inboxPendingCount;
     public final int activeCount;
     public final List<String> categories;
@@ -123,9 +125,49 @@ public class WidgetSnapshotData {
         List<WidgetTaskRow> topTasks,
         List<WidgetTaskRow> activeTasks
     ) {
+        this(
+            todayStr,
+            todayActiveCount,
+            overdueCount,
+            0,
+            0,
+            inboxPendingCount,
+            activeCount,
+            categories,
+            categoryColors,
+            categorySubcategories,
+            knownTags,
+            quickAddDefaultTimeMode,
+            quickAddDefaultTimeFixed,
+            quickAddDefaultTimeOffsetMinutes,
+            topTasks,
+            activeTasks
+        );
+    }
+
+    public WidgetSnapshotData(
+        String todayStr,
+        int todayActiveCount,
+        int overdueCount,
+        int overdueDeadlineCount,
+        int overdueReminderCount,
+        int inboxPendingCount,
+        int activeCount,
+        List<String> categories,
+        Map<String, String> categoryColors,
+        Map<String, List<String>> categorySubcategories,
+        List<String> knownTags,
+        String quickAddDefaultTimeMode,
+        String quickAddDefaultTimeFixed,
+        int quickAddDefaultTimeOffsetMinutes,
+        List<WidgetTaskRow> topTasks,
+        List<WidgetTaskRow> activeTasks
+    ) {
         this.todayStr = todayStr != null ? todayStr : "";
         this.todayActiveCount = todayActiveCount;
         this.overdueCount = overdueCount;
+        this.overdueDeadlineCount = Math.max(0, overdueDeadlineCount);
+        this.overdueReminderCount = Math.max(0, overdueReminderCount);
         this.inboxPendingCount = inboxPendingCount;
         this.activeCount = activeCount;
         this.categories = categories != null ? categories : new ArrayList<>();
@@ -143,6 +185,28 @@ public class WidgetSnapshotData {
             : 60;
         this.topTasks = topTasks;
         this.activeTasks = activeTasks;
+    }
+
+    public String formatOverdueBadgeText() {
+        if (overdueCount <= 0) return "";
+        String breakdown = formatBreakdown(overdueDeadlineCount, overdueReminderCount);
+        if (!breakdown.isEmpty()) {
+            return overdueCount + " Terlambat/Terlewat (" + breakdown + ")";
+        }
+        return overdueCount + " Terlambat/Terlewat";
+    }
+
+    public static String formatBreakdown(int deadlineCount, int reminderCount) {
+        if (deadlineCount > 0 && reminderCount > 0) {
+            return deadlineCount + " DL · " + reminderCount + " Rem";
+        }
+        if (deadlineCount > 0) {
+            return deadlineCount + " DL";
+        }
+        if (reminderCount > 0) {
+            return reminderCount + " Rem";
+        }
+        return "";
     }
 
     public String[] resolveDefaultDateTime() {
@@ -219,6 +283,8 @@ public class WidgetSnapshotData {
             String todayStr = obj.optString("todayStr", "");
             int todayCount = obj.optInt("todayActiveCount", 0);
             int overdueCount = obj.optInt("overdueCount", 0);
+            int overdueDeadlineCount = obj.optInt("overdueDeadlineCount", 0);
+            int overdueReminderCount = obj.optInt("overdueReminderCount", 0);
             int inboxCount = obj.optInt("inboxPendingCount", 0);
 
             List<String> cats = new ArrayList<>();
@@ -295,6 +361,8 @@ public class WidgetSnapshotData {
                 todayStr,
                 todayCount,
                 overdueCount,
+                overdueDeadlineCount,
+                overdueReminderCount,
                 inboxCount,
                 activeCount,
                 cats,

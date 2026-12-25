@@ -303,17 +303,33 @@ public final class WidgetPrefs {
                     JSONArray filteredTop = new JSONArray();
                     int removedTodayTop = 0;
                     if (srcTop != null) {
+                        int removedDl = 0;
+                        int removedRem = 0;
                         for (int i = 0; i < srcTop.length(); i++) {
                             JSONObject r = srcTop.optJSONObject(i);
                             if (r == null) continue;
                             if (pendingCompletedIds.contains(r.optString("id", ""))) {
-                                if (!r.optBoolean("isOverdue", false)) removedTodayTop++;
+                                if (r.optBoolean("isOverdue", false)) {
+                                    if (r.optBoolean("hasReminder", false) && !r.optBoolean("hasDeadline", false)) {
+                                        removedRem++;
+                                    } else {
+                                        removedDl++;
+                                    }
+                                } else {
+                                    removedTodayTop++;
+                                }
                                 continue;
                             }
                             filteredTop.put(r);
                         }
                         pulledSnap.put("topTasks", filteredTop);
                         pulledSnap.put("todayActiveCount", Math.max(0, pulledSnap.optInt("todayActiveCount", srcTop.length()) - removedTodayTop));
+                        if (removedDl > 0) {
+                            pulledSnap.put("overdueDeadlineCount", Math.max(0, pulledSnap.optInt("overdueDeadlineCount", 0) - removedDl));
+                        }
+                        if (removedRem > 0) {
+                            pulledSnap.put("overdueReminderCount", Math.max(0, pulledSnap.optInt("overdueReminderCount", 0) - removedRem));
+                        }
                     }
                     if (removedOverdue > 0) {
                         pulledSnap.put("overdueCount", Math.max(0, pulledSnap.optInt("overdueCount", 0) - removedOverdue));
@@ -756,13 +772,13 @@ public final class WidgetPrefs {
             }
         } else if (GROUP_SCHEDULE.equals(effectiveGroup)) {
             String todayStr = resolveTodayStr(data);
-            buckets.put("Terlambat", new ArrayList<WidgetTaskRow>());
+            buckets.put("Terlambat/Terlewat", new ArrayList<WidgetTaskRow>());
             buckets.put("Hari Ini", new ArrayList<WidgetTaskRow>());
             buckets.put("Mendatang", new ArrayList<WidgetTaskRow>());
             buckets.put("Tanpa Jadwal", new ArrayList<WidgetTaskRow>());
             for (WidgetTaskRow row : sortedTasks) {
                 String key;
-                if (row.isOverdue) key = "Terlambat";
+                if (row.isOverdue) key = "Terlambat/Terlewat";
                 else if (todayStr.equals(row.scheduleDate)) key = "Hari Ini";
                 else if (row.scheduleDate != null && !row.scheduleDate.isEmpty()) key = "Mendatang";
                 else key = "Tanpa Jadwal";
@@ -812,8 +828,8 @@ public final class WidgetPrefs {
         options.add(new GroupOption(GROUP_SEL_ALL_BY_CAT, "Semua Kategori (Per Grup)", source.size()));
         options.add(new GroupOption(GROUP_SEL_PRIORITY, "Kelompokkan: Prioritas", source.size()));
         options.add(new GroupOption(GROUP_SEL_SCHEDULE, "Kelompokkan: Jadwal", source.size()));
-        options.add(new GroupOption(GROUP_SEL_TODAY, "Fokus Hari Ini & Terlambat", data.topTasks.size()));
-        options.add(new GroupOption(GROUP_SEL_OVERDUE, "Terlambat & Kritis", overdueOrCrit));
+        options.add(new GroupOption(GROUP_SEL_TODAY, "Fokus Hari Ini & Terlambat/Terlewat", data.topTasks.size()));
+        options.add(new GroupOption(GROUP_SEL_OVERDUE, "Terlambat/Terlewat & Kritis", overdueOrCrit));
 
         for (Map.Entry<String, Integer> entry : catCounts.entrySet()) {
             options.add(new GroupOption(GROUP_SEL_CAT_PREFIX + entry.getKey(), "Kategori: " + entry.getKey(), entry.getValue()));
@@ -826,7 +842,7 @@ public final class WidgetPrefs {
         if (GROUP_SEL_PRIORITY.equals(sel)) return "Per Prioritas";
         if (GROUP_SEL_SCHEDULE.equals(sel)) return "Per Jadwal";
         if (GROUP_SEL_TODAY.equals(sel)) return "Fokus Hari Ini";
-        if (GROUP_SEL_OVERDUE.equals(sel)) return "Terlambat & Kritis";
+        if (GROUP_SEL_OVERDUE.equals(sel)) return "Terlambat/Terlewat & Kritis";
         if (sel != null && sel.startsWith(GROUP_SEL_CAT_PREFIX)) {
             return sel.substring(GROUP_SEL_CAT_PREFIX.length());
         }
@@ -835,7 +851,7 @@ public final class WidgetPrefs {
 
     public static String getFilterLabel(String filterMode) {
         if (FILTER_ALL.equals(filterMode)) return "Semua Aktif";
-        if (FILTER_OVERDUE.equals(filterMode)) return "Terlambat & Kritis";
+        if (FILTER_OVERDUE.equals(filterMode)) return "Terlambat/Terlewat & Kritis";
         return "Fokus Hari Ini";
     }
 
@@ -1057,11 +1073,20 @@ public final class WidgetPrefs {
                     JSONArray prevTop = snap.optJSONArray("topTasks");
                     JSONArray nextTop = new JSONArray();
                     if (prevTop != null) {
+                        boolean removedOverdueDl = false;
+                        boolean removedOverdueRem = false;
                         for (int i = 0; i < prevTop.length(); i++) {
                             JSONObject r = prevTop.optJSONObject(i);
                             if (r == null) continue;
                             if (cleanId.equals(r.optString("id", ""))) {
-                                if (r.optBoolean("isOverdue", false)) removedOverdue = true;
+                                if (r.optBoolean("isOverdue", false)) {
+                                    removedOverdue = true;
+                                    if (r.optBoolean("hasReminder", false) && !r.optBoolean("hasDeadline", false)) {
+                                        removedOverdueRem = true;
+                                    } else {
+                                        removedOverdueDl = true;
+                                    }
+                                }
                                 if (todayStr.equals(r.optString("scheduleDate", ""))) removedToday = true;
                                 continue;
                             }
@@ -1075,6 +1100,12 @@ public final class WidgetPrefs {
                     }
                     if (removedOverdue) {
                         snap.put("overdueCount", Math.max(0, snap.optInt("overdueCount", 0) - 1));
+                        if (removedOverdueDl) {
+                            snap.put("overdueDeadlineCount", Math.max(0, snap.optInt("overdueDeadlineCount", 0) - 1));
+                        }
+                        if (removedOverdueRem) {
+                            snap.put("overdueReminderCount", Math.max(0, snap.optInt("overdueReminderCount", 0) - 1));
+                        }
                     }
 
                     cachedSnapshotSig = null;
