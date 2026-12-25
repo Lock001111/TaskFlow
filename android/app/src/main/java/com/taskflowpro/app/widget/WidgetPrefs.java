@@ -285,12 +285,21 @@ public final class WidgetPrefs {
                     JSONArray srcActive = pulledSnap.optJSONArray("activeTasks");
                     JSONArray filteredActive = new JSONArray();
                     int removedOverdue = 0;
+                    int removedDl = 0;
+                    int removedRem = 0;
                     if (srcActive != null) {
                         for (int i = 0; i < srcActive.length(); i++) {
                             JSONObject r = srcActive.optJSONObject(i);
                             if (r == null) continue;
                             if (pendingCompletedIds.contains(r.optString("id", ""))) {
-                                if (r.optBoolean("isOverdue", false)) removedOverdue++;
+                                if (r.optBoolean("isOverdue", false)) {
+                                    removedOverdue++;
+                                    if (r.optBoolean("hasReminder", false) && !r.optBoolean("hasDeadline", false)) {
+                                        removedRem++;
+                                    } else {
+                                        removedDl++;
+                                    }
+                                }
                                 continue;
                             }
                             filteredActive.put(r);
@@ -303,20 +312,19 @@ public final class WidgetPrefs {
                     JSONArray filteredTop = new JSONArray();
                     int removedTodayTop = 0;
                     if (srcTop != null) {
-                        int removedDl = 0;
-                        int removedRem = 0;
                         for (int i = 0; i < srcTop.length(); i++) {
                             JSONObject r = srcTop.optJSONObject(i);
                             if (r == null) continue;
                             if (pendingCompletedIds.contains(r.optString("id", ""))) {
-                                if (r.optBoolean("isOverdue", false)) {
+                                if (!r.optBoolean("isOverdue", false)) {
+                                    removedTodayTop++;
+                                } else if (srcActive == null) {
+                                    removedOverdue++;
                                     if (r.optBoolean("hasReminder", false) && !r.optBoolean("hasDeadline", false)) {
                                         removedRem++;
                                     } else {
                                         removedDl++;
                                     }
-                                } else {
-                                    removedTodayTop++;
                                 }
                                 continue;
                             }
@@ -324,15 +332,15 @@ public final class WidgetPrefs {
                         }
                         pulledSnap.put("topTasks", filteredTop);
                         pulledSnap.put("todayActiveCount", Math.max(0, pulledSnap.optInt("todayActiveCount", srcTop.length()) - removedTodayTop));
-                        if (removedDl > 0) {
-                            pulledSnap.put("overdueDeadlineCount", Math.max(0, pulledSnap.optInt("overdueDeadlineCount", 0) - removedDl));
-                        }
-                        if (removedRem > 0) {
-                            pulledSnap.put("overdueReminderCount", Math.max(0, pulledSnap.optInt("overdueReminderCount", 0) - removedRem));
-                        }
                     }
                     if (removedOverdue > 0) {
                         pulledSnap.put("overdueCount", Math.max(0, pulledSnap.optInt("overdueCount", 0) - removedOverdue));
+                    }
+                    if (removedDl > 0) {
+                        pulledSnap.put("overdueDeadlineCount", Math.max(0, pulledSnap.optInt("overdueDeadlineCount", 0) - removedDl));
+                    }
+                    if (removedRem > 0) {
+                        pulledSnap.put("overdueReminderCount", Math.max(0, pulledSnap.optInt("overdueReminderCount", 0) - removedRem));
                     }
                 }
 
@@ -1046,6 +1054,8 @@ public final class WidgetPrefs {
                         new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date())
                     );
                     boolean removedOverdue = false;
+                    boolean removedOverdueDl = false;
+                    boolean removedOverdueRem = false;
                     boolean removedToday = false;
 
                     JSONArray prevActive = snap.optJSONArray("activeTasks");
@@ -1057,7 +1067,14 @@ public final class WidgetPrefs {
                             if (r == null) continue;
                             if (cleanId.equals(r.optString("id", ""))) {
                                 removedActiveCount++;
-                                if (r.optBoolean("isOverdue", false)) removedOverdue = true;
+                                if (r.optBoolean("isOverdue", false)) {
+                                    removedOverdue = true;
+                                    if (r.optBoolean("hasReminder", false) && !r.optBoolean("hasDeadline", false)) {
+                                        removedOverdueRem = true;
+                                    } else {
+                                        removedOverdueDl = true;
+                                    }
+                                }
                                 if (todayStr.equals(r.optString("scheduleDate", ""))) removedToday = true;
                                 continue;
                             }
@@ -1073,8 +1090,6 @@ public final class WidgetPrefs {
                     JSONArray prevTop = snap.optJSONArray("topTasks");
                     JSONArray nextTop = new JSONArray();
                     if (prevTop != null) {
-                        boolean removedOverdueDl = false;
-                        boolean removedOverdueRem = false;
                         for (int i = 0; i < prevTop.length(); i++) {
                             JSONObject r = prevTop.optJSONObject(i);
                             if (r == null) continue;
