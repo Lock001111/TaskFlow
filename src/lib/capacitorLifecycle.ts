@@ -31,7 +31,8 @@ export async function setupNativeStatusBar(darkMode: boolean): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {
     await StatusBar.setOverlaysWebView({ overlay: false });
-    await StatusBar.setStyle({ style: darkMode ? Style.Dark : Style.Dark });
+    // Both #0f172a and #4f46e5 backgrounds require light status bar icons (Style.Dark in Capacitor).
+    await StatusBar.setStyle({ style: Style.Dark });
     await StatusBar.setBackgroundColor({ color: darkMode ? '#0f172a' : '#4f46e5' });
   } catch {
     // Ignore if StatusBar plugin unavailable

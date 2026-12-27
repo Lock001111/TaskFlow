@@ -5,15 +5,36 @@ import android.appwidget.AppWidgetProvider;
 import android.content.Context;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.RemoteViews;
 import com.taskflowpro.app.R;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class QuickAddButtonWidgetProvider extends AppWidgetProvider {
 
+    private void runSyncWithGoAsync(Context context, boolean forcePull, boolean showToast) {
+        final PendingResult pendingResult = goAsync();
+        if (pendingResult == null) {
+            WidgetCloudSyncHelper.syncAndPullAsync(context, forcePull, showToast);
+            return;
+        }
+        final AtomicBoolean finished = new AtomicBoolean(false);
+        final Runnable finishOnce = () -> {
+            if (finished.compareAndSet(false, true)) {
+                try {
+                    pendingResult.finish();
+                } catch (Exception ignored) {}
+            }
+        };
+        new Handler(Looper.getMainLooper()).postDelayed(finishOnce, 8500L);
+        WidgetCloudSyncHelper.syncAndPullAsync(context, forcePull, showToast, finishOnce);
+    }
+
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-        WidgetCloudSyncHelper.syncAndPullAsync(context, false);
+        runSyncWithGoAsync(context, false, false);
         for (int appWidgetId : appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId);
         }

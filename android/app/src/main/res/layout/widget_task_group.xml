@@ -129,4 +129,16 @@
         android:textColor="#64748B"
         android:textSize="13sp"
         android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/widget_group_last_sync"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:gravity="end"
+        android:maxLines="1"
+        android:paddingTop="4dp"
+        android:text="Belum sinkron"
+        android:textColor="#94A3B8"
+        android:textSize="10.5sp" />
 </LinearLayout>

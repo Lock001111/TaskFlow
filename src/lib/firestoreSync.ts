@@ -653,6 +653,71 @@ function needsWorkspaceSchemaRepair(d: Record<string, unknown>, userId: string):
   return false;
 }
 
+function preserveValidExistingExtras(
+  existingData: Record<string, unknown>
+): Record<string, unknown> {
+  const preserved: Record<string, unknown> = {};
+
+  if ('notificationsClearedAt' in existingData) {
+    const v = existingData.notificationsClearedAt;
+    if (v === null || (typeof v === 'string' && v.length <= 40) || v instanceof Timestamp) {
+      preserved.notificationsClearedAt = v;
+    }
+  }
+  if ('syncedNotifications' in existingData) {
+    const v = existingData.syncedNotifications;
+    if (
+      Array.isArray(v) &&
+      v.length <= 100 &&
+      v.every((item) => typeof item === 'object' && item !== null && !Array.isArray(item))
+    ) {
+      preserved.syncedNotifications = v;
+    }
+  }
+  if ('syncedSentNotifKeys' in existingData) {
+    const v = existingData.syncedSentNotifKeys;
+    if (Array.isArray(v) && v.length <= 200 && v.every((item) => typeof item === 'string')) {
+      preserved.syncedSentNotifKeys = v;
+    }
+  }
+  if ('activeSnoozes' in existingData) {
+    const v = existingData.activeSnoozes;
+    if (
+      Array.isArray(v) &&
+      v.length <= 100 &&
+      v.every((item) => typeof item === 'object' && item !== null && !Array.isArray(item))
+    ) {
+      preserved.activeSnoozes = v;
+    }
+  }
+  if ('sentNotifications' in existingData) {
+    const v = existingData.sentNotifications;
+    if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
+      preserved.sentNotifications = v;
+    }
+  }
+  if ('fcmToken' in existingData) {
+    const v = existingData.fcmToken;
+    if (v === null || (typeof v === 'string' && v.length <= 512)) {
+      preserved.fcmToken = v;
+    }
+  }
+  if ('fcmDeviceId' in existingData) {
+    const v = existingData.fcmDeviceId;
+    if (v === null || (typeof v === 'string' && v.length <= 128)) {
+      preserved.fcmDeviceId = v;
+    }
+  }
+  if ('lastSyncAt' in existingData) {
+    const v = existingData.lastSyncAt;
+    if (v === null || (typeof v === 'string' && v.length <= 40)) {
+      preserved.lastSyncAt = v;
+    }
+  }
+
+  return preserved;
+}
+
 async function repairOrCreateWorkspaceDoc(
   userId: string,
   settings: WorkspaceSettings,
@@ -675,10 +740,12 @@ async function repairOrCreateWorkspaceDoc(
   const existingCreatedAt =
     existingData.createdAt instanceof Timestamp ? existingData.createdAt : serverTimestamp();
   const baseFields = buildWorkspaceSettingsFields(settings);
+  const preservedExtras = preserveValidExistingExtras(existingData);
   const repairedNotifFields = notifOverrides
     ? notifOverrides
     : repairLegacyNotifFieldsFromExisting(existingData);
   const cleanDocPayload: Record<string, unknown> = {
+    ...preservedExtras,
     ...baseFields,
     ...repairedNotifFields,
     ownerId: userId,
@@ -690,6 +757,7 @@ async function repairOrCreateWorkspaceDoc(
     await setDoc(ref, cleanDocPayload);
   } catch {
     await updateDoc(ref, {
+      ...preservedExtras,
       ...baseFields,
       ...repairedNotifFields,
       updatedAt: serverTimestamp(),
@@ -1219,7 +1287,55 @@ export async function syncRestoredWorkspaceToCloud(
 ): Promise<void> {
   await syncWorkspaceSettingsToCloud(userId, settings);
 
+  // Upsert restored documents first so a mid-flight network error never leaves cloud empty.
   const restoredTaskIds = new Set(restored.tasks.map((t) => sanitizeId(t.id, 'tsk')));
+  for (const t of restored.tasks) {
+    await createTaskInCloud(userId, t);
+  }
+
+  // Fetch existing immutable collections once so already-present IDs are skipped (allow update: if false).
+  const existingTrashSnap = await getDocs(
+    query(collection(db, 'users', userId, 'trashedTasks'), where('ownerId', '==', userId))
+  );
+  const existingTrashIds = new Set(existingTrashSnap.docs.map((d) => d.id));
+
+  const restoredTrashList = restored.trashedTasks || [];
+  const restoredTrashIds = new Set(restoredTrashList.map((t) => sanitizeId(t.id, 'tsk')));
+  for (const tr of restoredTrashList) {
+    const safeId = sanitizeId(tr.id, 'tsk');
+    if (existingTrashIds.has(safeId)) continue;
+    const trashPath = `users/${userId}/trashedTasks/${safeId}`;
+    try {
+      await setDoc(doc(db, 'users', userId, 'trashedTasks', safeId), {
+        ...sanitizeTaskForCreate(tr, userId),
+        deletedAt: (tr.deletedAt || new Date().toISOString()).slice(0, 40),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, trashPath);
+    }
+  }
+
+  const existingCompletedSnap = await getDocs(
+    query(collection(db, 'users', userId, 'completedHistory'), where('ownerId', '==', userId))
+  );
+  const existingCompletedIds = new Set(existingCompletedSnap.docs.map((d) => d.id));
+  for (const h of (restored.completedHistory || []).slice(0, 200)) {
+    const safeId = sanitizeId(h.id, 'hist');
+    if (existingCompletedIds.has(safeId)) continue;
+    await addCompletedHistoryToCloud(userId, h);
+  }
+
+  const existingArchivedSnap = await getDocs(
+    query(collection(db, 'users', userId, 'archivedHistory'), where('ownerId', '==', userId))
+  );
+  const existingArchivedIds = new Set(existingArchivedSnap.docs.map((d) => d.id));
+  for (const a of (restored.archivedHistory || []).slice(0, 200)) {
+    const safeId = sanitizeId(a.id, 'hist');
+    if (existingArchivedIds.has(safeId)) continue;
+    await addArchivedHistoryToCloud(userId, a);
+  }
+
+  // Delete obsolete tasks & trashedTasks only after restored documents are safely written.
   const existingTasksSnap = await getDocs(
     query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
   );
@@ -1228,33 +1344,11 @@ export async function syncRestoredWorkspaceToCloud(
       await deleteTaskFromCloud(userId, docSnap.id);
     }
   }
-  for (const t of restored.tasks) {
-    await createTaskInCloud(userId, t);
-  }
 
-  const restoredTrashList = restored.trashedTasks || [];
-  const restoredTrashIds = new Set(restoredTrashList.map((t) => sanitizeId(t.id, 'tsk')));
-  const existingTrashSnap = await getDocs(
-    query(collection(db, 'users', userId, 'trashedTasks'), where('ownerId', '==', userId))
-  );
   for (const docSnap of existingTrashSnap.docs) {
     if (!restoredTrashIds.has(docSnap.id)) {
       await deleteTrashedTaskFromCloud(userId, docSnap.id);
     }
-  }
-  for (const tr of restoredTrashList) {
-    const safeId = sanitizeId(tr.id, 'tsk');
-    await setDoc(doc(db, 'users', userId, 'trashedTasks', safeId), {
-      ...sanitizeTaskForCreate(tr, userId),
-      deletedAt: (tr.deletedAt || new Date().toISOString()).slice(0, 40),
-    });
-  }
-
-  for (const h of (restored.completedHistory || []).slice(0, 200)) {
-    await addCompletedHistoryToCloud(userId, h);
-  }
-  for (const a of (restored.archivedHistory || []).slice(0, 200)) {
-    await addArchivedHistoryToCloud(userId, a);
   }
 }
 
@@ -1286,7 +1380,8 @@ function mapDocToTaskItem(id: string, d: Record<string, unknown>, nowIso: string
     category: typeof d.category === 'string' ? d.category : 'Umum',
     subcategory: typeof d.subcategory === 'string' ? d.subcategory : '',
     priority: (d.priority as TaskItem['priority']) || 'medium',
-    hasDeadline: d.hasDeadline !== false,
+    hasDeadline:
+      d.hasDeadline === true || (d.hasDeadline === undefined && isValidDateStr(d.dueDate)),
     dueDate: typeof d.dueDate === 'string' ? d.dueDate : null,
     dueTime: typeof d.dueTime === 'string' ? d.dueTime : null,
     hasReminder: Boolean(d.hasReminder),

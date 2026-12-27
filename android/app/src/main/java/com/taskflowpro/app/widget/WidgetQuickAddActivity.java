@@ -507,7 +507,7 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
 
             String catName = resolved.category != null && !resolved.category.isEmpty() ? resolved.category : "Umum";
             String catColor = snapshot != null ? snapshot.getCategoryColorHex(catName) : "#64748B";
-            String nowIso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(new Date());
+            String nowIso = WidgetPrefs.formatUtcIso(new Date());
             String taskId = "wqt_" + System.currentTimeMillis();
 
             try {
@@ -531,6 +531,14 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
                 pendingObj.put("rawText", rawInput);
                 pendingObj.put("createdAt", nowIso);
 
+                String todayVal = todayStr();
+                String nowTimeVal = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
+                String schedDt = hasSchedule ? finalDate : "";
+                String schedTm = (hasSchedule && finalTime != null) ? finalTime : "09:00";
+                boolean isNewOverdue =
+                    (resolved.hasDeadline && !schedDt.isEmpty() && (schedDt + "T" + schedTm).compareTo(todayVal + "T" + nowTimeVal) < 0)
+                    || (resolved.hasReminder && !schedDt.isEmpty() && schedDt.compareTo(todayVal) < 0);
+
                 JSONObject snapRowObj = new JSONObject();
                 snapRowObj.put("id", taskId);
                 snapRowObj.put("title", resolved.title);
@@ -541,7 +549,7 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
                 snapRowObj.put("priority", resolved.priority);
                 snapRowObj.put("scheduleDate", hasSchedule ? finalDate : JSONObject.NULL);
                 snapRowObj.put("scheduleTime", hasSchedule && finalTime != null ? finalTime : JSONObject.NULL);
-                snapRowObj.put("isOverdue", false);
+                snapRowObj.put("isOverdue", isNewOverdue);
                 snapRowObj.put("hasDeadline", resolved.hasDeadline);
                 snapRowObj.put("hasReminder", resolved.hasReminder);
                 snapRowObj.put("createdAt", nowIso);

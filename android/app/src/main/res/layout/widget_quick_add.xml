@@ -52,6 +52,16 @@
                 android:text="0 Hari Ini · 0 Aktif"
                 android:textColor="#64748B"
                 android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/widget_qa_last_sync"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Belum sinkron"
+                android:textColor="#94A3B8"
+                android:textSize="10sp" />
         </LinearLayout>
     </LinearLayout>
 

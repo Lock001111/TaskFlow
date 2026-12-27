@@ -56,48 +56,68 @@ export async function fetchCalendarEventsForMonth(
   year: number,
   month: number
 ): Promise<GoogleCalendarEvent[]> {
-  const timeMin = new Date(year, month, 1, 0, 0, 0).toISOString();
-  const timeMax = new Date(year, month + 1, 0, 23, 59, 59).toISOString();
+  const timeMin = new Date(year, month, 1, 0, 0, 0, 0).toISOString();
+  const timeMax = new Date(year, month + 1, 0, 23, 59, 59, 999).toISOString();
   const targetIds =
     selectedCalendarIds.length > 0 ? selectedCalendarIds : ['primary'];
 
   const results = await Promise.all(
     targetIds.map(async (calId) => {
       const calMeta = calendars.find((c) => c.id === calId);
-      const url = `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(
-        calId
-      )}/events?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(
-        timeMax
-      )}&singleEvents=true&orderBy=startTime&maxResults=250`;
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-      if (!res.ok) return [];
-      const data = await res.json();
-      return (data.items || []).map((ev: Record<string, unknown>): GoogleCalendarEvent => {
-        const startParsed = parseGoogleDateTime(
-          ev.start as { date?: string; dateTime?: string } | undefined
-        );
-        const endParsed = parseGoogleDateTime(
-          ev.end as { date?: string; dateTime?: string } | undefined
-        );
-        return {
-          id: String(ev.id || ''),
-          calendarId: calId,
-          calendarSummary: calMeta?.summary || (calId === 'primary' ? 'Utama' : calId),
-          calendarColor: calMeta?.backgroundColor || '#0ea5e9',
-          summary: String(ev.summary || '(Tanpa Judul)'),
-          description: ev.description ? String(ev.description) : undefined,
-          location: ev.location ? String(ev.location) : undefined,
-          htmlLink: isSafeHttpUrl(ev.htmlLink) ? ev.htmlLink : undefined,
-          updated: ev.updated ? String(ev.updated) : undefined,
-          startDate: startParsed.date,
-          startTime: startParsed.time,
-          endDate: endParsed.date,
-          endTime: endParsed.time,
-          isAllDay: startParsed.isAllDay,
-        };
-      });
+      const eventsOut: GoogleCalendarEvent[] = [];
+      let pageToken: string | undefined;
+      for (let page = 0; page < 4; page++) {
+        const baseUrl = `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(
+          calId
+        )}/events?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(
+          timeMax
+        )}&singleEvents=true&orderBy=startTime&maxResults=250${
+          pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''
+        }`;
+        const res = await fetch(baseUrl, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!res.ok) {
+          if (res.status === 401) {
+            throw new Error(
+              'Sesi Google Calendar kedaluwarsa (401). Silakan hubungkan ulang akun Google Calendar.'
+            );
+          }
+          break;
+        }
+        const data = await res.json();
+        const items = Array.isArray(data.items) ? data.items : [];
+        for (const ev of items as Record<string, unknown>[]) {
+          const startParsed = parseGoogleDateTime(
+            ev.start as { date?: string; dateTime?: string } | undefined
+          );
+          const endParsed = parseGoogleDateTime(
+            ev.end as { date?: string; dateTime?: string } | undefined
+          );
+          eventsOut.push({
+            id: String(ev.id || ''),
+            calendarId: calId,
+            calendarSummary: calMeta?.summary || (calId === 'primary' ? 'Utama' : calId),
+            calendarColor: calMeta?.backgroundColor || '#0ea5e9',
+            summary: String(ev.summary || '(Tanpa Judul)'),
+            description: ev.description ? String(ev.description) : undefined,
+            location: ev.location ? String(ev.location) : undefined,
+            htmlLink: isSafeHttpUrl(ev.htmlLink) ? ev.htmlLink : undefined,
+            updated: ev.updated ? String(ev.updated) : undefined,
+            startDate: startParsed.date,
+            startTime: startParsed.time,
+            endDate: endParsed.date,
+            endTime: endParsed.time,
+            isAllDay: startParsed.isAllDay,
+          });
+        }
+        pageToken =
+          typeof data.nextPageToken === 'string' && data.nextPageToken.trim()
+            ? data.nextPageToken.trim()
+            : undefined;
+        if (!pageToken) break;
+      }
+      return eventsOut;
     })
   );
 
@@ -187,7 +207,7 @@ export async function createCalendarEventFromTask(
   const data = await res.json();
   return {
     eventId: String(data.id),
-    htmlLink: data.htmlLink,
+    htmlLink: isSafeHttpUrl(data.htmlLink) ? data.htmlLink : undefined,
     updated: data.updated ? String(data.updated) : new Date().toISOString(),
   };
 }

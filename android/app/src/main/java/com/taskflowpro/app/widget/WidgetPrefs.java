@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -36,7 +37,14 @@ public final class WidgetPrefs {
     private static final String PENDING_CLOUD_COMPLETE_KEY = "pending_cloud_complete_json";
     private static final String SYNCED_COMPLETE_META_KEY = "synced_widget_complete_meta_json";
     private static final String CLOUD_AUTH_KEY = "cloud_auth_session_json";
+    private static final String LAST_SYNC_AT_MS_KEY = "last_sync_at_ms";
+    private static final String LAST_SYNC_STATUS_KEY = "last_sync_status";
     private static final String CAPACITOR_SNAPSHOT_KEY = "TaskFlowPro_WidgetSnapshot_v1";
+
+    public static final String SYNC_STATUS_CLOUD = "cloud";
+    public static final String SYNC_STATUS_APP = "app";
+    public static final String SYNC_STATUS_OFFLINE = "offline";
+    public static final String SYNC_STATUS_AUTH_EXPIRED = "auth_expired";
 
     public static final String FILTER_FOCUS = "focus";
     public static final String FILTER_ALL = "all";
@@ -80,6 +88,33 @@ public final class WidgetPrefs {
     private static volatile String cachedSnapshotSig = null;
 
     private WidgetPrefs() {}
+
+    public static String formatUtcIso(Date date) {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return sdf.format(date != null ? date : new Date());
+    }
+
+    public static String formatUtcIsoMillis(Date date) {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return sdf.format(date != null ? date : new Date());
+    }
+
+    public static String makeSafeHistoryId(String taskId, long epochMs) {
+        String base = (taskId != null ? taskId : "tsk").replaceAll("[^a-zA-Z0-9_\\-]", "_");
+        if (base.length() > 80) base = base.substring(0, 80);
+        return "wqh_" + base + "_" + epochMs;
+    }
+
+    private static boolean isDeadlinePastNow(String schedDate, String schedTime, String todayStr, String nowTimeStr) {
+        if (schedDate == null || schedDate.isEmpty()) return false;
+        int cmp = schedDate.compareTo(todayStr);
+        if (cmp < 0) return true;
+        if (cmp > 0) return false;
+        String safeTime = (schedTime != null && schedTime.matches("^\\d{2}:\\d{2}$")) ? schedTime : "09:00";
+        return safeTime.compareTo(nowTimeStr) < 0;
+    }
 
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -140,9 +175,13 @@ public final class WidgetPrefs {
             SharedPreferences.Editor editor = p.edit();
             if (clearing) {
                 cachedSnapshotSig = "";
-                editor.remove(SNAPSHOT_KEY).apply();
+                editor.remove(SNAPSHOT_KEY)
+                    .remove(LAST_SYNC_AT_MS_KEY)
+                    .remove(LAST_SYNC_STATUS_KEY)
+                    .apply();
                 shouldBroadcast = true;
             } else {
+                long nowMs = System.currentTimeMillis();
                 try {
                     if (cachedSnapshotSig == null) {
                         String oldRaw = p.getString(SNAPSHOT_KEY, null);
@@ -151,14 +190,21 @@ public final class WidgetPrefs {
                             : "";
                     }
                     String nextSig = snapshotComparisonSignature(new JSONObject(json));
-                    editor.putString(SNAPSHOT_KEY, json).apply();
-                    if (!nextSig.equals(cachedSnapshotSig)) {
+                    String prevStatus = p.getString(LAST_SYNC_STATUS_KEY, "");
+                    editor.putString(SNAPSHOT_KEY, json)
+                        .putLong(LAST_SYNC_AT_MS_KEY, nowMs)
+                        .putString(LAST_SYNC_STATUS_KEY, SYNC_STATUS_APP)
+                        .apply();
+                    if (!nextSig.equals(cachedSnapshotSig) || !SYNC_STATUS_APP.equals(prevStatus)) {
                         cachedSnapshotSig = nextSig;
                         shouldBroadcast = true;
                     }
                 } catch (Exception ignored) {
                     cachedSnapshotSig = null;
-                    editor.putString(SNAPSHOT_KEY, json).apply();
+                    editor.putString(SNAPSHOT_KEY, json)
+                        .putLong(LAST_SYNC_AT_MS_KEY, nowMs)
+                        .putString(LAST_SYNC_STATUS_KEY, SYNC_STATUS_APP)
+                        .apply();
                     shouldBroadcast = true;
                 }
             }
@@ -223,6 +269,10 @@ public final class WidgetPrefs {
                         String schedTime = hasDl
                             ? pt.optString("dueTime", "")
                             : (hasRem ? pt.optString("reminderTime", "") : "");
+                        String nowTimeStr = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
+                        boolean isPendingOverdue =
+                            (hasDl && !schedDate.isEmpty() && isDeadlinePastNow(schedDate, schedTime, todayStr, nowTimeStr))
+                            || (hasRem && !schedDate.isEmpty() && schedDate.compareTo(todayStr) < 0);
 
                         JSONObject rowObj = new JSONObject();
                         rowObj.put("id", tid);
@@ -234,7 +284,7 @@ public final class WidgetPrefs {
                         rowObj.put("priority", pt.optString("priority", "medium"));
                         rowObj.put("scheduleDate", !schedDate.isEmpty() ? schedDate : JSONObject.NULL);
                         rowObj.put("scheduleTime", (!schedDate.isEmpty() && !schedTime.isEmpty()) ? schedTime : JSONObject.NULL);
-                        rowObj.put("isOverdue", false);
+                        rowObj.put("isOverdue", isPendingOverdue);
                         rowObj.put("hasDeadline", hasDl);
                         rowObj.put("hasReminder", hasRem);
                         rowObj.put("createdAt", pt.optString("createdAt", ""));
@@ -351,12 +401,216 @@ public final class WidgetPrefs {
                         : "";
                 }
                 String nextSig = snapshotComparisonSignature(pulledSnap);
+                String prevStatus = p.getString(LAST_SYNC_STATUS_KEY, "");
+                long prevSyncAtMs = p.getLong(LAST_SYNC_AT_MS_KEY, 0L);
+                long nowMs = System.currentTimeMillis();
+                boolean labelMinuteChanged = (nowMs / 60_000L) != (prevSyncAtMs / 60_000L);
 
-                p.edit().putString(SNAPSHOT_KEY, pulledSnap.toString()).apply();
-                if (!nextSig.equals(cachedSnapshotSig)) {
+                p.edit()
+                    .putString(SNAPSHOT_KEY, pulledSnap.toString())
+                    .putLong(LAST_SYNC_AT_MS_KEY, nowMs)
+                    .putString(LAST_SYNC_STATUS_KEY, SYNC_STATUS_CLOUD)
+                    .apply();
+                if (!nextSig.equals(cachedSnapshotSig) || !SYNC_STATUS_CLOUD.equals(prevStatus) || labelMinuteChanged) {
                     cachedSnapshotSig = nextSig;
                     changed = true;
                 }
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        if (changed) {
+            broadcastUpdateAllWidgetsAsync(appCtx);
+        }
+        return changed;
+    }
+
+    public static void recordSyncStatus(Context context, String status, long atMs) {
+        if (context == null || status == null || status.trim().isEmpty()) return;
+        final Context appCtx = context.getApplicationContext();
+        boolean changed;
+        synchronized (PREFS_LOCK) {
+            SharedPreferences p = prefs(appCtx);
+            String prevStatus = p.getString(LAST_SYNC_STATUS_KEY, "");
+            SharedPreferences.Editor editor = p.edit().putString(LAST_SYNC_STATUS_KEY, status);
+            if (atMs > 0L) {
+                editor.putLong(LAST_SYNC_AT_MS_KEY, atMs);
+            }
+            editor.apply();
+            changed = !status.equals(prevStatus);
+        }
+        if (changed) {
+            broadcastUpdateAllWidgetsAsync(appCtx);
+        }
+    }
+
+    public static long getLastSyncAtMs(Context context) {
+        if (context == null) return 0L;
+        synchronized (PREFS_LOCK) {
+            return prefs(context).getLong(LAST_SYNC_AT_MS_KEY, 0L);
+        }
+    }
+
+    public static String getLastSyncStatus(Context context) {
+        if (context == null) return "";
+        synchronized (PREFS_LOCK) {
+            String s = prefs(context).getString(LAST_SYNC_STATUS_KEY, "");
+            return s != null ? s : "";
+        }
+    }
+
+    public static String formatLastSyncLabel(Context context) {
+        long atMs = getLastSyncAtMs(context);
+        String status = getLastSyncStatus(context);
+        if (atMs <= 0L) {
+            if (SYNC_STATUS_AUTH_EXPIRED.equals(status)) return "Perlu login ulang";
+            if (SYNC_STATUS_OFFLINE.equals(status)) return "Offline · Belum sinkron";
+            return "Belum sinkron";
+        }
+        Date syncDate = new Date(atMs);
+        String todayStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        String syncDayStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(syncDate);
+        String timePart = new SimpleDateFormat("HH:mm", Locale.US).format(syncDate);
+        String base;
+        if (todayStr.equals(syncDayStr)) {
+            base = "Sinkron " + timePart;
+        } else {
+            String[] shortMonths = {
+                "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+                "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
+            };
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.setTime(syncDate);
+            int day = cal.get(java.util.Calendar.DAY_OF_MONTH);
+            int monthIdx = cal.get(java.util.Calendar.MONTH);
+            String mLabel = (monthIdx >= 0 && monthIdx < 12) ? shortMonths[monthIdx] : "";
+            base = "Sinkron " + day + " " + mLabel + " " + timePart;
+        }
+        if (SYNC_STATUS_AUTH_EXPIRED.equals(status)) {
+            return base + " · Perlu login";
+        }
+        if (SYNC_STATUS_OFFLINE.equals(status)) {
+            return base + " · Offline";
+        }
+        return base;
+    }
+
+    public static boolean rolloverSnapshotForNewDay(Context context) {
+        if (context == null) return false;
+        final Context appCtx = context.getApplicationContext();
+        Date now = new Date();
+        String todayStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now);
+        String nowTimeStr = new SimpleDateFormat("HH:mm", Locale.US).format(now);
+        boolean changed = false;
+
+        synchronized (PREFS_LOCK) {
+            try {
+                SharedPreferences p = prefs(appCtx);
+                String raw = p.getString(SNAPSHOT_KEY, null);
+                if (raw == null || raw.trim().isEmpty()) {
+                    raw = appCtx.getSharedPreferences(CAPACITOR_PREFS, Context.MODE_PRIVATE)
+                        .getString(CAPACITOR_SNAPSHOT_KEY, null);
+                }
+                if (raw == null || raw.trim().isEmpty()) return false;
+
+                JSONObject snap = new JSONObject(raw);
+                String prevDay = snap.optString("todayStr", "");
+                boolean dayChanged = !todayStr.equals(prevDay);
+                boolean overdueStateChanged = false;
+
+                int todayActiveCount = 0;
+                int overdueCount = 0;
+                int overdueDlCount = 0;
+                int overdueRemCount = 0;
+
+                List<JSONObject> focusRows = new ArrayList<>();
+                JSONArray activeArr = snap.optJSONArray("activeTasks");
+                if (activeArr != null) {
+                    for (int i = 0; i < activeArr.length(); i++) {
+                        JSONObject row = activeArr.optJSONObject(i);
+                        if (row == null) continue;
+                        String schedDate = row.isNull("scheduleDate") ? "" : row.optString("scheduleDate", "");
+                        String schedTime = row.isNull("scheduleTime") ? "" : row.optString("scheduleTime", "");
+                        boolean hasDl = row.has("hasDeadline")
+                            ? row.optBoolean("hasDeadline", !schedDate.isEmpty())
+                            : !schedDate.isEmpty();
+                        boolean hasRem = row.optBoolean("hasReminder", false);
+                        boolean prevOver = row.optBoolean("isOverdue", false);
+                        boolean isOverdueDl = hasDl && !schedDate.isEmpty() && isDeadlinePastNow(schedDate, schedTime, todayStr, nowTimeStr);
+                        boolean isMissedRem = !hasDl && hasRem && !schedDate.isEmpty() && schedDate.compareTo(todayStr) < 0;
+                        boolean isOverdue = isOverdueDl || isMissedRem;
+                        if (isOverdue != prevOver) {
+                            overdueStateChanged = true;
+                        }
+                        row.put("isOverdue", isOverdue);
+                        boolean isToday = !schedDate.isEmpty() && schedDate.equals(todayStr) && (hasDl || hasRem);
+                        if (isOverdue) {
+                            overdueCount++;
+                            if (isOverdueDl) overdueDlCount++;
+                            else overdueRemCount++;
+                        }
+                        if (isToday) {
+                            todayActiveCount++;
+                        }
+                        if (isOverdue || isToday) {
+                            focusRows.add(new JSONObject(row.toString()));
+                        }
+                    }
+                    snap.put("activeTasks", activeArr);
+                }
+
+                if (!dayChanged && !overdueStateChanged) {
+                    return false;
+                }
+
+                if (activeArr != null) {
+                    Collections.sort(focusRows, new Comparator<JSONObject>() {
+                        @Override
+                        public int compare(JSONObject a, JSONObject b) {
+                            boolean ao = a.optBoolean("isOverdue", false);
+                            boolean bo = b.optBoolean("isOverdue", false);
+                            if (ao != bo) return ao ? -1 : 1;
+                            return Integer.compare(
+                                priorityWeight(b.optString("priority", "medium")),
+                                priorityWeight(a.optString("priority", "medium"))
+                            );
+                        }
+                    });
+                    JSONArray rebuiltTop = new JSONArray();
+                    for (JSONObject r : focusRows) {
+                        rebuiltTop.put(r);
+                    }
+                    snap.put("topTasks", rebuiltTop);
+                } else {
+                    JSONArray topArr = snap.optJSONArray("topTasks");
+                    if (topArr != null) {
+                        for (int i = 0; i < topArr.length(); i++) {
+                            JSONObject row = topArr.optJSONObject(i);
+                            if (row == null) continue;
+                            String schedDate = row.isNull("scheduleDate") ? "" : row.optString("scheduleDate", "");
+                            String schedTime = row.isNull("scheduleTime") ? "" : row.optString("scheduleTime", "");
+                            boolean hasDl = row.has("hasDeadline")
+                                ? row.optBoolean("hasDeadline", !schedDate.isEmpty())
+                                : !schedDate.isEmpty();
+                            boolean hasRem = row.optBoolean("hasReminder", false);
+                            boolean isOverdueDl = hasDl && !schedDate.isEmpty() && isDeadlinePastNow(schedDate, schedTime, todayStr, nowTimeStr);
+                            boolean isMissedRem = !hasDl && hasRem && !schedDate.isEmpty() && schedDate.compareTo(todayStr) < 0;
+                            row.put("isOverdue", isOverdueDl || isMissedRem);
+                        }
+                        snap.put("topTasks", topArr);
+                    }
+                }
+
+                snap.put("todayStr", todayStr);
+                snap.put("todayActiveCount", todayActiveCount);
+                snap.put("overdueCount", overdueCount);
+                snap.put("overdueDeadlineCount", overdueDlCount);
+                snap.put("overdueReminderCount", overdueRemCount);
+
+                cachedSnapshotSig = snapshotComparisonSignature(snap);
+                p.edit().putString(SNAPSHOT_KEY, snap.toString()).apply();
+                changed = true;
             } catch (Exception ignored) {
                 return false;
             }
@@ -479,6 +733,16 @@ public final class WidgetPrefs {
     }
 
     public static void markCloudCompletedTask(Context context, String taskId, boolean regeneratedInCloud) {
+        markCloudCompletedTask(context, taskId, regeneratedInCloud, false, "");
+    }
+
+    public static void markCloudCompletedTask(
+        Context context,
+        String taskId,
+        boolean regeneratedInCloud,
+        boolean historyWrittenInCloud,
+        String historyId
+    ) {
         if (context == null || taskId == null || taskId.trim().isEmpty()) return;
         synchronized (PREFS_LOCK) {
             SharedPreferences p = prefs(context);
@@ -492,7 +756,13 @@ public final class WidgetPrefs {
                     }
                 }
                 JSONObject meta = new JSONObject(p.getString(SYNCED_COMPLETE_META_KEY, "{}"));
-                meta.put(taskId, new JSONObject().put("regeneratedInCloud", regeneratedInCloud));
+                JSONObject info = new JSONObject()
+                    .put("regeneratedInCloud", regeneratedInCloud)
+                    .put("historyWrittenInCloud", historyWrittenInCloud);
+                if (historyId != null && !historyId.trim().isEmpty()) {
+                    info.put("historyId", historyId.trim());
+                }
+                meta.put(taskId, info);
                 // Keep metadata map bounded to 100 keys
                 if (meta.length() > 100) {
                     JSONArray keys = meta.names();
@@ -506,6 +776,33 @@ public final class WidgetPrefs {
                     .apply();
             } catch (Exception ignored) {}
         }
+    }
+
+    public static boolean recordCloudCompletionRetry(Context context, String taskId, int maxRetries) {
+        if (context == null || taskId == null || taskId.trim().isEmpty()) return false;
+        boolean dropped = false;
+        synchronized (PREFS_LOCK) {
+            SharedPreferences p = prefs(context);
+            try {
+                JSONArray queue = new JSONArray(p.getString(PENDING_CLOUD_COMPLETE_KEY, "[]"));
+                JSONArray nextQueue = new JSONArray();
+                for (int i = 0; i < queue.length(); i++) {
+                    JSONObject obj = queue.optJSONObject(i);
+                    if (obj == null) continue;
+                    if (taskId.equals(obj.optString("id", ""))) {
+                        int tries = obj.optInt("retryCount", 0) + 1;
+                        if (tries >= Math.max(1, maxRetries)) {
+                            dropped = true;
+                            continue;
+                        }
+                        obj.put("retryCount", tries);
+                    }
+                    nextQueue.put(obj);
+                }
+                p.edit().putString(PENDING_CLOUD_COMPLETE_KEY, nextQueue.toString()).apply();
+            } catch (Exception ignored) {}
+        }
+        return dropped;
     }
 
     public static WidgetSnapshotData loadSnapshot(Context context) {
@@ -1011,7 +1308,9 @@ public final class WidgetPrefs {
         if (context == null || taskId == null || taskId.trim().isEmpty()) return false;
         final String cleanId = taskId.trim();
         final Context appCtx = context.getApplicationContext();
-        String nowIso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(new Date());
+        long nowMs = System.currentTimeMillis();
+        String nowIso = formatUtcIsoMillis(new Date(nowMs));
+        String historyId = makeSafeHistoryId(cleanId, nowMs);
 
         synchronized (PREFS_LOCK) {
             SharedPreferences p = prefs(appCtx);
@@ -1026,7 +1325,12 @@ public final class WidgetPrefs {
                     }
                 }
                 if (!alreadyQueued) {
-                    widgetQueue.put(new JSONObject().put("id", cleanId).put("completedAt", nowIso));
+                    widgetQueue.put(
+                        new JSONObject()
+                            .put("id", cleanId)
+                            .put("completedAt", nowIso)
+                            .put("historyId", historyId)
+                    );
                 }
 
                 JSONArray cloudQueue = new JSONArray(p.getString(PENDING_CLOUD_COMPLETE_KEY, "[]"));
@@ -1039,7 +1343,12 @@ public final class WidgetPrefs {
                     }
                 }
                 if (!alreadyCloud) {
-                    cloudQueue.put(new JSONObject().put("id", cleanId).put("completedAt", nowIso));
+                    cloudQueue.put(
+                        new JSONObject()
+                            .put("id", cleanId)
+                            .put("completedAt", nowIso)
+                            .put("historyId", historyId)
+                    );
                 }
 
                 String snapJson = p.getString(SNAPSHOT_KEY, null);
@@ -1160,6 +1469,11 @@ public final class WidgetPrefs {
                         JSONObject info = meta.optJSONObject(id);
                         obj.put("syncedToCloud", true);
                         obj.put("regeneratedInCloud", info != null && info.optBoolean("regeneratedInCloud", false));
+                        obj.put("historyWrittenInCloud", info != null && info.optBoolean("historyWrittenInCloud", false));
+                        String hId = info != null ? info.optString("historyId", "") : "";
+                        if (!hId.isEmpty()) {
+                            obj.put("historyId", hId);
+                        }
                         meta.remove(id);
                     }
                 }

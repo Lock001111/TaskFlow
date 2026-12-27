@@ -4066,6 +4066,7 @@ export default function App() {
     tasks,
     categories: settings.categories,
     knownTags: [] as string[],
+    defaultNotifyOffsets: [] as string[],
     soundEnabled: settings.soundEnabled !== false,
     deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
     reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
@@ -4081,6 +4082,7 @@ export default function App() {
     tasks,
     categories: settings.categories,
     knownTags: runtimeHandlersRef.current.knownTags,
+    defaultNotifyOffsets: runtimeHandlersRef.current.defaultNotifyOffsets,
     soundEnabled: settings.soundEnabled !== false,
     deadlineSnoozeMinutes: settings.deadlineSnoozeMinutes ?? 15,
     reminderSnoozeMinutes: settings.reminderSnoozeMinutes ?? 60,
@@ -4489,7 +4491,8 @@ export default function App() {
           toDateStr(new Date()),
           runtimeHandlersRef.current.categories,
           runtimeHandlersRef.current.knownTags,
-          runtimeHandlersRef.current.defaultTimeConfig
+          runtimeHandlersRef.current.defaultTimeConfig,
+          runtimeHandlersRef.current.defaultNotifyOffsets
         );
       },
       onOpenView: (view) => {
@@ -4742,7 +4745,7 @@ export default function App() {
           customIntervalValue: finalCustomVal,
           customIntervalUnit: finalCustomUnit,
           tags: mergedTags,
-          needsDetails: true,
+          needsDetails: !hasAnySchedule || !(wt.category || parsed.category),
           skipCloudCreate: Boolean(wt.syncedToCloud),
         });
       });
@@ -4803,12 +4806,19 @@ export default function App() {
         continue;
       }
 
+      // If Firestore already showed this task as completed (historyId empty & historyWrittenInCloud false),
+      // skip creating a duplicate history entry from this stale widget tap.
+      const alreadyCompletedRemotely =
+        Boolean(item.syncedToCloud) && !item.historyWrittenInCloud && !item.historyId;
       const itemMs = Date.parse(item.completedAt) || nowMs;
-      const alreadyHasHistory = currentHist.some((h) => {
-        if (h.taskId !== target.id) return false;
-        const hMs = Date.parse(h.completedAt) || 0;
-        return Math.abs(itemMs - hMs) < 120000;
-      });
+      const alreadyHasHistory =
+        alreadyCompletedRemotely ||
+        currentHist.some((h) => {
+          if (item.historyId && h.id === item.historyId) return true;
+          if (h.taskId !== target.id) return false;
+          const hMs = Date.parse(h.completedAt) || 0;
+          return Math.abs(itemMs - hMs) < 120000;
+        });
 
       if (!alreadyHasHistory) {
         const hasDl = hasValidDeadline(target);
@@ -4816,7 +4826,7 @@ export default function App() {
         const wasOnTime = !hasDl || dueMs === null || itemMs <= dueMs;
         const doneCount = (target.subtasks || []).filter((s) => s.done).length;
         const historyEntry: CompletedHistoryItem = {
-          id: uid('hist'),
+          id: item.historyId || uid('hist'),
           ...(user ? { ownerId: user.uid } : {}),
           taskId: target.id,
           title: target.title,
@@ -4840,7 +4850,7 @@ export default function App() {
           wasOnTime,
         };
         setCompletedHistory((prev) => [historyEntry, ...prev]);
-        if (user) {
+        if (user && !item.historyWrittenInCloud) {
           trackCloudWrite(addCompletedHistoryToCloud(user.uid, historyEntry), 'Simpan riwayat widget');
         }
       }
@@ -4892,6 +4902,14 @@ export default function App() {
   );
   runtimeHandlersRef.current.knownTags = knownTags;
 
+  const defaultNotifyOffsets = useMemo(() => {
+    const checked = (settings.notificationTemplates || [])
+      .filter((t) => t.enabled && t.defaultChecked && t.key)
+      .map((t) => t.key);
+    return checked.length > 0 ? checked : ['on_time'];
+  }, [settings.notificationTemplates]);
+  runtimeHandlersRef.current.defaultNotifyOffsets = defaultNotifyOffsets;
+
   useEffect(() => {
     if (!hydrated) return;
     publishWidgetFocusSnapshot(
@@ -4899,9 +4917,10 @@ export default function App() {
       currentDateKey,
       settings.categories,
       knownTags,
-      quickAddDefaultTimeConfig
+      quickAddDefaultTimeConfig,
+      defaultNotifyOffsets
     );
-  }, [hydrated, tasks, settings.categories, knownTags, currentDateKey, quickAddDefaultTimeConfig]);
+  }, [hydrated, tasks, settings.categories, knownTags, currentDateKey, quickAddDefaultTimeConfig, defaultNotifyOffsets]);
 
   const syncClockAndDate = useCallback(() => {
     const now = new Date();
@@ -4941,7 +4960,8 @@ export default function App() {
           nextDay,
           runtimeHandlersRef.current.categories,
           runtimeHandlersRef.current.knownTags,
-          runtimeHandlersRef.current.defaultTimeConfig
+          runtimeHandlersRef.current.defaultTimeConfig,
+          runtimeHandlersRef.current.defaultNotifyOffsets
         );
       }
     } else if (
@@ -9791,6 +9811,7 @@ export default function App() {
                       const restoredSnoozes = sanitized.activeSnoozes || [];
                       replaceActiveSnoozes(restoredSnoozes, true);
                       setSettings(sanitized.settings);
+                      let cloudSyncOk = true;
                       if (user) {
                         setCloudStatus('syncing');
                         try {
@@ -9809,10 +9830,19 @@ export default function App() {
                           );
                           setCloudStatus('synced');
                         } catch (err) {
+                          cloudSyncOk = false;
                           trackCloudWrite(Promise.reject(err), 'Restore ke Cloud');
                         }
                       }
-                      showToast('Restore Berhasil', '', 'success');
+                      if (cloudSyncOk) {
+                        showToast('Restore Berhasil', '', 'success');
+                      } else {
+                        showToast(
+                          'Restore Lokal Berhasil',
+                          'Data lokal dipulihkan, tetapi sinkronisasi ke cloud gagal. Coba sinkronkan ulang.',
+                          'warning'
+                        );
+                      }
                     },
                   });
                 }}
@@ -9856,6 +9886,7 @@ export default function App() {
                         const restoredSnoozes = sanitized.activeSnoozes || [];
                         replaceActiveSnoozes(restoredSnoozes, true);
                         setSettings(sanitized.settings);
+                        let cloudSyncOk = true;
                         if (user) {
                           setCloudStatus('syncing');
                           try {
@@ -9874,10 +9905,19 @@ export default function App() {
                             );
                             setCloudStatus('synced');
                           } catch (err) {
+                            cloudSyncOk = false;
                             trackCloudWrite(Promise.reject(err), 'Restore JSON ke Cloud');
                           }
                         }
-                        showToast('Restore File Berhasil', '', 'success');
+                        if (cloudSyncOk) {
+                          showToast('Restore File Berhasil', '', 'success');
+                        } else {
+                          showToast(
+                            'Restore Lokal Berhasil',
+                            'File JSON dipulihkan di lokal, tetapi sinkronisasi ke cloud gagal.',
+                            'warning'
+                          );
+                        }
                       },
                     });
                   } catch (err) {

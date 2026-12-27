@@ -517,10 +517,18 @@ export function sanitizeWorkspaceSettings(
               ...(typeof raw.status === 'string' && raw.status ? { status: raw.status.slice(0, 40) } : {}),
               ...(typeof raw.priority === 'string' && raw.priority ? { priority: raw.priority.slice(0, 20) } : {}),
               ...(typeof raw.tag === 'string' && raw.tag ? { tag: raw.tag.slice(0, 40) } : {}),
-              ...(typeof raw.period === 'string' && raw.period ? { period: raw.period as 'all' | RecurrenceType } : {}),
+              ...(typeof raw.period === 'string' &&
+              ['all', 'none', 'daily', 'weekly', 'monthly', 'yearly', 'custom'].includes(raw.period)
+                ? { period: raw.period as 'all' | RecurrenceType }
+                : {}),
               ...(typeof raw.needsDetails === 'boolean' ? { needsDetails: raw.needsDetails } : {}),
               ...(typeof raw.sortBy === 'string' && raw.sortBy ? { sortBy: raw.sortBy.slice(0, 40) } : {}),
-              ...(typeof raw.groupBy === 'string' && raw.groupBy ? { groupBy: raw.groupBy as TaskGroupByMode } : {}),
+              ...(typeof raw.groupBy === 'string' &&
+              ['category_sub', 'category', 'priority', 'deadline', 'tag', 'recurrence', 'none'].includes(
+                raw.groupBy
+              )
+                ? { groupBy: raw.groupBy as TaskGroupByMode }
+                : {}),
               ...(typeof raw.viewMode === 'string' && (raw.viewMode === 'list' || raw.viewMode === 'kanban')
                 ? { viewMode: raw.viewMode }
                 : {}),

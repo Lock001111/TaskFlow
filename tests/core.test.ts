@@ -377,6 +377,47 @@ describe('quickParse (Indonesian Quick-Add Parser)', () => {
     const appSrc = readFileSync('src/App.tsx', 'utf8');
     assert.match(widgetActivitySrc, /pendingObj\.put\("scheduleOverridden"/);
     assert.match(appSrc, /const scheduleLocked = Boolean\(wt\.scheduleOverridden\)/);
+
+    // Verify widget last-sync status display & midnight rollover trigger wiring
+    const widgetPrefsSrc = readFileSync(
+      'android/app/src/main/java/com/taskflowpro/app/widget/WidgetPrefs.java',
+      'utf8'
+    );
+    const midnightSrc = readFileSync(
+      'android/app/src/main/java/com/taskflowpro/app/widget/WidgetMidnightReceiver.java',
+      'utf8'
+    );
+    const manifestSrc = readFileSync('android/app/src/main/AndroidManifest.xml', 'utf8');
+    const mainActivitySrc = readFileSync(
+      'android/app/src/main/java/com/taskflowpro/app/MainActivity.java',
+      'utf8'
+    );
+    assert.match(widgetPrefsSrc, /formatLastSyncLabel/);
+    assert.match(widgetPrefsSrc, /rolloverSnapshotForNewDay/);
+    assert.match(widgetPrefsSrc, /SYNC_STATUS_AUTH_EXPIRED/);
+    assert.match(midnightSrc, /scheduleNextMidnightRefresh/);
+    assert.match(midnightSrc, /rolloverSnapshotForNewDay/);
+    assert.match(manifestSrc, /WidgetMidnightReceiver/);
+    assert.match(manifestSrc, /android\.intent\.action\.DATE_CHANGED/);
+    assert.match(mainActivitySrc, /WidgetMidnightReceiver\.scheduleNextMidnightRefresh/);
+    assert.match(cloudSyncWidgetSrc, /WidgetMidnightReceiver\.scheduleNextMidnightRefresh/);
+
+    const widgetPairs: [string, string, string][] = [
+      ['widget_task_list.xml', 'TaskListWidgetProvider.java', 'widget_last_sync'],
+      ['widget_task_compact.xml', 'TaskCompactWidgetProvider.java', 'widget_compact_last_sync'],
+      ['widget_task_group.xml', 'TaskGroupWidgetProvider.java', 'widget_group_last_sync'],
+      ['widget_quick_add.xml', 'QuickAddWidgetProvider.java', 'widget_qa_last_sync'],
+    ];
+    for (const [xmlFile, javaFile, viewId] of widgetPairs) {
+      const xml = readFileSync(`android/app/src/main/res/layout/${xmlFile}`, 'utf8');
+      const java = readFileSync(
+        `android/app/src/main/java/com/taskflowpro/app/widget/${javaFile}`,
+        'utf8'
+      );
+      assert.match(xml, new RegExp(`@\\+id/${viewId}`));
+      assert.match(java, new RegExp(`R\\.id\\.${viewId}`));
+      assert.match(java, /formatLastSyncLabel/);
+    }
   });
 });
 

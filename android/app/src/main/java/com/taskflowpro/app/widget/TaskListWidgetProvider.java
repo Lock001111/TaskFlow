@@ -8,17 +8,38 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.RemoteViews;
 import android.widget.Toast;
 import com.taskflowpro.app.MainActivity;
 import com.taskflowpro.app.R;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class TaskListWidgetProvider extends AppWidgetProvider {
     public static final String ACTION_TOGGLE_FOCUS = "com.taskflowpro.app.widget.ACTION_TOGGLE_FOCUS";
     public static final String ACTION_REFRESH_WIDGET = "com.taskflowpro.app.widget.ACTION_REFRESH_WIDGET";
     public static final String ACTION_WIDGET_ITEM_CLICK = "com.taskflowpro.app.widget.ACTION_WIDGET_ITEM_CLICK";
+
+    private void runSyncWithGoAsync(Context context, boolean forcePull, boolean showToast) {
+        final PendingResult pendingResult = goAsync();
+        if (pendingResult == null) {
+            WidgetCloudSyncHelper.syncAndPullAsync(context, forcePull, showToast);
+            return;
+        }
+        final AtomicBoolean finished = new AtomicBoolean(false);
+        final Runnable finishOnce = () -> {
+            if (finished.compareAndSet(false, true)) {
+                try {
+                    pendingResult.finish();
+                } catch (Exception ignored) {}
+            }
+        };
+        new Handler(Looper.getMainLooper()).postDelayed(finishOnce, 8500L);
+        WidgetCloudSyncHelper.syncAndPullAsync(context, forcePull, showToast, finishOnce);
+    }
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -41,10 +62,10 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
                     updateAppWidget(context, manager, appWidgetId);
                     manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list_view);
                 }
-                WidgetCloudSyncHelper.syncAndPullAsync(context, false);
+                runSyncWithGoAsync(context, false, false);
             }
         } else if (ACTION_REFRESH_WIDGET.equals(action)) {
-            WidgetCloudSyncHelper.syncAndPullAsync(context, true, true);
+            runSyncWithGoAsync(context, true, true);
         } else if (ACTION_WIDGET_ITEM_CLICK.equals(action)) {
             String itemAction = intent.getStringExtra(TaskWidgetService.EXTRA_ITEM_ACTION);
             if (TaskWidgetService.ITEM_ACTION_COMPLETE.equals(itemAction)) {
@@ -52,7 +73,7 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
                 if (taskId != null && !taskId.trim().isEmpty()) {
                     WidgetPrefs.completeTaskLocally(context, taskId);
                     Toast.makeText(context, "Tugas selesai", Toast.LENGTH_SHORT).show();
-                    WidgetCloudSyncHelper.syncAndPullAsync(context, false, false);
+                    runSyncWithGoAsync(context, false, false);
                 }
             } else {
                 String deepLink = intent.getStringExtra(TaskWidgetService.EXTRA_DEEP_LINK);
@@ -70,7 +91,7 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-        WidgetCloudSyncHelper.syncAndPullAsync(context, false);
+        runSyncWithGoAsync(context, false, false);
         for (int appWidgetId : appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId);
         }
@@ -170,6 +191,16 @@ public class TaskListWidgetProvider extends AppWidgetProvider {
             subtitle += " · " + snapshot.formatOverdueBadgeText();
         }
         views.setTextViewText(R.id.widget_subtitle, subtitle);
+        String syncStatus = WidgetPrefs.getLastSyncStatus(context);
+        views.setTextViewText(R.id.widget_last_sync, WidgetPrefs.formatLastSyncLabel(context));
+        views.setTextColor(
+            R.id.widget_last_sync,
+            Color.parseColor(
+                WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED.equals(syncStatus)
+                    ? (isDark ? "#FBBF24" : "#B45309")
+                    : (isDark ? "#64748B" : "#94A3B8")
+            )
+        );
 
         String targetView = WidgetPrefs.FILTER_ALL.equals(filterMode) ? "tasks" : "myday";
         views.setOnClickPendingIntent(

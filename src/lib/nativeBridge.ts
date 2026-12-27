@@ -56,6 +56,7 @@ export interface WidgetFocusSnapshot {
   categoryColors?: Record<string, string>;
   categorySubcategories?: Record<string, string[]>;
   knownTags?: string[];
+  defaultNotifyOffsets?: string[];
   quickAddDefaultTimeMode?: QuickAddDefaultTimeMode;
   quickAddDefaultTimeFixed?: string;
   quickAddDefaultTimeOffsetMinutes?: number;
@@ -97,6 +98,8 @@ export interface NativePendingWidgetCompletion {
   completedAt: string;
   syncedToCloud?: boolean;
   regeneratedInCloud?: boolean;
+  historyWrittenInCloud?: boolean;
+  historyId?: string;
 }
 
 const WIDGET_SNAPSHOT_KEY = 'TaskFlowPro_WidgetSnapshot_v1';
@@ -138,7 +141,8 @@ export function buildWidgetFocusSnapshot(
     quickAddDefaultTimeMode?: QuickAddDefaultTimeMode;
     quickAddDefaultTimeFixed?: string;
     quickAddDefaultTimeOffsetMinutes?: number;
-  }
+  },
+  defaultNotifyOffsets?: string[]
 ): WidgetFocusSnapshot {
   const nowMs = Date.now();
   const active = tasks.filter((t) => t.status === 'active');
@@ -213,12 +217,12 @@ export function buildWidgetFocusSnapshot(
     const aDue = hasValidDeadline(a)
       ? parseDueTimestamp(a) ?? Infinity
       : hasValidReminder(a) && a.reminderDate
-      ? new Date(`${a.reminderDate}T${a.reminderTime || '23:59'}:00`).getTime()
+      ? new Date(`${a.reminderDate}T${a.reminderTime || '09:00'}:00`).getTime()
       : Infinity;
     const bDue = hasValidDeadline(b)
       ? parseDueTimestamp(b) ?? Infinity
       : hasValidReminder(b) && b.reminderDate
-      ? new Date(`${b.reminderDate}T${b.reminderTime || '23:59'}:00`).getTime()
+      ? new Date(`${b.reminderDate}T${b.reminderTime || '09:00'}:00`).getTime()
       : Infinity;
     const aOver = getTaskOverdueKind(a, nowMs, todayStr) !== null ? 0 : 1;
     const bOver = getTaskOverdueKind(b, nowMs, todayStr) !== null ? 0 : 1;
@@ -253,6 +257,17 @@ export function buildWidgetFocusSnapshot(
           knownTags: knownTags.slice(0, 100),
         }
       : {}),
+    ...(Array.isArray(defaultNotifyOffsets) && defaultNotifyOffsets.length > 0
+      ? {
+          defaultNotifyOffsets: Array.from(
+            new Set(
+              defaultNotifyOffsets
+                .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+                .map((k) => k.trim())
+            )
+          ).slice(0, 20),
+        }
+      : {}),
     quickAddDefaultTimeMode: defaultTimeConfig?.quickAddDefaultTimeMode || 'fixed',
     quickAddDefaultTimeFixed: defaultTimeConfig?.quickAddDefaultTimeFixed || '09:00',
     quickAddDefaultTimeOffsetMinutes: defaultTimeConfig?.quickAddDefaultTimeOffsetMinutes || 60,
@@ -272,14 +287,16 @@ export function publishWidgetFocusSnapshot(
     quickAddDefaultTimeMode?: QuickAddDefaultTimeMode;
     quickAddDefaultTimeFixed?: string;
     quickAddDefaultTimeOffsetMinutes?: number;
-  }
+  },
+  defaultNotifyOffsets?: string[]
 ): WidgetFocusSnapshot {
   const snapshot = buildWidgetFocusSnapshot(
     tasks,
     todayStr,
     categories,
     knownTags,
-    defaultTimeConfig
+    defaultTimeConfig,
+    defaultNotifyOffsets
   );
   if (typeof window === 'undefined') return snapshot;
   const contentOnly = JSON.stringify({ ...snapshot, generatedAt: '' });
@@ -518,6 +535,10 @@ export function consumePendingNativeWidgetCompletions(): NativePendingWidgetComp
             : new Date().toISOString(),
         syncedToCloud: Boolean(obj.syncedToCloud),
         regeneratedInCloud: Boolean(obj.regeneratedInCloud),
+        historyWrittenInCloud: Boolean(obj.historyWrittenInCloud),
+        ...(typeof obj.historyId === 'string' && /^[a-zA-Z0-9_-]{3,128}$/.test(obj.historyId.trim())
+          ? { historyId: obj.historyId.trim() }
+          : {}),
       });
     }
     return out;

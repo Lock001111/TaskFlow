@@ -22,6 +22,7 @@ import {
   toDateStr,
   uid,
 } from './utils';
+import type { CustomIntervalUnit, RecurrenceType } from '../types/taskflow';
 
 const MAX_EXCEL_IMPORT_BYTES = 10 * 1024 * 1024;
 const MAX_EXCEL_IMPORT_ROWS = 1000;
@@ -34,6 +35,47 @@ function escapeSpreadsheetCell(val: unknown): string {
     return `'${str}`;
   }
   return str;
+}
+
+function formatHistoryDateSafe(iso: string | null | undefined, includeTime: boolean): string {
+  if (!iso) return '-';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '-';
+  return includeTime ? dt.toLocaleString('id-ID') : dt.toLocaleDateString('id-ID');
+}
+
+function parseImportedRecurrence(raw: string): {
+  recurrence: RecurrenceType;
+  customIntervalValue: number;
+  customIntervalUnit: CustomIntervalUnit;
+} {
+  const norm = raw.trim().toLowerCase();
+  const customMatch = /^tiap\s+(\d+)\s*(hari|minggu|bulan|tahun)/i.exec(norm);
+  if (customMatch) {
+    const val = Math.max(1, Math.min(3650, Number.parseInt(customMatch[1], 10) || 1));
+    const unitWord = customMatch[2].toLowerCase();
+    const unit: CustomIntervalUnit = unitWord.startsWith('minggu')
+      ? 'weeks'
+      : unitWord.startsWith('bulan')
+      ? 'months'
+      : unitWord.startsWith('tahun')
+      ? 'years'
+      : 'days';
+    return { recurrence: 'custom', customIntervalValue: val, customIntervalUnit: unit };
+  }
+  if (norm.includes('hari')) {
+    return { recurrence: 'daily', customIntervalValue: 1, customIntervalUnit: 'days' };
+  }
+  if (norm.includes('minggu')) {
+    return { recurrence: 'weekly', customIntervalValue: 1, customIntervalUnit: 'days' };
+  }
+  if (norm.includes('bulan')) {
+    return { recurrence: 'monthly', customIntervalValue: 1, customIntervalUnit: 'days' };
+  }
+  if (norm.includes('tahun')) {
+    return { recurrence: 'yearly', customIntervalValue: 1, customIntervalUnit: 'days' };
+  }
+  return { recurrence: 'none', customIntervalValue: 1, customIntervalUnit: 'days' };
 }
 
 export type ExportScope = 'all_with_history' | 'active_only' | 'filtered' | 'history_only';
@@ -173,14 +215,15 @@ export async function exportTasksToExcel(params: {
     });
 
     completedHistory.forEach((h, i) => {
+      const hasHistDl = h.hasDeadline !== false && Boolean(h.dueDate);
       const r = wsH.addRow([
         i + 1,
-        new Date(h.completedAt).toLocaleString('id-ID'),
+        formatHistoryDateSafe(h.completedAt, true),
         escapeSpreadsheetCell(h.title),
         escapeSpreadsheetCell(h.category || 'Umum'),
-        h.dueDate || 'Tanpa Deadline',
-        h.dueDate ? `#${h.cycleCount || 1}` : '-',
-        !h.dueDate ? 'Tanpa Deadline' : h.wasOnTime ? 'Tepat Waktu' : 'Terlambat',
+        hasHistDl ? h.dueDate : 'Tanpa Deadline',
+        hasHistDl ? `#${h.cycleCount || 1}` : '-',
+        !hasHistDl ? 'Tanpa Deadline' : h.wasOnTime ? 'Tepat Waktu' : 'Terlambat',
       ]);
       r.eachCell((c) => {
         c.border = thin;
@@ -294,14 +337,17 @@ export function exportTasksToPdf(params: {
       margin: { top: 30, bottom: 20, left: 14, right: 14 },
       head: [['No', 'Selesai', 'Judul', 'Kategori', 'Deadline', 'Ketepatan']],
       body: completedHistory.length
-        ? completedHistory.slice(0, 100).map((h, i) => [
-            i + 1,
-            new Date(h.completedAt).toLocaleDateString('id-ID'),
-            h.title,
-            h.category || 'Umum',
-            h.dueDate || 'Tanpa DL',
-            !h.dueDate ? 'Tanpa DL' : h.wasOnTime ? 'Tepat Waktu' : 'Terlambat',
-          ])
+        ? completedHistory.slice(0, 100).map((h, i) => {
+            const hasHistDl = h.hasDeadline !== false && Boolean(h.dueDate);
+            return [
+              i + 1,
+              formatHistoryDateSafe(h.completedAt, false),
+              h.title,
+              h.category || 'Umum',
+              hasHistDl ? h.dueDate : 'Tanpa DL',
+              !hasHistDl ? 'Tanpa DL' : h.wasOnTime ? 'Tepat Waktu' : 'Terlambat',
+            ];
+          })
         : [['-', '-', 'Kosong', '-', '-', '-']],
       theme: 'grid',
       headStyles: { fillColor: [5, 150, 105], fontSize: 8 },
@@ -432,17 +478,24 @@ export async function parseExcelImportFile(file: File): Promise<TaskItem[]> {
     if (subR && subR !== '-') {
       (subR.includes('\n') ? subR.split('\n') : subR.split(';')).forEach((l) => {
         if (subs.length >= MAX_SUBTASKS) return;
-        const c = l.trim().replace(/^\[(v|✓|BELUM|\s)\]\s*/i, '').trim().slice(0, MAX_TITLE_LEN);
-        if (c && !c.startsWith('[')) {
+        const trimmedLine = l.trim();
+        if (!trimmedLine || /^\[(?:SELESAI|TERLAMBAT|AKTIF)\]$/i.test(trimmedLine)) return;
+        const isDone = /^\[(?:v|✓)\]/i.test(trimmedLine);
+        const c = trimmedLine.replace(/^\[(v|✓|BELUM|\s)\]\s*/i, '').trim().slice(0, MAX_TITLE_LEN);
+        if (c) {
           subs.push({
             id: uid('sub'),
             title: c,
-            done: l.includes('[v]') || l.includes('[✓]'),
-            completedAt: l.includes('[v]') || l.includes('[✓]') ? nowIso : null,
+            done: isDone,
+            completedAt: isDone ? nowIso : null,
           });
         }
       });
     }
+
+    const parsedRec = hasDl
+      ? parseImportedRecurrence(recR)
+      : { recurrence: 'none' as RecurrenceType, customIntervalValue: 1, customIntervalUnit: 'days' as CustomIntervalUnit };
 
     imported.push({
       id: uid('tsk'),
@@ -460,20 +513,10 @@ export async function parseExcelImportFile(file: File): Promise<TaskItem[]> {
       hasDeadline: hasDl,
       dueDate: hasDl ? (isValidDateStr(dateR) ? dateR : toDateStr(new Date())) : null,
       dueTime: hasDl ? (isValidTimeStr(timeR) ? timeR : '09:00') : null,
-      recurrence: hasDl
-        ? recR.includes('hari')
-          ? 'daily'
-          : recR.includes('minggu')
-          ? 'weekly'
-          : recR.includes('bulan')
-          ? 'monthly'
-          : recR.includes('tahun')
-          ? 'yearly'
-          : 'none'
-        : 'none',
-      customIntervalValue: 1,
-      customIntervalUnit: 'days',
-      autoRegenerate: hasDl,
+      recurrence: parsedRec.recurrence,
+      customIntervalValue: parsedRec.customIntervalValue,
+      customIntervalUnit: parsedRec.customIntervalUnit,
+      autoRegenerate: hasDl && parsedRec.recurrence !== 'none',
       resetSubtasksOnRepeat: true,
       notifyOffsets: hasDl
         ? notifR && notifR !== '-'

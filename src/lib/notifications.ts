@@ -13,7 +13,7 @@ import type {
 } from '../types/taskflow';
 import { isTauriDesktopRuntime, sendDesktopNotification } from './desktopBridge';
 import { app } from './firebase';
-import { evaluateTaskNotificationPure } from './notificationLogic';
+import { buildTriggerKey, evaluateTaskNotificationPure } from './notificationLogic';
 import {
   formatDisplayDate,
   formatSnoozeLabel,
@@ -436,7 +436,7 @@ export async function syncNativeScheduledNotifications(params: {
       for (const tr of effectiveTriggers) {
         const trigMs = effectiveMs - tr.leadMs;
         if (trigMs <= nowMs + 2000 || trigMs > horizonMs) continue;
-        const key = `${task.id}__${sched.mode}__${sched.date}__${sched.time}__${tr.key}`;
+        const key = buildTriggerKey(task.id, sched.mode, sched.date, sched.time, tr.key);
         if (params.sentNotifications?.[key]) continue;
 
         const isUrgent = isCriticalOrHigh || tr.leadMs <= 3600000;
@@ -589,7 +589,9 @@ export async function cancelNativeSnoozeAlarm(taskId: string): Promise<void> {
 
 export async function syncNativeActiveSnoozes(
   snoozes: ActiveSnoozeItem[],
-  pushEnabled: boolean
+  pushEnabled: boolean,
+  deadlineSnoozeMinutes = 15,
+  reminderSnoozeMinutes = 60
 ): Promise<void> {
   if (!isCapacitorNativeRuntime()) return;
   try {
@@ -611,7 +613,11 @@ export async function syncNativeActiveSnoozes(
     if (perm.display !== 'granted') return;
 
     const specs = snoozes.map((s) => ({ kind: s.kind, minutes: s.minutes }));
-    await initNativeNotificationChannelsAndActions(15, 60, specs);
+    await initNativeNotificationChannelsAndActions(
+      deadlineSnoozeMinutes,
+      reminderSnoozeMinutes,
+      specs
+    );
 
     const schemas = snoozes
       .map(buildNativeSnoozeSchema)

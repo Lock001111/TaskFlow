@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -57,37 +58,61 @@ public final class WidgetCloudSyncHelper {
         final boolean forcePull,
         final boolean showRefreshToast
     ) {
-        if (context == null) return;
+        syncAndPullAsync(context, forcePull, showRefreshToast, null);
+    }
+
+    public static void syncAndPullAsync(
+        final Context context,
+        final boolean forcePull,
+        final boolean showRefreshToast,
+        final Runnable onComplete
+    ) {
+        if (context == null) {
+            if (onComplete != null) {
+                try {
+                    onComplete.run();
+                } catch (Exception ignored) {}
+            }
+            return;
+        }
         final Context appCtx = context.getApplicationContext();
         EXECUTOR.execute(() -> {
-            ensurePeriodicSyncScheduledInternal(appCtx);
-            if (WidgetPrefs.hasPendingCloudSync(appCtx)) {
-                scheduleFallbackJobInternal(appCtx);
-            }
-            boolean pushOk = syncPendingNow(appCtx);
-            boolean pullOk = false;
-            long now = System.currentTimeMillis();
-            if (forcePull || (now - lastPullAtMs >= PULL_COOLDOWN_MS)) {
-                pullOk = pullSnapshotFromFirestore(appCtx);
-                if (pullOk) {
-                    lastPullAtMs = System.currentTimeMillis();
+            try {
+                ensurePeriodicSyncScheduledInternal(appCtx);
+                if (WidgetPrefs.hasPendingCloudSync(appCtx)) {
+                    scheduleFallbackJobInternal(appCtx);
                 }
-            }
-            if (pushOk && !WidgetPrefs.hasPendingCloudSync(appCtx)) {
-                cancelFallbackJobInternal(appCtx);
-            }
-            if (forcePull) {
-                WidgetPrefs.broadcastUpdateAllWidgetsAsync(appCtx);
-            }
-            if (showRefreshToast) {
-                final String msg = pullOk
-                    ? "Widget disegarkan dari cloud"
-                    : (WidgetPrefs.getCloudAuthJson(appCtx) != null
-                        ? "Widget disegarkan (mode lokal)"
-                        : "Widget disegarkan");
-                new Handler(Looper.getMainLooper()).post(() ->
-                    Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
-                );
+                boolean pushOk = syncPendingNow(appCtx);
+                boolean pullOk = false;
+                long now = System.currentTimeMillis();
+                if (forcePull || (now - lastPullAtMs >= PULL_COOLDOWN_MS)) {
+                    pullOk = pullSnapshotFromFirestore(appCtx);
+                    if (pullOk) {
+                        lastPullAtMs = System.currentTimeMillis();
+                    }
+                }
+                if (pushOk && !WidgetPrefs.hasPendingCloudSync(appCtx)) {
+                    cancelFallbackJobInternal(appCtx);
+                }
+                if (forcePull) {
+                    WidgetPrefs.broadcastUpdateAllWidgetsAsync(appCtx);
+                }
+                if (showRefreshToast) {
+                    final String msg = pullOk
+                        ? "Widget disegarkan dari cloud"
+                        : (WidgetPrefs.getCloudAuthJson(appCtx) != null
+                            ? "Widget disegarkan (mode lokal)"
+                            : "Widget disegarkan");
+                    new Handler(Looper.getMainLooper()).post(() ->
+                        Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
+                    );
+                }
+            } finally {
+                if (onComplete != null) {
+                    try {
+                        onComplete.run();
+                    } catch (Exception ignored) {}
+                }
             }
         });
     }
@@ -113,6 +138,8 @@ public final class WidgetCloudSyncHelper {
 
     private static void ensurePeriodicSyncScheduledInternal(Context context) {
         if (context == null) return;
+        // Always re-arm midnight alarm even if JobScheduler job is already registered (OEM killers may drop alarms).
+        WidgetMidnightReceiver.scheduleNextMidnightRefresh(context);
         try {
             JobScheduler scheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (scheduler == null) return;
@@ -266,12 +293,12 @@ public final class WidgetCloudSyncHelper {
                     String taskId = task.optString("id", "").trim();
                     if (taskId.isEmpty()) continue;
 
-                    int status = commitTaskToFirestore(projectId, databaseId, uid, taskId, idToken, task);
+                    int status = commitTaskToFirestore(context, projectId, databaseId, uid, taskId, idToken, task);
                     if (status == 401) {
                         String nextToken = refreshAndUpdateAuth(context, auth);
                         if (nextToken != null) {
                             idToken = nextToken;
-                            status = commitTaskToFirestore(projectId, databaseId, uid, taskId, idToken, task);
+                            status = commitTaskToFirestore(context, projectId, databaseId, uid, taskId, idToken, task);
                         }
                     }
 
@@ -285,10 +312,13 @@ public final class WidgetCloudSyncHelper {
                 for (JSONObject comp : pendingCompletions) {
                     String taskId = comp.optString("id", "").trim();
                     String completedAt = comp.optString("completedAt", "").trim();
+                    String historyId = comp.optString("historyId", "").trim();
                     if (taskId.isEmpty()) continue;
                     if (completedAt.isEmpty()) {
-                        completedAt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-                            .format(new Date());
+                        completedAt = WidgetPrefs.formatUtcIsoMillis(new Date());
+                    }
+                    if (historyId.isEmpty()) {
+                        historyId = WidgetPrefs.makeSafeHistoryId(taskId, System.currentTimeMillis());
                     }
 
                     CompletionSyncResult res = commitTaskCompletionToFirestore(
@@ -297,7 +327,8 @@ public final class WidgetCloudSyncHelper {
                         uid,
                         taskId,
                         idToken,
-                        completedAt
+                        completedAt,
+                        historyId
                     );
                     if (res.httpCode == 401) {
                         String nextToken = refreshAndUpdateAuth(context, auth);
@@ -309,13 +340,25 @@ public final class WidgetCloudSyncHelper {
                                 uid,
                                 taskId,
                                 idToken,
-                                completedAt
+                                completedAt,
+                                historyId
                             );
                         }
                     }
 
                     if (res.ok) {
-                        WidgetPrefs.markCloudCompletedTask(context, taskId, res.regeneratedInCloud);
+                        WidgetPrefs.markCloudCompletedTask(
+                            context,
+                            taskId,
+                            res.regeneratedInCloud,
+                            res.historyWrittenInCloud,
+                            res.historyId
+                        );
+                    } else if (res.httpCode == 403 || res.httpCode == 400) {
+                        boolean dropped = WidgetPrefs.recordCloudCompletionRetry(context, taskId, 3);
+                        if (!dropped) {
+                            allOk = false;
+                        }
                     } else {
                         allOk = false;
                     }
@@ -335,7 +378,12 @@ public final class WidgetCloudSyncHelper {
         if (context == null) return false;
         synchronized (SYNC_LOCK) {
         JSONObject auth = ensureValidAuth(context);
-        if (auth == null) return false;
+        if (auth == null) {
+            if (WidgetPrefs.getCloudAuthJson(context) != null) {
+                WidgetPrefs.recordSyncStatus(context, WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED, 0L);
+            }
+            return false;
+        }
 
         try {
             String uid = auth.optString("uid", "").trim();
@@ -363,14 +411,22 @@ public final class WidgetCloudSyncHelper {
                 }
             }
             if (tasksRes.code < 200 || tasksRes.code >= 300 || tasksRes.body == null) {
+                WidgetPrefs.recordSyncStatus(
+                    context,
+                    tasksRes.code == 401
+                        ? WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED
+                        : WidgetPrefs.SYNC_STATUS_OFFLINE,
+                    0L
+                );
                 return false;
             }
 
-            // Parse categories, managedTags & quick-add default time settings
+            // Parse categories, managedTags, defaultNotifyOffsets & quick-add default time settings
             List<String> categories = new ArrayList<>();
             Map<String, String> categoryColors = new LinkedHashMap<>();
             Map<String, List<String>> categorySubcategories = new LinkedHashMap<>();
             List<String> knownTags = new ArrayList<>();
+            List<String> defaultNotifyOffsets = new ArrayList<>();
             String defTimeMode = "fixed";
             String defTimeFixed = "09:00";
             int defTimeOffset = 60;
@@ -378,7 +434,7 @@ public final class WidgetCloudSyncHelper {
             WidgetSnapshotData prev = WidgetPrefs.loadSnapshot(context);
             if (wsRes.code >= 200 && wsRes.code < 300 && wsRes.body != null) {
                 parseWorkspaceCategories(wsRes.body, categories, categoryColors, categorySubcategories);
-                String[] timeSettings = parseWorkspaceQuickAddMeta(wsRes.body, knownTags);
+                String[] timeSettings = parseWorkspaceQuickAddMeta(wsRes.body, knownTags, defaultNotifyOffsets);
                 defTimeMode = timeSettings[0];
                 defTimeFixed = timeSettings[1];
                 try {
@@ -388,6 +444,7 @@ public final class WidgetCloudSyncHelper {
                 }
             } else if (prev != null) {
                 if (!prev.knownTags.isEmpty()) knownTags.addAll(prev.knownTags);
+                if (!prev.defaultNotifyOffsets.isEmpty()) defaultNotifyOffsets.addAll(prev.defaultNotifyOffsets);
                 defTimeMode = prev.quickAddDefaultTimeMode;
                 defTimeFixed = prev.quickAddDefaultTimeFixed;
                 defTimeOffset = prev.quickAddDefaultTimeOffsetMinutes;
@@ -440,7 +497,10 @@ public final class WidgetCloudSyncHelper {
 
                 String dueDate = readNullableString(fields, "dueDate");
                 String dueTime = readNullableString(fields, "dueTime");
-                boolean hasDl = readBool(fields, "hasDeadline", false) && isValidDateStr(dueDate);
+                boolean rawHasDl = fields.has("hasDeadline")
+                    ? readBool(fields, "hasDeadline", false)
+                    : isValidDateStr(dueDate);
+                boolean hasDl = rawHasDl && isValidDateStr(dueDate);
 
                 String remDate = readNullableString(fields, "reminderDate");
                 String remTime = readNullableString(fields, "reminderTime");
@@ -529,7 +589,7 @@ public final class WidgetCloudSyncHelper {
 
             JSONObject snap = new JSONObject();
             snap.put("version", 1);
-            snap.put("generatedAt", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(new Date()));
+            snap.put("generatedAt", WidgetPrefs.formatUtcIso(new Date()));
             snap.put("todayStr", todayStr);
             snap.put("todayActiveCount", todayActiveCount);
             snap.put("overdueCount", overdueCount);
@@ -542,6 +602,9 @@ public final class WidgetCloudSyncHelper {
             snap.put("categorySubcategories", catSubsJson);
             if (!knownTags.isEmpty()) {
                 snap.put("knownTags", new JSONArray(knownTags));
+            }
+            if (!defaultNotifyOffsets.isEmpty()) {
+                snap.put("defaultNotifyOffsets", new JSONArray(defaultNotifyOffsets));
             }
             snap.put("quickAddDefaultTimeMode", defTimeMode);
             snap.put("quickAddDefaultTimeFixed", defTimeFixed);
@@ -609,7 +672,6 @@ public final class WidgetCloudSyncHelper {
     }
 
     private static HttpResult queryActiveUserTasks(String projectId, String databaseId, String uid, String idToken) {
-        HttpURLConnection conn = null;
         try {
             String endpoint = "https://firestore.googleapis.com/v1/projects/"
                 + URLEncoder.encode(projectId, "UTF-8")
@@ -619,6 +681,57 @@ public final class WidgetCloudSyncHelper {
                 + URLEncoder.encode(uid, "UTF-8")
                 + ":runQuery";
             URL url = new URL(endpoint);
+            JSONObject ownerFilter = new JSONObject().put(
+                "fieldFilter",
+                new JSONObject()
+                    .put("field", new JSONObject().put("fieldPath", "ownerId"))
+                    .put("op", "EQUAL")
+                    .put("value", strVal(uid))
+            );
+            JSONObject statusFilter = new JSONObject().put(
+                "fieldFilter",
+                new JSONObject()
+                    .put("field", new JSONObject().put("fieldPath", "status"))
+                    .put("op", "EQUAL")
+                    .put("value", strVal("active"))
+            );
+            JSONObject compositeWhere = new JSONObject().put(
+                "compositeFilter",
+                new JSONObject()
+                    .put("op", "AND")
+                    .put("filters", new JSONArray().put(ownerFilter).put(statusFilter))
+            );
+            HttpResult activeRes = executeRunQuery(
+                url,
+                idToken,
+                new JSONObject()
+                    .put("from", new JSONArray().put(new JSONObject().put("collectionId", "tasks")))
+                    .put("where", compositeWhere)
+                    .put("limit", 500)
+            );
+            if (activeRes.code >= 200 && activeRes.code < 300 && activeRes.body != null) {
+                return activeRes;
+            }
+            if (activeRes.code == 401) {
+                return activeRes;
+            }
+            // Fallback when composite index (ownerId + status) is not yet deployed: query broader window
+            return executeRunQuery(
+                url,
+                idToken,
+                new JSONObject()
+                    .put("from", new JSONArray().put(new JSONObject().put("collectionId", "tasks")))
+                    .put("where", ownerFilter)
+                    .put("limit", 1000)
+            );
+        } catch (Exception ignored) {
+            return new HttpResult(0, null);
+        }
+    }
+
+    private static HttpResult executeRunQuery(URL url, String idToken, JSONObject structuredQuery) {
+        HttpURLConnection conn = null;
+        try {
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(12000);
@@ -627,19 +740,7 @@ public final class WidgetCloudSyncHelper {
             conn.setRequestProperty("Authorization", "Bearer " + idToken);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
 
-            JSONObject fieldRef = new JSONObject().put("fieldPath", "ownerId");
-            JSONObject fieldFilter = new JSONObject()
-                .put("field", fieldRef)
-                .put("op", "EQUAL")
-                .put("value", strVal(uid));
-            JSONObject where = new JSONObject().put("fieldFilter", fieldFilter);
-            JSONObject from = new JSONObject().put("collectionId", "tasks");
-            JSONObject sq = new JSONObject()
-                .put("from", new JSONArray().put(from))
-                .put("where", where)
-                .put("limit", 500);
-            JSONObject payload = new JSONObject().put("structuredQuery", sq);
-
+            JSONObject payload = new JSONObject().put("structuredQuery", structuredQuery);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -707,7 +808,11 @@ public final class WidgetCloudSyncHelper {
         } catch (Exception ignored) {}
     }
 
-    private static String[] parseWorkspaceQuickAddMeta(String docJson, List<String> outKnownTags) {
+    private static String[] parseWorkspaceQuickAddMeta(
+        String docJson,
+        List<String> outKnownTags,
+        List<String> outDefaultNotifyOffsets
+    ) {
         String mode = "fixed";
         String fixed = "09:00";
         int offset = 60;
@@ -734,6 +839,26 @@ public final class WidgetCloudSyncHelper {
                                 if (!tg.isEmpty() && !outKnownTags.contains(tg)) {
                                     outKnownTags.add(tg);
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (outDefaultNotifyOffsets != null) {
+                    JSONObject ntWrap = fields.optJSONObject("notificationTemplates");
+                    JSONObject ntArrVal = ntWrap != null ? ntWrap.optJSONObject("arrayValue") : null;
+                    JSONArray ntVals = ntArrVal != null ? ntArrVal.optJSONArray("values") : null;
+                    if (ntVals != null) {
+                        for (int i = 0; i < ntVals.length() && outDefaultNotifyOffsets.size() < 20; i++) {
+                            JSONObject item = ntVals.optJSONObject(i);
+                            JSONObject mapVal = item != null ? item.optJSONObject("mapValue") : null;
+                            JSONObject ntFields = mapVal != null ? mapVal.optJSONObject("fields") : null;
+                            if (ntFields == null) continue;
+                            boolean enabled = readBool(ntFields, "enabled", true);
+                            boolean defChecked = readBool(ntFields, "defaultChecked", false);
+                            String key = readString(ntFields, "key", "").trim();
+                            if (enabled && defChecked && !key.isEmpty() && !outDefaultNotifyOffsets.contains(key)) {
+                                outDefaultNotifyOffsets.add(key);
                             }
                         }
                     }
@@ -855,6 +980,7 @@ public final class WidgetCloudSyncHelper {
     }
 
     private static int commitTaskToFirestore(
+        Context context,
         String projectId,
         String databaseId,
         String uid,
@@ -952,14 +1078,37 @@ public final class WidgetCloudSyncHelper {
             fields.put("tags", arrayVal(tagVals));
 
             fields.put("recurrence", strVal(recurrence));
-            fields.put("customIntervalValue", intVal(1));
-            fields.put("customIntervalUnit", strVal("days"));
+            int customVal = 1;
+            String customUnit = "days";
+            if ("custom".equals(recurrence)) {
+                customVal = Math.max(1, Math.min(3650, task.optInt("customIntervalValue", 1)));
+                String rawUnit = task.optString("customIntervalUnit", "days").trim();
+                if ("weeks".equals(rawUnit) || "months".equals(rawUnit) || "years".equals(rawUnit)) {
+                    customUnit = rawUnit;
+                }
+            }
+            fields.put("customIntervalValue", intVal(customVal));
+            fields.put("customIntervalUnit", strVal(customUnit));
             fields.put("autoRegenerate", boolVal(!"none".equals(recurrence)));
             fields.put("resetSubtasksOnRepeat", boolVal(true));
 
             JSONArray notifyVals = new JSONArray();
             if (hasDl || hasRem) {
-                notifyVals.put(strVal("on_time"));
+                WidgetSnapshotData snap = WidgetPrefs.loadSnapshot(context);
+                List<String> defaults = (snap != null && !snap.defaultNotifyOffsets.isEmpty())
+                    ? snap.defaultNotifyOffsets
+                    : null;
+                if (defaults != null) {
+                    for (int i = 0; i < Math.min(20, defaults.size()); i++) {
+                        String off = defaults.get(i);
+                        if (off != null && !off.trim().isEmpty()) {
+                            notifyVals.put(strVal(off.trim()));
+                        }
+                    }
+                }
+                if (notifyVals.length() == 0) {
+                    notifyVals.put(strVal("on_time"));
+                }
             }
             fields.put("notifyOffsets", arrayVal(notifyVals));
             fields.put("customNotifs", arrayVal(new JSONArray()));
@@ -967,7 +1116,7 @@ public final class WidgetCloudSyncHelper {
             fields.put("status", strVal("active"));
             fields.put("cycleCount", intVal(1));
             fields.put("completedAt", nullVal());
-            fields.put("needsDetails", boolVal(true));
+            fields.put("needsDetails", boolVal(task.optBoolean("needsDetails", true)));
 
             JSONObject updateDoc = new JSONObject();
             updateDoc.put("name", docPath);
@@ -1010,12 +1159,40 @@ public final class WidgetCloudSyncHelper {
         final boolean ok;
         final int httpCode;
         final boolean regeneratedInCloud;
+        final boolean historyWrittenInCloud;
+        final String historyId;
 
-        CompletionSyncResult(boolean ok, int httpCode, boolean regeneratedInCloud) {
+        CompletionSyncResult(
+            boolean ok,
+            int httpCode,
+            boolean regeneratedInCloud,
+            boolean historyWrittenInCloud,
+            String historyId
+        ) {
             this.ok = ok;
             this.httpCode = httpCode;
             this.regeneratedInCloud = regeneratedInCloud;
+            this.historyWrittenInCloud = historyWrittenInCloud;
+            this.historyId = historyId != null ? historyId : "";
         }
+    }
+
+    private static Long parseUtcIsoMs(String iso) {
+        if (iso == null || iso.trim().isEmpty()) return null;
+        String clean = iso.trim();
+        String[] patterns = {
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        };
+        for (String p : patterns) {
+            try {
+                SimpleDateFormat sdf = new SimpleDateFormat(p, Locale.US);
+                sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                Date dt = sdf.parse(clean);
+                if (dt != null) return dt.getTime();
+            } catch (Exception ignored) {}
+        }
+        return null;
     }
 
     private static HttpResult fetchTaskDoc(
@@ -1089,17 +1266,18 @@ public final class WidgetCloudSyncHelper {
         String uid,
         String taskId,
         String idToken,
-        String completedAtIso
+        String completedAtIso,
+        String historyId
     ) {
         HttpResult docRes = fetchTaskDoc(projectId, databaseId, uid, taskId, idToken);
         if (docRes.code == 401) {
-            return new CompletionSyncResult(false, 401, false);
+            return new CompletionSyncResult(false, 401, false, false, "");
         }
         if (docRes.code == 404) {
-            return new CompletionSyncResult(true, 404, false);
+            return new CompletionSyncResult(true, 404, false, false, "");
         }
         if (docRes.code < 200 || docRes.code >= 300 || docRes.body == null) {
-            return new CompletionSyncResult(false, docRes.code, false);
+            return new CompletionSyncResult(false, docRes.code, false, false, "");
         }
 
         HttpURLConnection conn = null;
@@ -1107,31 +1285,40 @@ public final class WidgetCloudSyncHelper {
             JSONObject docObj = new JSONObject(docRes.body);
             JSONObject fields = docObj.optJSONObject("fields");
             if (fields == null) {
-                return new CompletionSyncResult(false, 500, false);
+                return new CompletionSyncResult(false, 500, false, false, "");
             }
 
             String curStatus = readString(fields, "status", "active");
             if ("completed".equals(curStatus)) {
-                return new CompletionSyncResult(true, 200, false);
+                return new CompletionSyncResult(true, 200, false, false, "");
             }
 
             String dueDate = readNullableString(fields, "dueDate");
-            boolean hasDl = readBool(fields, "hasDeadline", false) && isValidDateStr(dueDate);
+            String dueTime = readNullableString(fields, "dueTime");
+            boolean rawHasDl = fields.has("hasDeadline")
+                ? readBool(fields, "hasDeadline", false)
+                : isValidDateStr(dueDate);
+            boolean hasDl = rawHasDl && isValidDateStr(dueDate);
             String remDate = readNullableString(fields, "reminderDate");
             boolean hasRem = !hasDl && readBool(fields, "hasReminder", false) && isValidDateStr(remDate);
             String recurrence = readString(fields, "recurrence", "none");
+            int customVal = Math.max(1, Math.min(3650, readInt(fields, "customIntervalValue", 1)));
+            String customUnit = readString(fields, "customIntervalUnit", "days");
+            if (customUnit.length() > 20) customUnit = customUnit.substring(0, 20);
+            int curCycle = Math.max(1, Math.min(100000, readInt(fields, "cycleCount", 1)));
             boolean autoRegen = readBool(fields, "autoRegenerate", false);
             boolean isRegen = (hasDl || hasRem) && !"none".equals(recurrence) && autoRegen;
+
+            String safeCompletedAt = completedAtIso.length() > 40
+                ? completedAtIso.substring(0, 40)
+                : completedAtIso;
 
             JSONObject updateFields = new JSONObject();
             JSONArray maskPaths = new JSONArray();
 
             if (isRegen) {
                 String baseDate = hasDl ? dueDate : remDate;
-                int customVal = readInt(fields, "customIntervalValue", 1);
-                String customUnit = readString(fields, "customIntervalUnit", "days");
                 String nextDate = computeNextCycleDate(baseDate, recurrence, customVal, customUnit);
-                int curCycle = readInt(fields, "cycleCount", 1);
 
                 if (hasDl) {
                     updateFields.put("dueDate", strVal(nextDate));
@@ -1171,17 +1358,102 @@ public final class WidgetCloudSyncHelper {
                     }
                 }
             } else {
-                String safeCompletedAt = completedAtIso.length() > 40
-                    ? completedAtIso.substring(0, 40)
-                    : completedAtIso;
                 updateFields.put("status", strVal("completed"));
                 updateFields.put("completedAt", strVal(safeCompletedAt));
                 maskPaths.put("status");
                 maskPaths.put("completedAt");
             }
 
+            // Build atomic completedHistory document write alongside task update
+            String safeHistoryId = (historyId != null ? historyId : "")
+                .replaceAll("[^a-zA-Z0-9_\\-]", "_");
+            if (safeHistoryId.isEmpty()) {
+                safeHistoryId = WidgetPrefs.makeSafeHistoryId(taskId, System.currentTimeMillis());
+            }
+            if (safeHistoryId.length() > 128) safeHistoryId = safeHistoryId.substring(0, 128);
+
+            String histTitle = readString(fields, "title", "Tugas").trim();
+            if (histTitle.isEmpty()) histTitle = "Tugas";
+            if (histTitle.length() > 300) histTitle = histTitle.substring(0, 300);
+
+            String histCat = readString(fields, "category", "Umum").trim();
+            if (histCat.length() > 80) histCat = histCat.substring(0, 80);
+
+            String histSub = readString(fields, "subcategory", "").trim();
+            if (histSub.length() > 80) histSub = histSub.substring(0, 80);
+
+            String histPrio = readString(fields, "priority", "medium");
+            if (!"low".equals(histPrio) && !"high".equals(histPrio) && !"critical".equals(histPrio)) {
+                histPrio = "medium";
+            }
+
+            String histRec = recurrence.length() > 20 ? recurrence.substring(0, 20) : recurrence;
+
+            JSONArray histTagVals = new JSONArray();
+            JSONObject tagsWrap = fields.optJSONObject("tags");
+            JSONObject tagsArrVal = tagsWrap != null ? tagsWrap.optJSONObject("arrayValue") : null;
+            JSONArray tagsSrc = tagsArrVal != null ? tagsArrVal.optJSONArray("values") : null;
+            if (tagsSrc != null) {
+                for (int i = 0; i < Math.min(20, tagsSrc.length()); i++) {
+                    JSONObject tv = tagsSrc.optJSONObject(i);
+                    if (tv != null && tv.has("stringValue")) {
+                        String tg = tv.optString("stringValue", "").trim();
+                        if (!tg.isEmpty()) histTagVals.put(strVal(tg.length() > 40 ? tg.substring(0, 40) : tg));
+                    }
+                }
+            }
+
+            int subTotal = 0;
+            int subDone = 0;
+            JSONArray histSubVals = new JSONArray();
+            JSONObject subWrapSrc = fields.optJSONObject("subtasks");
+            JSONObject subArrSrc = subWrapSrc != null ? subWrapSrc.optJSONObject("arrayValue") : null;
+            JSONArray subSrc = subArrSrc != null ? subArrSrc.optJSONArray("values") : null;
+            if (subSrc != null) {
+                for (int i = 0; i < Math.min(100, subSrc.length()); i++) {
+                    JSONObject sv = subSrc.optJSONObject(i);
+                    if (sv == null || !sv.has("mapValue")) continue;
+                    subTotal++;
+                    JSONObject mVal = sv.optJSONObject("mapValue");
+                    JSONObject mFields = mVal != null ? mVal.optJSONObject("fields") : null;
+                    if (mFields != null && readBool(mFields, "done", false)) {
+                        subDone++;
+                    }
+                    histSubVals.put(new JSONObject(sv.toString()));
+                }
+            }
+            String subSummary = subDone + "/" + subTotal;
+            if (subSummary.length() > 40) subSummary = subSummary.substring(0, 40);
+
+            Long dueMs = hasDl ? parseLocalDateTimeMs(dueDate, dueTime) : null;
+            Long completedMs = parseUtcIsoMs(safeCompletedAt);
+            boolean wasOnTime = !hasDl || dueMs == null || completedMs == null || completedMs <= dueMs;
+
+            JSONObject histFields = new JSONObject();
+            histFields.put("id", strVal(safeHistoryId));
+            histFields.put("ownerId", strVal(uid));
+            histFields.put("taskId", strVal(taskId));
+            histFields.put("title", strVal(histTitle));
+            histFields.put("category", strVal(histCat));
+            histFields.put("subcategory", strVal(histSub));
+            histFields.put("priority", strVal(histPrio));
+            histFields.put("hasDeadline", boolVal(hasDl));
+            histFields.put("dueDate", dueDate != null ? strVal(dueDate.length() > 20 ? dueDate.substring(0, 20) : dueDate) : nullVal());
+            histFields.put("dueTime", dueTime != null ? strVal(dueTime.length() > 10 ? dueTime.substring(0, 10) : dueTime) : nullVal());
+            histFields.put("tags", arrayVal(histTagVals));
+            histFields.put("recurrence", strVal(histRec));
+            histFields.put("customIntervalValue", intVal(customVal));
+            histFields.put("customIntervalUnit", strVal(customUnit));
+            histFields.put("cycleCount", intVal(curCycle));
+            histFields.put("subtasksSummary", strVal(subSummary));
+            histFields.put("subtasksSnapshot", arrayVal(histSubVals));
+            histFields.put("completedAt", strVal(safeCompletedAt));
+            histFields.put("wasOnTime", boolVal(wasOnTime));
+
             String docPath = "projects/" + projectId + "/databases/" + databaseId
                 + "/documents/users/" + uid + "/tasks/" + taskId;
+            String histDocPath = "projects/" + projectId + "/databases/" + databaseId
+                + "/documents/users/" + uid + "/completedHistory/" + safeHistoryId;
             String endpoint = "https://firestore.googleapis.com/v1/projects/"
                 + URLEncoder.encode(projectId, "UTF-8")
                 + "/databases/"
@@ -1191,17 +1463,28 @@ public final class WidgetCloudSyncHelper {
             JSONObject updateDoc = new JSONObject()
                 .put("name", docPath)
                 .put("fields", updateFields);
-
             JSONArray transforms = new JSONArray()
                 .put(new JSONObject().put("fieldPath", "updatedAt").put("setToServerValue", "REQUEST_TIME"));
-
-            JSONObject write = new JSONObject()
+            JSONObject taskWrite = new JSONObject()
                 .put("update", updateDoc)
                 .put("updateMask", new JSONObject().put("fieldPaths", maskPaths))
                 .put("currentDocument", new JSONObject().put("exists", true))
                 .put("updateTransforms", transforms);
 
-            JSONObject payload = new JSONObject().put("writes", new JSONArray().put(write));
+            JSONObject histDoc = new JSONObject()
+                .put("name", histDocPath)
+                .put("fields", histFields);
+            JSONArray histTransforms = new JSONArray()
+                .put(new JSONObject().put("fieldPath", "createdAt").put("setToServerValue", "REQUEST_TIME"));
+            JSONObject histWrite = new JSONObject()
+                .put("update", histDoc)
+                .put("currentDocument", new JSONObject().put("exists", false))
+                .put("updateTransforms", histTransforms);
+
+            JSONObject payload = new JSONObject().put(
+                "writes",
+                new JSONArray().put(taskWrite).put(histWrite)
+            );
 
             URL url = new URL(endpoint);
             conn = (HttpURLConnection) url.openConnection();
@@ -1215,9 +1498,23 @@ public final class WidgetCloudSyncHelper {
                 os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
             }
             int code = conn.getResponseCode();
-            return new CompletionSyncResult(code >= 200 && code < 300, code, isRegen);
+            boolean ok = code >= 200 && code < 300;
+            if (code == 409) {
+                // Re-check document state: a previous timed-out attempt may have already committed task + history.
+                HttpResult recheck = fetchTaskDoc(projectId, databaseId, uid, taskId, idToken);
+                if (recheck.code == 404) {
+                    return new CompletionSyncResult(true, 404, false, false, "");
+                }
+                if (recheck.code >= 200 && recheck.code < 300 && recheck.body != null) {
+                    JSONObject rFields = new JSONObject(recheck.body).optJSONObject("fields");
+                    if (rFields != null && "completed".equals(readString(rFields, "status", "active"))) {
+                        return new CompletionSyncResult(true, 200, false, false, "");
+                    }
+                }
+            }
+            return new CompletionSyncResult(ok, code, isRegen, ok, ok ? safeHistoryId : "");
         } catch (Exception ignored) {
-            return new CompletionSyncResult(false, 0, false);
+            return new CompletionSyncResult(false, 0, false, false, "");
         } finally {
             if (conn != null) conn.disconnect();
         }

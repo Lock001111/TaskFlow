@@ -7,11 +7,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.RemoteViews;
 import android.widget.Toast;
 import com.taskflowpro.app.R;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class TaskCompactWidgetProvider extends AppWidgetProvider {
     public static final String ACTION_REFRESH_WIDGET = "com.taskflowpro.app.widget.ACTION_COMPACT_REFRESH_WIDGET";
@@ -43,26 +46,44 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
         R.id.widget_compact_meta_3,
     };
 
+    private void runSyncWithGoAsync(Context context, boolean forcePull, boolean showToast) {
+        final PendingResult pendingResult = goAsync();
+        if (pendingResult == null) {
+            WidgetCloudSyncHelper.syncAndPullAsync(context, forcePull, showToast);
+            return;
+        }
+        final AtomicBoolean finished = new AtomicBoolean(false);
+        final Runnable finishOnce = () -> {
+            if (finished.compareAndSet(false, true)) {
+                try {
+                    pendingResult.finish();
+                } catch (Exception ignored) {}
+            }
+        };
+        new Handler(Looper.getMainLooper()).postDelayed(finishOnce, 8500L);
+        WidgetCloudSyncHelper.syncAndPullAsync(context, forcePull, showToast, finishOnce);
+    }
+
     @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
         if (context == null || intent == null) return;
         String action = intent.getAction();
         if (ACTION_REFRESH_WIDGET.equals(action)) {
-            WidgetCloudSyncHelper.syncAndPullAsync(context, true, true);
+            runSyncWithGoAsync(context, true, true);
         } else if (ACTION_COMPACT_COMPLETE.equals(action)) {
             String taskId = intent.getStringExtra(TaskWidgetService.EXTRA_TASK_ID);
             if (taskId != null && !taskId.trim().isEmpty()) {
                 WidgetPrefs.completeTaskLocally(context, taskId);
                 Toast.makeText(context, "Tugas selesai", Toast.LENGTH_SHORT).show();
-                WidgetCloudSyncHelper.syncAndPullAsync(context, false, false);
+                runSyncWithGoAsync(context, false, false);
             }
         }
     }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-        WidgetCloudSyncHelper.syncAndPullAsync(context, false);
+        runSyncWithGoAsync(context, false, false);
         for (int appWidgetId : appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId);
         }
@@ -100,6 +121,16 @@ public class TaskCompactWidgetProvider extends AppWidgetProvider {
         }
         views.setTextViewText(R.id.widget_compact_badge, badge);
         views.setTextColor(R.id.widget_compact_badge, Color.parseColor(isDark ? "#94A3B8" : "#64748B"));
+        String syncStatus = WidgetPrefs.getLastSyncStatus(context);
+        views.setTextViewText(R.id.widget_compact_last_sync, WidgetPrefs.formatLastSyncLabel(context));
+        views.setTextColor(
+            R.id.widget_compact_last_sync,
+            Color.parseColor(
+                WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED.equals(syncStatus)
+                    ? (isDark ? "#FBBF24" : "#B45309")
+                    : (isDark ? "#64748B" : "#94A3B8")
+            )
+        );
 
         views.setInt(
             R.id.widget_compact_btn_refresh,

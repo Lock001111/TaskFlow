@@ -6,6 +6,16 @@ import {
 } from './desktopBridge';
 import { isCapacitorNativeRuntime } from './notifications';
 
+function isSafeHttpsUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || !raw.trim()) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export interface AppUpdateInfo {
   repo: string;
   runtime: 'android' | 'desktop' | 'web';
@@ -62,6 +72,7 @@ interface GithubReleasePayload {
   html_url?: string;
   published_at?: string;
   draft?: boolean;
+  prerelease?: boolean;
   assets?: GithubReleaseAsset[];
 }
 
@@ -302,10 +313,10 @@ export function hasNativeApkInstaller(): boolean {
 }
 
 export function startNativeApkDownloadAndInstall(downloadUrl: string, version: string): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || !isSafeHttpsUrl(downloadUrl)) return false;
   const w = window as UpdaterBridgeWindow;
   if (typeof w.AndroidBridge?.downloadAndInstallApk !== 'function') return false;
-  w.AndroidBridge.downloadAndInstallApk(downloadUrl, version);
+  w.AndroidBridge.downloadAndInstallApk(downloadUrl.trim(), version);
   return true;
 }
 
@@ -445,7 +456,7 @@ export async function checkLatestApkRelease(
           throw new Error(`Release belum ditemukan di repository "${repo}" (HTTP ${listResp.status}).`);
         }
         const list = (await listResp.json()) as GithubReleasePayload[];
-        release = Array.isArray(list) ? list.find((r) => !r.draft) || null : null;
+        release = Array.isArray(list) ? list.find((r) => !r.draft && !r.prerelease) || null : null;
       } else {
         throw new Error(`Gagal mengecek GitHub Release (HTTP ${latestResp.status}).`);
       }
@@ -466,7 +477,7 @@ export async function checkLatestApkRelease(
       (a) =>
         typeof a.name === 'string' &&
         a.name.toLowerCase().endsWith('-signed.apk') &&
-        typeof a.browser_download_url === 'string'
+        isSafeHttpsUrl(a.browser_download_url)
     );
     const anyApk =
       signedApk ||
@@ -474,14 +485,14 @@ export async function checkLatestApkRelease(
         (a) =>
           typeof a.name === 'string' &&
           a.name.toLowerCase().endsWith('.apk') &&
-          typeof a.browser_download_url === 'string'
+          isSafeHttpsUrl(a.browser_download_url)
       );
 
     const desktopExe = assets.find(
       (a) =>
         typeof a.name === 'string' &&
         a.name.toLowerCase().endsWith('.exe') &&
-        typeof a.browser_download_url === 'string'
+        isSafeHttpsUrl(a.browser_download_url)
     );
     const desktopInstaller =
       desktopExe ||
@@ -489,15 +500,14 @@ export async function checkLatestApkRelease(
         (a) =>
           typeof a.name === 'string' &&
           a.name.toLowerCase().endsWith('.msi') &&
-          typeof a.browser_download_url === 'string'
+          isSafeHttpsUrl(a.browser_download_url)
       );
 
     const hasNewerVersion = compareSemver(latestVersion, currentVersion) > 0;
     const hasUpdate = hasNewerVersion || webServerUpdateAvailable;
-    const releaseUrl =
-      typeof release.html_url === 'string' && release.html_url
-        ? release.html_url
-        : `https://github.com/${repo}/releases/latest`;
+    const releaseUrl = isSafeHttpsUrl(release.html_url)
+      ? release.html_url.trim()
+      : `https://github.com/${repo}/releases/latest`;
 
     return {
       repo,
@@ -509,10 +519,13 @@ export async function checkLatestApkRelease(
       releaseNotes: (release.body || '').trim(),
       publishedAt: release.published_at || null,
       releaseUrl,
-      apkDownloadUrl: anyApk?.browser_download_url || null,
+      apkDownloadUrl: anyApk && isSafeHttpsUrl(anyApk.browser_download_url) ? anyApk.browser_download_url.trim() : null,
       apkFileName: anyApk?.name || null,
       apkSizeBytes: typeof anyApk?.size === 'number' ? anyApk.size : null,
-      desktopDownloadUrl: desktopInstaller?.browser_download_url || null,
+      desktopDownloadUrl:
+        desktopInstaller && isSafeHttpsUrl(desktopInstaller.browser_download_url)
+          ? desktopInstaller.browser_download_url.trim()
+          : null,
       desktopFileName: desktopInstaller?.name || null,
       desktopSizeBytes: typeof desktopInstaller?.size === 'number' ? desktopInstaller.size : null,
       webServerVersion,

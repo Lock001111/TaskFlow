@@ -23,6 +23,7 @@ public class WidgetSnapshotData {
     public final String quickAddDefaultTimeMode;
     public final String quickAddDefaultTimeFixed;
     public final int quickAddDefaultTimeOffsetMinutes;
+    public final List<String> defaultNotifyOffsets;
     public final List<WidgetTaskRow> topTasks;
     public final List<WidgetTaskRow> activeTasks;
 
@@ -163,6 +164,46 @@ public class WidgetSnapshotData {
         List<WidgetTaskRow> topTasks,
         List<WidgetTaskRow> activeTasks
     ) {
+        this(
+            todayStr,
+            todayActiveCount,
+            overdueCount,
+            overdueDeadlineCount,
+            overdueReminderCount,
+            inboxPendingCount,
+            activeCount,
+            categories,
+            categoryColors,
+            categorySubcategories,
+            knownTags,
+            quickAddDefaultTimeMode,
+            quickAddDefaultTimeFixed,
+            quickAddDefaultTimeOffsetMinutes,
+            new ArrayList<String>(),
+            topTasks,
+            activeTasks
+        );
+    }
+
+    public WidgetSnapshotData(
+        String todayStr,
+        int todayActiveCount,
+        int overdueCount,
+        int overdueDeadlineCount,
+        int overdueReminderCount,
+        int inboxPendingCount,
+        int activeCount,
+        List<String> categories,
+        Map<String, String> categoryColors,
+        Map<String, List<String>> categorySubcategories,
+        List<String> knownTags,
+        String quickAddDefaultTimeMode,
+        String quickAddDefaultTimeFixed,
+        int quickAddDefaultTimeOffsetMinutes,
+        List<String> defaultNotifyOffsets,
+        List<WidgetTaskRow> topTasks,
+        List<WidgetTaskRow> activeTasks
+    ) {
         this.todayStr = todayStr != null ? todayStr : "";
         this.todayActiveCount = todayActiveCount;
         this.overdueCount = overdueCount;
@@ -183,6 +224,7 @@ public class WidgetSnapshotData {
         this.quickAddDefaultTimeOffsetMinutes = quickAddDefaultTimeOffsetMinutes > 0
             ? Math.min(1440, quickAddDefaultTimeOffsetMinutes)
             : 60;
+        this.defaultNotifyOffsets = defaultNotifyOffsets != null ? defaultNotifyOffsets : new ArrayList<>();
         this.topTasks = topTasks;
         this.activeTasks = activeTasks;
     }
@@ -351,6 +393,17 @@ public class WidgetSnapshotData {
             int defTimeOffset = obj.optInt("quickAddDefaultTimeOffsetMinutes", 60);
             if (defTimeOffset < 1 || defTimeOffset > 1440) defTimeOffset = 60;
 
+            List<String> defNotifyOffsets = new ArrayList<>();
+            JSONArray defNotifyArr = obj.optJSONArray("defaultNotifyOffsets");
+            if (defNotifyArr != null) {
+                for (int i = 0; i < Math.min(20, defNotifyArr.length()); i++) {
+                    String off = defNotifyArr.optString(i, "").trim();
+                    if (!off.isEmpty() && !defNotifyOffsets.contains(off)) {
+                        defNotifyOffsets.add(off);
+                    }
+                }
+            }
+
             List<WidgetTaskRow> top = parseRows(obj.optJSONArray("topTasks"), catColors);
             List<WidgetTaskRow> active = parseRows(obj.optJSONArray("activeTasks"), catColors);
             if (active.isEmpty() && !top.isEmpty()) {
@@ -372,6 +425,7 @@ public class WidgetSnapshotData {
                 defTimeMode,
                 defTimeFixed,
                 defTimeOffset,
+                defNotifyOffsets,
                 top,
                 active
             );

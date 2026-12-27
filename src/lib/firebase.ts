@@ -292,7 +292,10 @@ export async function googleSignIn(): Promise<{ user: User; accessToken: string 
   }
 }
 
-export async function connectGoogleCalendar(): Promise<{ user: User; accessToken: string }> {
+export async function connectGoogleCalendar(): Promise<{
+  user: Pick<User, 'email' | 'displayName'>;
+  accessToken: string;
+}> {
   if (Capacitor.isNativePlatform()) {
     try {
       await SocialLogin.initialize({
@@ -316,11 +319,11 @@ export async function connectGoogleCalendar(): Promise<{ user: User; accessToken
       const accessToken = response.result.accessToken.token;
       cachedAccessToken = accessToken;
 
-      const fallbackUser = {
+      const calendarProfile: Pick<User, 'email' | 'displayName'> = {
         email: response.result.profile?.email || auth.currentUser?.email || null,
         displayName: response.result.profile?.name || auth.currentUser?.displayName || null,
-      } as unknown as User;
-      return { user: fallbackUser, accessToken };
+      };
+      return { user: calendarProfile, accessToken };
     } catch (error) {
       throw formatNativeGoogleAuthError(error);
     }

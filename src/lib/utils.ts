@@ -367,7 +367,7 @@ export function computeNextDueDate(
   const [y, m, d] = currentDateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
   if (Number.isNaN(dt.getTime())) return null;
-  const n = Math.max(1, Math.min(3650, Number(customVal) || 1));
+  const n = Math.max(1, Math.min(3650, Math.round(Number(customVal) || 1)));
   const addMonths = (mAdd: number) => {
     dt.setDate(1);
     dt.setMonth(dt.getMonth() + mAdd);
@@ -680,17 +680,31 @@ export function resolveQuickAddDefaultDateTime(
   };
 }
 
+let sharedAudioCtx: AudioContext | null = null;
+
+function getSharedAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AC =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AC) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new AC();
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    void sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
 export function playChime(
   soundEnabled: boolean,
   kind: 'deadline' | 'reminder' = 'deadline'
 ): void {
   if (!soundEnabled || typeof window === 'undefined') return;
   try {
-    const AC =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    const ctx = new AC();
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
     const now = ctx.currentTime;
 
     const scheduleNote = (

@@ -449,10 +449,22 @@ export function usePersistentSnoozes({
   useEffect(() => {
     if (!hydrated || !isCapacitorNativeRuntime()) return;
     const timer = window.setTimeout(() => {
-      void syncNativeActiveSnoozes(activeSnoozes, pushEnabled);
+      void syncNativeActiveSnoozes(
+        activeSnoozes,
+        pushEnabled,
+        deadlineSnoozeMinutes,
+        reminderSnoozeMinutes
+      );
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [hydrated, activeSnoozes, pushEnabled, pushPermission]);
+  }, [
+    hydrated,
+    activeSnoozes,
+    pushEnabled,
+    pushPermission,
+    deadlineSnoozeMinutes,
+    reminderSnoozeMinutes,
+  ]);
 
   return {
     activeSnoozes,

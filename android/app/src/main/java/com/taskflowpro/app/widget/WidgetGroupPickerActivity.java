@@ -90,6 +90,10 @@ public class WidgetGroupPickerActivity extends AppCompatActivity {
 
         listView.setAdapter(adapter);
         listView.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= options.size()) {
+                finish();
+                return;
+            }
             WidgetPrefs.GroupOption selected = options.get(position);
             WidgetPrefs.setGroupSelection(this, appWidgetId, selected.key);
             AppWidgetManager manager = AppWidgetManager.getInstance(this);
