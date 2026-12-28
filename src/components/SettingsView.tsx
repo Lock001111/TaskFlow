@@ -73,7 +73,6 @@ const FLOATING_ACTION_ICONS: Record<FloatingBarActionId, React.ComponentType<{ c
 };
 import {
   ALL_FLOATING_BAR_ACTIONS,
-  APP_VERSION,
   DEFAULT_FLOATING_BAR_ACTIONS,
   MAX_CATEGORIES,
   MAX_CATEGORY_LEN,
@@ -104,6 +103,7 @@ import {
   getDefaultConfiguredGithubRepo,
   getEffectiveInstalledVersion,
   normalizeGithubRepo,
+  subscribeInstalledVersionChange,
   type AppUpdateInfo,
 } from '../lib/appUpdater';
 import { isTauriDesktopRuntime, restartDesktopAsAdmin } from '../lib/desktopBridge';
@@ -289,6 +289,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenApkUpdateModal,
   onOpenChangelogModal,
 }) => {
+  const [resolvedInstalledVersion, setResolvedInstalledVersion] = useState<string>(() =>
+    getEffectiveInstalledVersion()
+  );
+
+  useEffect(() => {
+    setResolvedInstalledVersion(getEffectiveInstalledVersion());
+    return subscribeInstalledVersionChange(setResolvedInstalledVersion);
+  }, []);
+
   const [newCatName, setNewCatName] = useState('');
   const [newCatColor, setNewCatColor] = useState('#4f46e5');
   const [subInputs, setSubInputs] = useState<Record<string, string>>({});
@@ -943,7 +952,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {(() => {
               const isNativeAndroid = isCapacitorNativeRuntime();
               const isDesktopApp = !isNativeAndroid && isTauriDesktopRuntime();
-              const installedVer = getEffectiveInstalledVersion();
+              const installedVer = resolvedInstalledVersion;
               const defaultRepo = getDefaultConfiguredGithubRepo();
               const configuredRepo = normalizeGithubRepo(settings.githubUpdateRepo) || defaultRepo;
               const autoCheckEnabled = settings.autoCheckApkUpdate !== false;

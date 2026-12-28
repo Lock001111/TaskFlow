@@ -39,8 +39,10 @@ interface TauriWindow extends Window {
 
 const MINIMIZE_TO_TRAY_STORAGE_KEY = 'TaskFlowPro_DesktopMinimizeToTray_v1';
 const DESKTOP_VERSION_CACHE_KEY = 'TaskFlowPro_DesktopVersion_v1';
+export const DESKTOP_VERSION_UPDATED_EVENT = 'taskflow:desktop-version-updated';
 
 let cachedDesktopVersion: string | null = null;
+let desktopInfoPromise: Promise<DesktopInfo | null> | null = null;
 
 function getTauriInvoke(): TauriCoreLike['invoke'] | null {
   if (typeof window === 'undefined') return null;
@@ -107,20 +109,42 @@ export function saveStoredMinimizeToTrayPreference(enabled: boolean): void {
 export async function getDesktopInfo(): Promise<DesktopInfo | null> {
   const invoke = getTauriInvoke();
   if (!invoke) return null;
-  try {
-    const info = await invoke<DesktopInfo>('get_desktop_info');
-    if (info?.version) {
-      cachedDesktopVersion = info.version.trim();
-      try {
-        window.localStorage.setItem(DESKTOP_VERSION_CACHE_KEY, cachedDesktopVersion);
-      } catch {
-        // Ignore storage write failure
+  if (desktopInfoPromise) return desktopInfoPromise;
+  desktopInfoPromise = (async () => {
+    try {
+      const info = await invoke<DesktopInfo>('get_desktop_info');
+      if (info?.version) {
+        const nextVer = info.version.trim();
+        cachedDesktopVersion = nextVer;
+        try {
+          window.localStorage.setItem(DESKTOP_VERSION_CACHE_KEY, nextVer);
+        } catch {
+          // Ignore storage write failure
+        }
+        try {
+          window.dispatchEvent(
+            new CustomEvent<string>(DESKTOP_VERSION_UPDATED_EVENT, { detail: nextVer })
+          );
+        } catch {
+          // Ignore CustomEvent failure
+        }
       }
+      return info;
+    } catch {
+      return null;
+    } finally {
+      desktopInfoPromise = null;
     }
-    return info;
-  } catch {
-    return null;
-  }
+  })();
+  return desktopInfoPromise;
+}
+
+export async function ensureDesktopVersionResolved(): Promise<string | null> {
+  if (!isTauriDesktopRuntime()) return null;
+  const cached = getCachedDesktopVersion();
+  if (cached) return cached;
+  const info = await getDesktopInfo();
+  return info?.version?.trim() || cachedDesktopVersion;
 }
 
 export async function getDesktopAutostart(): Promise<boolean> {
@@ -554,6 +578,28 @@ export async function subscribeDesktopUpdatePopupData(
       } catch {
         // Ignore malformed popup payload
       }
+    });
+    return () => {
+      try {
+        unlisten();
+      } catch {
+        // Ignore unlisten error
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export async function subscribeDesktopUpdatePopupRefresh(
+  onRefresh: () => void
+): Promise<() => void> {
+  if (!isTauriDesktopRuntime()) return () => {};
+  const listen = getTauriListen();
+  if (!listen) return () => {};
+  try {
+    const unlisten = await listen<unknown>('taskflow://update-popup-refresh', () => {
+      onRefresh();
     });
     return () => {
       try {

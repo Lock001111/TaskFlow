@@ -20,6 +20,7 @@ import {
   hasNativeApkInstaller,
   installPendingNativeApk,
   startNativeApkDownloadAndInstall,
+  subscribeInstalledVersionChange,
   type AppUpdateInfo,
   type NativeApkUpdateStatus,
 } from '../lib/appUpdater';
@@ -69,6 +70,14 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   );
   const [desktopStatus, setDesktopStatus] = useState<DesktopUpdateStatus | null>(null);
   const [applyingWebUpdate, setApplyingWebUpdate] = useState(false);
+  const [effectiveInstalledVersion, setEffectiveInstalledVersion] = useState<string>(() =>
+    getEffectiveInstalledVersion()
+  );
+
+  useEffect(() => {
+    setEffectiveInstalledVersion(getEffectiveInstalledVersion());
+    return subscribeInstalledVersionChange(setEffectiveInstalledVersion);
+  }, []);
 
   const isNativeAndroid = isCapacitorNativeRuntime();
   const isDesktopApp = !isNativeAndroid && isTauriDesktopRuntime();
@@ -112,7 +121,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
 
   if (!open) return null;
 
-  const installedVersion = updateInfo?.currentVersion || getEffectiveInstalledVersion();
+  const installedVersion = updateInfo?.currentVersion || effectiveInstalledVersion;
   const targetVersion = updateInfo?.latestVersion || installedVersion;
   const hasNewerGithubVersion = Boolean(
     updateInfo && compareSemver(updateInfo.latestVersion, installedVersion) > 0
@@ -250,6 +259,17 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
                   ? 'Memeriksa installer Windows terbaru dari GitHub Release...'
                   : 'Memeriksa versi Web App & rilis terbaru di GitHub...'}
               </span>
+            </div>
+          )}
+
+          {!checking && !updateInfo && !webBuildReady && !errorMsg && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 text-center space-y-1.5">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Siap memeriksa pembaruan aplikasi (v{installedVersion})
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Klik tombol <strong>Cek Ulang</strong> di bawah untuk memuat informasi rilis terbaru.
+              </p>
             </div>
           )}
 

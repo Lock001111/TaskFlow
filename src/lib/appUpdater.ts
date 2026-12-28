@@ -1,6 +1,8 @@
 import { APP_VERSION } from '../types/taskflow';
 import {
   checkDesktopGithubRelease,
+  DESKTOP_VERSION_UPDATED_EVENT,
+  ensureDesktopVersionResolved,
   getCachedDesktopVersion,
   isTauriDesktopRuntime,
 } from './desktopBridge';
@@ -279,6 +281,19 @@ export function getEffectiveInstalledVersion(): string {
   return stripVersionPrefix(APP_VERSION) || '1.0.0';
 }
 
+export function subscribeInstalledVersionChange(
+  onChange: (version: string) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => {
+    onChange(getEffectiveInstalledVersion());
+  };
+  window.addEventListener(DESKTOP_VERSION_UPDATED_EVENT, handler);
+  return () => {
+    window.removeEventListener(DESKTOP_VERSION_UPDATED_EVENT, handler);
+  };
+}
+
 export async function fetchLiveWebServerVersion(): Promise<{
   version: string;
   builtAt?: string;
@@ -370,6 +385,9 @@ export async function checkLatestApkRelease(
     : isDesktopApp
     ? 'desktop'
     : 'web';
+  if (isDesktopApp) {
+    await ensureDesktopVersionResolved();
+  }
   const currentVersion = getEffectiveInstalledVersion();
   const throwIfNoRepo = options?.throwIfNoRepo !== false;
 

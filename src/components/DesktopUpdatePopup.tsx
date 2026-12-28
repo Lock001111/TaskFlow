@@ -7,17 +7,19 @@ import {
   type AppUpdateInfo,
 } from '../lib/appUpdater';
 import {
+  getDesktopInfo,
   getDesktopUpdatePopupPayload,
   hideDesktopUpdatePopup,
   notifyDesktopUpdateDismissed,
   setDesktopUpdatePopupPayload,
   subscribeDesktopUpdatePopupData,
+  subscribeDesktopUpdatePopupRefresh,
   type DesktopUpdatePopupPayload,
 } from '../lib/desktopBridge';
 
 export const DesktopUpdatePopup: React.FC = () => {
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [checking, setChecking] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [dismissedWebVersion, setDismissedWebVersion] = useState<string>(() =>
     getDismissedWebUpdateVersion()
@@ -45,32 +47,6 @@ export const DesktopUpdatePopup: React.FC = () => {
     },
     [applyTheme]
   );
-
-  useEffect(() => {
-    try {
-      applyTheme(window.localStorage.getItem('TaskFlowPro_Theme_v5'));
-    } catch {
-      // Ignore storage error
-    }
-
-    let active = true;
-    let unsub: (() => void) | null = null;
-
-    void getDesktopUpdatePopupPayload().then((payload) => {
-      if (active) applyPayload(payload);
-    });
-
-    void subscribeDesktopUpdatePopupData((payload) => {
-      if (active) applyPayload(payload);
-    }).then((cleanup) => {
-      unsub = cleanup;
-    });
-
-    return () => {
-      active = false;
-      if (unsub) unsub();
-    };
-  }, [applyPayload, applyTheme]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -116,6 +92,47 @@ export const DesktopUpdatePopup: React.FC = () => {
       setChecking(false);
     }
   }, [dismissedWebVersion, githubUpdateRepo, updateInfo]);
+
+  useEffect(() => {
+    try {
+      applyTheme(window.localStorage.getItem('TaskFlowPro_Theme_v5'));
+    } catch {
+      // Ignore storage error
+    }
+
+    let active = true;
+    let unsubData: (() => void) | null = null;
+    let unsubRefresh: (() => void) | null = null;
+
+    void getDesktopInfo();
+
+    void getDesktopUpdatePopupPayload().then((payload) => {
+      if (!active) return;
+      if (payload) {
+        applyPayload(payload);
+      } else {
+        void handleRecheck();
+      }
+    });
+
+    void subscribeDesktopUpdatePopupData((payload) => {
+      if (active) applyPayload(payload);
+    }).then((cleanup) => {
+      unsubData = cleanup;
+    });
+
+    void subscribeDesktopUpdatePopupRefresh(() => {
+      if (active) void handleRecheck();
+    }).then((cleanup) => {
+      unsubRefresh = cleanup;
+    });
+
+    return () => {
+      active = false;
+      if (unsubData) unsubData();
+      if (unsubRefresh) unsubRefresh();
+    };
+  }, [applyPayload, applyTheme, handleRecheck]);
 
   const handleDismiss = useCallback((version: string) => {
     dismissWebUpdateVersion(version);

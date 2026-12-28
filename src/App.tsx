@@ -55,7 +55,6 @@ import {
   Zap,
 } from 'lucide-react';
 import {
-  APP_VERSION,
   DEFAULT_FLOATING_BAR_ACTIONS,
   MAX_CATEGORIES,
   MAX_CATEGORY_LEN,
@@ -175,6 +174,7 @@ import {
   type NativePendingWidgetCompletion,
 } from './lib/nativeBridge';
 import {
+  getCachedDesktopVersion,
   getDesktopInfo,
   getStoredMinimizeToTrayPreference,
   isTauriDesktopRuntime,
@@ -229,6 +229,7 @@ import {
   compareSemver,
   dismissWebUpdateVersion,
   getEffectiveInstalledVersion,
+  subscribeInstalledVersionChange,
 } from './lib/appUpdater';
 import { useAppUpdater } from './hooks/useAppUpdater';
 import { useEdgeDrawerSwipe } from './hooks/useEdgeDrawerSwipe';
@@ -416,6 +417,9 @@ export default function App() {
   const [changelogModalOpen, setChangelogModalOpen] = useState(false);
   const [versionInstallHistory, setVersionInstallHistory] = useState<VersionInstallRecord[]>(() =>
     loadVersionInstallHistory()
+  );
+  const [installedAppVersion, setInstalledAppVersion] = useState<string>(() =>
+    getEffectiveInstalledVersion()
   );
   const [filterNeedsDetails, setFilterNeedsDetails] = useState(false);
   const [notifModalOpen, setNotifModalOpen] = useState(false);
@@ -799,13 +803,17 @@ export default function App() {
       setDeletedIds(payload.deletedIds);
       setSentNotifications(payload.sentNotifications);
       const installedVerOnLoad = getEffectiveInstalledVersion();
+      setInstalledAppVersion(installedVerOnLoad);
       const isNativeOnLoad = isCapacitorNativeRuntime();
+      const isDesktopOnLoad = !isNativeOnLoad && isTauriDesktopRuntime();
       const bootPlatform = isNativeOnLoad
         ? 'android'
-        : isTauriDesktopRuntime()
+        : isDesktopOnLoad
         ? 'windows'
         : 'web';
-      setVersionInstallHistory(recordInstalledVersionHistory(installedVerOnLoad, bootPlatform));
+      if (!isDesktopOnLoad || getCachedDesktopVersion()) {
+        setVersionInstallHistory(recordInstalledVersionHistory(installedVerOnLoad, bootPlatform));
+      }
       setInAppNotifications(
         (payload.inAppNotifications || []).filter((n) => {
           if (n.kind !== 'app_update' && n.taskId !== 'app_update') return true;
@@ -4525,8 +4533,25 @@ export default function App() {
     let unsubDesktopQuickAdd: (() => void) | null = null;
     let unsubDesktopNotifAction: (() => void) | null = null;
     let unsubDesktopWindowShown: (() => void) | null = null;
+    let unsubDesktopVersion: (() => void) | null = null;
     if (isTauriDesktopRuntime()) {
-      void getDesktopInfo();
+      unsubDesktopVersion = subscribeInstalledVersionChange((resolvedVer) => {
+        setInstalledAppVersion(resolvedVer);
+      });
+      void getDesktopInfo().then((info) => {
+        if (!info?.version) return;
+        const resolvedVer = getEffectiveInstalledVersion();
+        setInstalledAppVersion(resolvedVer);
+        setVersionInstallHistory(recordInstalledVersionHistory(resolvedVer, 'windows'));
+        setInAppNotifications((prev) =>
+          prev.filter((n) => {
+            if (n.kind !== 'app_update' && n.taskId !== 'app_update') return true;
+            const verMatch = /^app_update_(.+)$/.exec(n.id);
+            if (verMatch && compareSemver(verMatch[1], resolvedVer) <= 0) return false;
+            return true;
+          })
+        );
+      });
       void setDesktopMinimizeToTray(getStoredMinimizeToTrayPreference());
       void subscribeDesktopWindowShown(() => {
         syncClockAndDateRef.current();
@@ -4622,6 +4647,7 @@ export default function App() {
       if (unsubDesktopTray) unsubDesktopTray();
       if (unsubDesktopQuickAdd) unsubDesktopQuickAdd();
       if (unsubDesktopNotifAction) unsubDesktopNotifAction();
+      if (unsubDesktopVersion) unsubDesktopVersion();
     };
   }, [closeTopmostOverlay, popTopInlineCancel]);
 
@@ -6287,7 +6313,7 @@ export default function App() {
                 TaskFlow Pro
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums leading-tight truncate">
-                Smart Reminder &amp; Sync · v{APP_VERSION}
+                Smart Reminder &amp; Sync · v{installedAppVersion}
               </div>
             </div>
           </button>
@@ -6682,14 +6708,18 @@ export default function App() {
                       ? `Update APK v${availableApkUpdate?.latestVersion} tersedia`
                       : isTauriDesktopRuntime()
                       ? `Update Desktop v${availableApkUpdate?.latestVersion} tersedia`
-                      : `Update Web v${availableApkUpdate?.latestVersion || APP_VERSION} tersedia — klik untuk memilih perbarui atau abaikan`
+                      : availableApkUpdate?.latestVersion
+                      ? `Update Web v${availableApkUpdate.latestVersion} tersedia — klik untuk memilih perbarui atau abaikan`
+                      : 'Update Web tersedia — klik untuk memilih perbarui atau abaikan'
                   }
                   aria-label={
                     isCapacitorNativeRuntime()
                       ? `Update APK v${availableApkUpdate?.latestVersion} tersedia`
                       : isTauriDesktopRuntime()
                       ? `Update Desktop v${availableApkUpdate?.latestVersion} tersedia`
-                      : `Update Web v${availableApkUpdate?.latestVersion || APP_VERSION} tersedia`
+                      : availableApkUpdate?.latestVersion
+                      ? `Update Web v${availableApkUpdate.latestVersion} tersedia`
+                      : 'Update Web tersedia'
                   }
                   className="relative inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-xs font-bold cursor-pointer min-h-[40px]"
                 >

@@ -51,6 +51,8 @@ export function useAppUpdater({
     getDismissedWebUpdateVersion()
   );
   const autoUpdateCheckedRef = useRef(false);
+  const availableApkUpdateRef = useRef<AppUpdateInfo | null>(null);
+  availableApkUpdateRef.current = availableApkUpdate;
 
   const handleCheckApkUpdate = useCallback(
     async (isManual = false, options?: { fromTray?: boolean }) => {
@@ -64,6 +66,16 @@ export function useAppUpdater({
           : 'light';
       setApkUpdateChecking(true);
       setApkUpdateError(null);
+      if (isManual && fromTray && isDesktopApp) {
+        void showDesktopUpdatePopup({
+          updateInfo: availableApkUpdateRef.current,
+          checking: true,
+          errorMsg: null,
+          dismissedWebVersion,
+          githubUpdateRepo,
+          theme: currentTheme,
+        });
+      }
       try {
         const res = await checkLatestApkRelease(githubUpdateRepo, {
           throwIfNoRepo: isManual,
@@ -178,6 +190,14 @@ export function useAppUpdater({
           }
         } else if (isManual) {
           if (fromTray && isDesktopApp) {
+            void showDesktopUpdatePopup({
+              updateInfo: res,
+              checking: false,
+              errorMsg: null,
+              dismissedWebVersion,
+              githubUpdateRepo,
+              theme: currentTheme,
+            });
             void sendDesktopNotification(
               'Aplikasi Sudah Terbaru',
               `Anda sudah memakai versi terbaru v${res.currentVersion}.`,
@@ -193,7 +213,7 @@ export function useAppUpdater({
         if (isManual) {
           if (fromTray && isDesktopApp) {
             void showDesktopUpdatePopup({
-              updateInfo: null,
+              updateInfo: availableApkUpdateRef.current,
               checking: false,
               errorMsg: msg,
               dismissedWebVersion,

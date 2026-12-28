@@ -306,41 +306,50 @@ fn fetch_github_json(url: &str) -> Result<(u16, String), String> {
 }
 
 #[tauri::command]
-fn check_github_release(repo: String) -> Result<String, String> {
-    let clean_repo = repo.trim().trim_end_matches(".git").to_string();
-    if !is_valid_github_repo_slug(&clean_repo) {
-        return Err("Format repository GitHub tidak valid (gunakan owner/repo).".to_string());
-    }
-
-    let latest_url = format!("https://api.github.com/repos/{clean_repo}/releases/latest");
-    match fetch_github_json(&latest_url)? {
-        (200..=299, body) => Ok(body),
-        (404, _) => {
-            let list_url = format!("https://api.github.com/repos/{clean_repo}/releases?per_page=5");
-            match fetch_github_json(&list_url)? {
-                (200..=299, body) => {
-                    let releases: Vec<serde_json::Value> = serde_json::from_str(&body)
-                        .map_err(|e| format!("Format JSON rilis GitHub tidak valid: {e}"))?;
-                    let first_published = releases
-                        .into_iter()
-                        .find(|item| !item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false))
-                        .ok_or_else(|| {
-                            format!("Belum ada release yang dipublikasikan di \"{clean_repo}\".")
-                        })?;
-                    serde_json::to_string(&first_published)
-                        .map_err(|e| format!("Gagal memproses data rilis: {e}"))
-                }
-                (code, _) => Err(format!(
-                    "Release belum ditemukan di repository \"{clean_repo}\" (HTTP {code})."
-                )),
-            }
+async fn check_github_release(repo: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let clean_repo = repo.trim().trim_end_matches(".git").to_string();
+        if !is_valid_github_repo_slug(&clean_repo) {
+            return Err("Format repository GitHub tidak valid (gunakan owner/repo).".to_string());
         }
-        (403, _) | (429, _) => Err(
-            "Batas permintaan API GitHub tercapai sementara. Coba lagi beberapa menit lagi."
-                .to_string(),
-        ),
-        (code, _) => Err(format!("Gagal mengecek GitHub Release (HTTP {code}).")),
-    }
+
+        let latest_url = format!("https://api.github.com/repos/{clean_repo}/releases/latest");
+        match fetch_github_json(&latest_url)? {
+            (200..=299, body) => Ok(body),
+            (404, _) => {
+                let list_url =
+                    format!("https://api.github.com/repos/{clean_repo}/releases?per_page=5");
+                match fetch_github_json(&list_url)? {
+                    (200..=299, body) => {
+                        let releases: Vec<serde_json::Value> = serde_json::from_str(&body)
+                            .map_err(|e| format!("Format JSON rilis GitHub tidak valid: {e}"))?;
+                        let first_published = releases
+                            .into_iter()
+                            .find(|item| {
+                                !item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false)
+                            })
+                            .ok_or_else(|| {
+                                format!(
+                                    "Belum ada release yang dipublikasikan di \"{clean_repo}\"."
+                                )
+                            })?;
+                        serde_json::to_string(&first_published)
+                            .map_err(|e| format!("Gagal memproses data rilis: {e}"))
+                    }
+                    (code, _) => Err(format!(
+                        "Release belum ditemukan di repository \"{clean_repo}\" (HTTP {code})."
+                    )),
+                }
+            }
+            (403, _) | (429, _) => Err(
+                "Batas permintaan API GitHub tercapai sementara. Coba lagi beberapa menit lagi."
+                    .to_string(),
+            ),
+            (code, _) => Err(format!("Gagal mengecek GitHub Release (HTTP {code}).")),
+        }
+    })
+    .await
+    .map_err(|e| format!("Gagal memproses pengecekan rilis GitHub: {e}"))?
 }
 
 fn sanitize_version_for_filename(raw: &str) -> String {
@@ -415,31 +424,54 @@ fn show_quick_add_window(app: &AppHandle) {
         return;
     }
 
-    let mut builder = WebviewWindowBuilder::new(
-        app,
-        "quick-add",
-        WebviewUrl::App("index.html?window=quick-add".into()),
-    )
-    .title("Catat Tugas Baru — TaskFlow Pro")
-    .inner_size(520.0, 540.0)
-    .resizable(false)
-    .maximizable(false)
-    .minimizable(false)
-    .always_on_top(true)
-    .center()
-    .skip_taskbar(true)
-    .visible(true);
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(window) = app_handle.get_webview_window("quick-add") {
+            let _ = window.center();
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            let _ = window.emit("taskflow://quick-add-reset", ());
+            return;
+        }
 
-    if let Some(icon) = app.default_window_icon().cloned() {
-        builder = match builder.icon(icon) {
-            Ok(with_icon) => with_icon,
-            Err(_) => return,
-        };
-    }
+        let mut builder = WebviewWindowBuilder::new(
+            &app_handle,
+            "quick-add",
+            WebviewUrl::App("index.html?window=quick-add".into()),
+        )
+        .title("Catat Tugas Baru — TaskFlow Pro")
+        .inner_size(520.0, 540.0)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .always_on_top(true)
+        .center()
+        .skip_taskbar(true)
+        .visible(true);
 
-    if let Ok(window) = builder.build() {
-        let _ = window.set_focus();
-    }
+        if let Some(icon) = app_handle.default_window_icon().cloned() {
+            builder = match builder.icon(icon) {
+                Ok(with_icon) => with_icon,
+                Err(_) => return,
+            };
+        }
+
+        match builder.build() {
+            Ok(window) => {
+                let _ = window.set_focus();
+            }
+            Err(_) => {
+                if let Some(window) = app_handle.get_webview_window("quick-add") {
+                    let _ = window.center();
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                    let _ = window.emit("taskflow://quick-add-reset", ());
+                }
+            }
+        }
+    });
 }
 
 fn open_or_focus_update_popup(app: &AppHandle, payload_json: Option<String>) {
@@ -484,8 +516,21 @@ fn open_or_focus_update_popup(app: &AppHandle, payload_json: Option<String>) {
         };
     }
 
-    if let Ok(window) = builder.build() {
-        let _ = window.set_focus();
+    match builder.build() {
+        Ok(window) => {
+            let _ = window.set_focus();
+        }
+        Err(_) => {
+            if let Some(window) = app.get_webview_window("update-popup") {
+                let _ = window.center();
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+                if let Some(payload) = payload_json {
+                    let _ = window.emit("taskflow://update-popup-data", payload);
+                }
+            }
+        }
     }
 }
 
@@ -549,7 +594,7 @@ fn submit_quick_add_task(app: AppHandle, payload_json: String) -> Result<(), Str
 }
 
 #[tauri::command]
-fn show_update_popup_window(app: AppHandle, payload_json: Option<String>) {
+async fn show_update_popup_window(app: AppHandle, payload_json: Option<String>) {
     open_or_focus_update_popup(&app, payload_json);
 }
 

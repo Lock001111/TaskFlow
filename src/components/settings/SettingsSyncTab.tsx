@@ -10,7 +10,11 @@ import {
   setDesktopMinimizeToTray,
 } from '../../lib/desktopBridge';
 import { detectAppRuntimeMode, getStoredWidgetSnapshot } from '../../lib/nativeBridge';
-import { getEffectiveInstalledVersion, type AppUpdateInfo } from '../../lib/appUpdater';
+import {
+  getEffectiveInstalledVersion,
+  subscribeInstalledVersionChange,
+  type AppUpdateInfo,
+} from '../../lib/appUpdater';
 import { GoogleSignInButton } from '../GoogleSignInButton';
 import { PWAInstallButton } from '../PWAInstallButton';
 
@@ -47,6 +51,14 @@ export const SettingsSyncTab: React.FC<SettingsSyncTabProps> = ({
     getStoredMinimizeToTrayPreference()
   );
   const [desktopBusy, setDesktopBusy] = useState(false);
+  const [installedVersion, setInstalledVersion] = useState<string>(() =>
+    getEffectiveInstalledVersion()
+  );
+
+  useEffect(() => {
+    setInstalledVersion(getEffectiveInstalledVersion());
+    return subscribeInstalledVersionChange(setInstalledVersion);
+  }, []);
 
   useEffect(() => {
     if (!isDesktopApp) return;
@@ -56,6 +68,7 @@ export const SettingsSyncTab: React.FC<SettingsSyncTabProps> = ({
         if (!active || !info) return;
         setAutostartEnabled(Boolean(info.autostartEnabled));
         setMinimizeToTray(Boolean(info.minimizeToTray));
+        setInstalledVersion(getEffectiveInstalledVersion());
       });
     };
     syncDesktopState();
@@ -269,7 +282,7 @@ export const SettingsSyncTab: React.FC<SettingsSyncTabProps> = ({
             Versi Aplikasi TaskFlow Pro
           </span>
           <span className="px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
-            v{getEffectiveInstalledVersion()}
+            v{installedVersion}
           </span>
           {availableApkUpdate?.hasUpdate && (
             <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10.5px] font-bold tabular-nums">

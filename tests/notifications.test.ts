@@ -251,6 +251,86 @@ describe('notificationLogic (Deduplication & Reschedule Suppression)', () => {
     );
     assert.deepEqual(suppressedRename, {});
   });
+
+  it('never emits H-1 or H-n notifications once today is already Hari-H (for both deadline and reminder)', () => {
+    const deadlineHariH = makeBaseTask({
+      id: 'tsk_dl_hari_h',
+      dueDate: '2026-12-27',
+      dueTime: '18:00',
+      notifyOffsets: ['H-2', 'H-1', '1h', 'on_time'],
+    });
+    const morningOnHariH = new Date('2026-12-27T09:00:00').getTime();
+
+    const dlRes = evaluateTaskNotificationPure({
+      task: deadlineHariH,
+      templates: DEFAULT_NOTIF_TEMPLATES,
+      sentNotifications: {},
+      nowMs: morningOnHariH,
+    });
+    assert.equal(dlRes.emit, null, 'H-1 must NOT fire on Hari-H morning');
+    assert.ok(
+      dlRes.suppressedKeys.includes(
+        buildTriggerKey('tsk_dl_hari_h', 'deadline', '2026-12-27', '18:00', 'H-1')
+      )
+    );
+    assert.ok(
+      dlRes.suppressedKeys.includes(
+        buildTriggerKey('tsk_dl_hari_h', 'deadline', '2026-12-27', '18:00', 'H-2')
+      )
+    );
+
+    // Same task evaluated on the actual H-1 calendar day after trigger time DOES emit H-1
+    const onHMinus1 = new Date('2026-12-26T18:05:00').getTime();
+    const hMinus1Res = evaluateTaskNotificationPure({
+      task: deadlineHariH,
+      templates: DEFAULT_NOTIF_TEMPLATES,
+      sentNotifications: {},
+      nowMs: onHMinus1,
+    });
+    assert.ok(hMinus1Res.emit);
+    assert.equal(
+      hMinus1Res.emit.key,
+      buildTriggerKey('tsk_dl_hari_h', 'deadline', '2026-12-27', '18:00', 'H-1')
+    );
+
+    // Reminder task on Hari-H morning also suppresses H-1 instead of firing H-1
+    const reminderHariH = makeBaseTask({
+      id: 'tsk_rem_hari_h',
+      hasDeadline: false,
+      dueDate: null,
+      dueTime: null,
+      hasReminder: true,
+      reminderDate: '2026-12-27',
+      reminderTime: '20:00',
+      notifyOffsets: ['H-1', 'on_time'],
+    });
+    const remRes = evaluateTaskNotificationPure({
+      task: reminderHariH,
+      templates: DEFAULT_NOTIF_TEMPLATES,
+      sentNotifications: {},
+      nowMs: morningOnHariH,
+    });
+    assert.equal(remRes.emit, null, 'Reminder H-1 must NOT fire on Hari-H morning');
+    assert.ok(
+      remRes.suppressedKeys.includes(
+        buildTriggerKey('tsk_rem_hari_h', 'reminder', '2026-12-27', '20:00', 'H-1')
+      )
+    );
+
+    // Once Hari-H arrives at 20:00, on_time still fires cleanly
+    const onTimeHariH = new Date('2026-12-27T20:00:00').getTime();
+    const onTimeRes = evaluateTaskNotificationPure({
+      task: reminderHariH,
+      templates: DEFAULT_NOTIF_TEMPLATES,
+      sentNotifications: {},
+      nowMs: onTimeHariH,
+    });
+    assert.ok(onTimeRes.emit);
+    assert.equal(
+      onTimeRes.emit.key,
+      buildTriggerKey('tsk_rem_hari_h', 'reminder', '2026-12-27', '20:00', 'on_time')
+    );
+  });
 });
 
 describe('changelog, Windows updater, tray menu & sidebar cleanup', () => {
@@ -264,9 +344,14 @@ describe('changelog, Windows updater, tray menu & sidebar cleanup', () => {
     assert.match(rustSrc, /emit_tray_action_silent\(app,\s*"check-update"\)/);
     assert.match(rustSrc, /emit_tray_action_silent\(app,\s*"sync"\)/);
     assert.match(rustSrc, /fn open_or_focus_update_popup/);
+    assert.match(rustSrc, /async fn show_update_popup_window/);
+    assert.match(rustSrc, /async fn check_github_release/);
     assert.match(rustSrc, /fn toggle_main_window_visibility/);
     assert.match(rustSrc, /TrayIconEvent::Click/);
     assert.match(rustSrc, /window\.is_minimized\(\)/);
+
+    const capsSrc = readFileSync('src-tauri/capabilities/default.json', 'utf8');
+    assert.match(capsSrc, /"update-popup"/);
 
     const bridgeSrc = readFileSync('src/lib/desktopBridge.ts', 'utf8');
     assert.match(bridgeSrc, /'check-update'/);
@@ -277,6 +362,7 @@ describe('changelog, Windows updater, tray menu & sidebar cleanup', () => {
 
     const appSrc = readFileSync('src/App.tsx', 'utf8');
     assert.doesNotMatch(appSrc, /<span>Log Perubahan<\/span>/);
+    assert.doesNotMatch(appSrc, /Smart Reminder &amp; Sync · v\{APP_VERSION\}/);
     assert.match(appSrc, /action === 'check-update'/);
     assert.match(appSrc, /fromTray: true/);
     assert.match(appSrc, /reason: 'tray_sync'/);

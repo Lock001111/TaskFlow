@@ -62,6 +62,27 @@ export function buildReminderFollowupKey(taskId: string, dateKey: string): strin
   return `${taskId}__reminder_followup__${dateKey}`;
 }
 
+function parseDateKeyUtcMidnightMs(dateKey: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+function isStaleDayUnitTrigger(params: {
+  tr: { isDayUnit: boolean; daysCount: number };
+  trigMs: number;
+  todayKey: string;
+  daysUntilSchedule: number | null;
+}): boolean {
+  const { tr, trigMs, todayKey, daysUntilSchedule } = params;
+  if (!tr.isDayUnit || tr.daysCount <= 0) return false;
+  if (daysUntilSchedule !== null && daysUntilSchedule < tr.daysCount) {
+    return true;
+  }
+  const trigDateStr = toDateStr(new Date(trigMs));
+  return trigDateStr < todayKey;
+}
+
 /**
  * Evaluates a single active scheduled task at `nowMs` and returns at most ONE
  * notification to emit (reflecting the latest state) plus any older/obsolete
@@ -163,15 +184,42 @@ export function evaluateTaskNotificationPure(params: {
   }
 
   // Rule 3 (Active triggers due now):
-  // For deadline tasks not yet overdue, keep within 24h window.
-  // For reminder tasks, fire any due trigger (even if >24h late same-day/missed) while active.
-  const dueTriggers = effectiveTriggers
-    .map((tr) => ({
+  // - Day-unit advance triggers (H-1, H-2, H-7, etc.) must ONLY fire on/before their intended calendar day
+  //   (never on Hari-H or later once `daysUntilSchedule < tr.daysCount` or `trigDateStr < todayKey`).
+  // - For deadline tasks not yet overdue, keep non-expired triggers within 24h window.
+  // - For reminder tasks, fire any remaining non-expired due trigger while active.
+  const todayUtcMs = parseDateKeyUtcMidnightMs(todayKey);
+  const schedUtcMs = parseDateKeyUtcMidnightMs(sched.date);
+  const daysUntilSchedule =
+    todayUtcMs !== null && schedUtcMs !== null
+      ? Math.round((schedUtcMs - todayUtcMs) / 86400000)
+      : null;
+
+  const suppressedKeys: string[] = [];
+  const candidateTriggers = effectiveTriggers.map((tr) => {
+    const trigMs = effectiveMs - tr.leadMs;
+    return {
       tr,
-      trigMs: effectiveMs - tr.leadMs,
+      trigMs,
       key: buildTriggerKey(task.id, sched.mode, sched.date, sched.time, tr.key),
-    }))
+      staleDayUnit: isStaleDayUnitTrigger({
+        tr,
+        trigMs,
+        todayKey,
+        daysUntilSchedule,
+      }),
+    };
+  });
+
+  for (const stale of candidateTriggers) {
+    if (stale.staleDayUnit && !sentNotifications[stale.key]) {
+      suppressedKeys.push(stale.key);
+    }
+  }
+
+  const dueTriggers = candidateTriggers
     .filter((entry) => {
+      if (entry.staleDayUnit) return false;
       if (nowMs < entry.trigMs) return false;
       if (isDeadlineMode && nowMs - entry.trigMs > 86400000) return false;
       return true;
@@ -182,11 +230,10 @@ export function evaluateTaskNotificationPure(params: {
     });
 
   if (dueTriggers.length === 0) {
-    return { emit: null, suppressedKeys: [] };
+    return { emit: null, suppressedKeys };
   }
 
   const latest = dueTriggers[0];
-  const suppressedKeys: string[] = [];
   for (const older of dueTriggers.slice(1)) {
     if (!sentNotifications[older.key]) {
       suppressedKeys.push(older.key);

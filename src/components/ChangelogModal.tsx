@@ -1,11 +1,15 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, History, Sparkles, X } from 'lucide-react';
 import {
   APP_CHANGELOG,
   type ChangelogEntry,
   type VersionInstallRecord,
 } from '../data/changelog';
-import { compareSemver, getEffectiveInstalledVersion } from '../lib/appUpdater';
+import {
+  compareSemver,
+  getEffectiveInstalledVersion,
+  subscribeInstalledVersionChange,
+} from '../lib/appUpdater';
 
 interface ChangelogModalProps {
   open: boolean;
@@ -26,9 +30,14 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({
   latestRemoteRelease,
   onClose,
 }) => {
-  if (!open) return null;
+  const [currentVer, setCurrentVer] = useState<string>(() => getEffectiveInstalledVersion());
 
-  const currentVer = getEffectiveInstalledVersion();
+  useEffect(() => {
+    setCurrentVer(getEffectiveInstalledVersion());
+    return subscribeInstalledVersionChange(setCurrentVer);
+  }, []);
+
+  if (!open) return null;
   const installByVer = new Map(installHistory.map((item) => [item.version, item]));
 
   const mergedEntries: (ChangelogEntry & { isRemoteOnly?: boolean })[] = [...APP_CHANGELOG];

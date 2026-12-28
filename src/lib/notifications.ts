@@ -22,6 +22,7 @@ import {
   parseDueTimestamp,
   playChime,
   resolveTaskSnoozeMinutes,
+  toDateStr,
   uid,
 } from './utils';
 
@@ -396,6 +397,9 @@ export async function syncNativeScheduledNotifications(params: {
     if (perm.display !== 'granted') return 0;
 
     const nowMs = Date.now();
+    const todayKey = toDateStr(new Date(nowMs));
+    const [ty, tm, td] = todayKey.split('-').map(Number);
+    const todayUtcMs = Date.UTC(ty, tm - 1, td);
     const horizonMs = nowMs + 30 * 86400000;
     const desired: {
       id: number;
@@ -409,6 +413,10 @@ export async function syncNativeScheduledNotifications(params: {
       if (!sched) continue;
       const targetMs = new Date(`${sched.date}T${sched.time}:00`).getTime();
       if (Number.isNaN(targetMs)) continue;
+      const [sy, sm, sd] = sched.date.split('-').map(Number);
+      const schedUtcMs = Date.UTC(sy, sm - 1, sd);
+      const daysUntilSchedule =
+        !Number.isNaN(schedUtcMs) ? Math.round((schedUtcMs - todayUtcMs) / 86400000) : null;
 
       const isCriticalOrHigh = task.priority === 'critical' || task.priority === 'high';
       const isDeadlineMode = sched.mode === 'deadline';
@@ -436,6 +444,14 @@ export async function syncNativeScheduledNotifications(params: {
       for (const tr of effectiveTriggers) {
         const trigMs = effectiveMs - tr.leadMs;
         if (trigMs <= nowMs + 2000 || trigMs > horizonMs) continue;
+        if (
+          tr.isDayUnit &&
+          tr.daysCount > 0 &&
+          ((daysUntilSchedule !== null && daysUntilSchedule < tr.daysCount) ||
+            toDateStr(new Date(trigMs)) < todayKey)
+        ) {
+          continue;
+        }
         const key = buildTriggerKey(task.id, sched.mode, sched.date, sched.time, tr.key);
         if (params.sentNotifications?.[key]) continue;
 

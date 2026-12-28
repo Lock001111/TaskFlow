@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default desktop capabilities for TaskFlow Pro",
-  "windows": ["main", "quick-add"],
+  "windows": ["main", "quick-add", "update-popup"],
   "permissions": [
     "core:default",
     "notification:default",
