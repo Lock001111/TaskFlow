@@ -9,6 +9,7 @@ import {
   getDocsFromServer,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -1611,12 +1612,18 @@ export async function pullUserCloudSnapshot(userId: string): Promise<PulledCloud
       query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
     ),
     getDocs(
-      query(collection(db, 'users', userId, 'trashedTasks'), where('ownerId', '==', userId), limit(250))
+      query(
+        collection(db, 'users', userId, 'trashedTasks'),
+        where('ownerId', '==', userId),
+        orderBy('deletedAt', 'desc'),
+        limit(250)
+      )
     ),
     getDocs(
       query(
         collection(db, 'users', userId, 'completedHistory'),
         where('ownerId', '==', userId),
+        orderBy('completedAt', 'desc'),
         limit(500)
       )
     ),
@@ -1624,11 +1631,17 @@ export async function pullUserCloudSnapshot(userId: string): Promise<PulledCloud
       query(
         collection(db, 'users', userId, 'archivedHistory'),
         where('ownerId', '==', userId),
+        orderBy('completedAt', 'desc'),
         limit(500)
       )
     ),
     getDocs(
-      query(collection(db, 'users', userId, 'activityLogs'), where('ownerId', '==', userId), limit(300))
+      query(
+        collection(db, 'users', userId, 'activityLogs'),
+        where('ownerId', '==', userId),
+        orderBy('timestamp', 'desc'),
+        limit(300)
+      )
     ),
   ]);
 
@@ -1655,6 +1668,7 @@ export async function pullUserCloudSnapshotFromServer(
           query(
             collection(db, 'users', userId, 'trashedTasks'),
             where('ownerId', '==', userId),
+            orderBy('deletedAt', 'desc'),
             limit(250)
           )
         ),
@@ -1662,6 +1676,7 @@ export async function pullUserCloudSnapshotFromServer(
           query(
             collection(db, 'users', userId, 'completedHistory'),
             where('ownerId', '==', userId),
+            orderBy('completedAt', 'desc'),
             limit(500)
           )
         ),
@@ -1669,6 +1684,7 @@ export async function pullUserCloudSnapshotFromServer(
           query(
             collection(db, 'users', userId, 'archivedHistory'),
             where('ownerId', '==', userId),
+            orderBy('completedAt', 'desc'),
             limit(500)
           )
         ),
@@ -1676,6 +1692,7 @@ export async function pullUserCloudSnapshotFromServer(
           query(
             collection(db, 'users', userId, 'activityLogs'),
             where('ownerId', '==', userId),
+            orderBy('timestamp', 'desc'),
             limit(300)
           )
         ),
@@ -1772,6 +1789,7 @@ export function subscribeToUserCloudData(
         query(
           collection(db, 'users', userId, 'trashedTasks'),
           where('ownerId', '==', userId),
+          orderBy('deletedAt', 'desc'),
           limit(250)
         ),
         (snap) => {
@@ -1800,6 +1818,7 @@ export function subscribeToUserCloudData(
       query(
         collection(db, 'users', userId, 'completedHistory'),
         where('ownerId', '==', userId),
+        orderBy('completedAt', 'desc'),
         limit(500)
       ),
       (snap) => {
@@ -1822,6 +1841,7 @@ export function subscribeToUserCloudData(
         query(
           collection(db, 'users', userId, 'archivedHistory'),
           where('ownerId', '==', userId),
+          orderBy('completedAt', 'desc'),
           limit(500)
         ),
         (snap) => {
@@ -1844,6 +1864,7 @@ export function subscribeToUserCloudData(
       query(
         collection(db, 'users', userId, 'activityLogs'),
         where('ownerId', '==', userId),
+        orderBy('timestamp', 'desc'),
         limit(300)
       ),
       (snap) => {

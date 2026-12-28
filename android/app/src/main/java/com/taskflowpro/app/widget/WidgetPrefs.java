@@ -805,6 +805,33 @@ public final class WidgetPrefs {
         return dropped;
     }
 
+    public static boolean recordCloudCompletionRetry(Context context, String taskId, int maxRetries) {
+        if (context == null || taskId == null || taskId.trim().isEmpty()) return false;
+        boolean dropped = false;
+        synchronized (PREFS_LOCK) {
+            SharedPreferences p = prefs(context);
+            try {
+                JSONArray queue = new JSONArray(p.getString(PENDING_CLOUD_COMPLETE_KEY, "[]"));
+                JSONArray nextQueue = new JSONArray();
+                for (int i = 0; i < queue.length(); i++) {
+                    JSONObject obj = queue.optJSONObject(i);
+                    if (obj == null) continue;
+                    if (taskId.equals(obj.optString("id", ""))) {
+                        int tries = obj.optInt("retryCount", 0) + 1;
+                        if (tries >= Math.max(1, maxRetries)) {
+                            dropped = true;
+                            continue;
+                        }
+                        obj.put("retryCount", tries);
+                    }
+                    nextQueue.put(obj);
+                }
+                p.edit().putString(PENDING_CLOUD_COMPLETE_KEY, nextQueue.toString()).apply();
+            } catch (Exception ignored) {}
+        }
+        return dropped;
+    }
+
     public static WidgetSnapshotData loadSnapshot(Context context) {
         if (context == null) return WidgetSnapshotData.empty();
         String json = prefs(context).getString(SNAPSHOT_KEY, null);
