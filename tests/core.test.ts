@@ -4,6 +4,7 @@ import { parseQuickTaskInput, validateQuickPresetTrigger } from '../src/lib/quic
 import {
   addDays,
   computeNextDueDate,
+  formatCompactMobileDate,
   formatSnoozeLabel,
   isValidDateStr,
   isValidTimeStr,
@@ -625,5 +626,23 @@ describe('desktopBridge & version parity', () => {
     assert.equal(cap.permissions.includes('autostart:allow-enable'), true);
     assert.equal(cap.permissions.includes('autostart:allow-disable'), true);
     assert.equal(cap.permissions.includes('autostart:allow-is-enabled'), true);
+  });
+});
+
+describe('formatCompactMobileDate (mobile compact schedule label)', () => {
+  it('formats today, tomorrow, same-year, cross-year, and fallback concisely', () => {
+    const today = '2026-12-28';
+    assert.equal(formatCompactMobileDate('2026-12-28', '09:00', 'Fleksibel', today), 'Hari ini · 09:00');
+    assert.equal(formatCompactMobileDate('2026-12-29', '14:30', 'Fleksibel', today), 'Besok · 14:30');
+    assert.equal(formatCompactMobileDate('2026-12-28', null, 'Fleksibel', today), 'Hari ini');
+    assert.match(
+      formatCompactMobileDate('2026-12-30', '08:00', 'Fleksibel', today),
+      /^30\s+\w+\s+·\s+08:00$/
+    );
+    assert.match(
+      formatCompactMobileDate('2027-01-15', '10:00', 'Fleksibel', today),
+      /^15\s+\w+\s+'27\s+·\s+10:00$/
+    );
+    assert.equal(formatCompactMobileDate(null, null, 'Fleksibel', today), 'Fleksibel');
   });
 });

@@ -92,6 +92,11 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         public boolean canRequestPackageInstalls() {
             return ApkUpdateHelper.canInstallPackages(appContext);
         }
+
+        @JavascriptInterface
+        public void saveUpdateConfig(String json) {
+            ApkUpdateHelper.saveUpdateConfigJson(appContext, json);
+        }
     }
 
     private void attachSplashOverlay() {
@@ -151,6 +156,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         }
         WidgetCloudSyncHelper.ensurePeriodicSyncScheduled(this);
         WidgetMidnightReceiver.scheduleNextMidnightRefresh(this);
+        ApkUpdateHelper.ensurePeriodicUpdateCheckScheduled(this);
         handleShareIntent(getIntent());
     }
 

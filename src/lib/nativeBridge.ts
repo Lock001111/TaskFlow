@@ -111,6 +111,7 @@ interface CapacitorLikeWindow extends Window {
     consumePendingWidgetTasks?: () => string;
     consumePendingWidgetCompletions?: () => string;
     saveCloudAuthSession?: (json: string) => void;
+    saveUpdateConfig?: (json: string) => void;
   };
   __TASKFLOW_PENDING_ANDROID_SHARE__?: string[];
   __TASKFLOW_NATIVE_BRIDGE__?: {
@@ -557,6 +558,25 @@ export function saveNativeCloudAuthSession(json: string): void {
   }
 }
 
+export interface NativeUpdateConfigPayload {
+  autoCheckApkUpdate?: boolean;
+  githubUpdateRepo?: string;
+  dismissedVersion?: string;
+  pushEnabled?: boolean;
+  markCheckedNow?: boolean;
+  notifiedVersion?: string;
+}
+
+export function saveNativeUpdateConfig(config: NativeUpdateConfigPayload): void {
+  if (typeof window === 'undefined') return;
+  const w = window as CapacitorLikeWindow;
+  try {
+    w.AndroidBridge?.saveUpdateConfig?.(JSON.stringify(config));
+  } catch {
+    // Optional bridge
+  }
+}
+
 export function clearNativeBridgeData(): void {
   lastPublishedSnapshotContent = '';
   if (typeof window === 'undefined') return;
@@ -571,6 +591,7 @@ export function clearNativeBridgeData(): void {
   try {
     w.AndroidBridge?.updateWidgetSnapshot?.('');
     w.AndroidBridge?.saveCloudAuthSession?.('');
+    w.AndroidBridge?.saveUpdateConfig?.('');
   } catch {
     // Optional bridge
   }

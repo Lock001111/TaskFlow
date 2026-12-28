@@ -45,6 +45,7 @@ export async function setupCapacitorAppListeners(callbacks: {
   onOpenView?: (view: AppView) => void;
   onOpenQuickSheet?: (fromWidget: boolean) => void;
   onOpenTaskId?: (taskId: string, fromWidget: boolean) => void;
+  onOpenUpdateModal?: () => void;
 }): Promise<() => Promise<void>> {
   if (!Capacitor.isNativePlatform()) {
     return async () => {};
@@ -76,6 +77,8 @@ export async function setupCapacitorAppListeners(callbacks: {
       const actionParam = parsed.searchParams.get('action');
       if (actionParam === 'quick-add') {
         callbacks.onOpenQuickSheet?.(fromWidget);
+      } else if (actionParam === 'check-update') {
+        callbacks.onOpenUpdateModal?.();
       }
       const qcText = parsed.searchParams.get('quickcapture') || parsed.searchParams.get('text');
       if (qcText && qcText.trim()) {

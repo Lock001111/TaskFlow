@@ -35,6 +35,9 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode defaultAppVersionCode
         versionName defaultAppVersion
+        def rawGithubRepo = (project.findProperty('GITHUB_REPO') ?: System.getenv("VITE_GITHUB_REPO") ?: "").toString().trim()
+        def safeGithubRepo = (rawGithubRepo ==~ /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/) ? rawGithubRepo : ""
+        resValue "string", "default_github_repo", safeGithubRepo
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

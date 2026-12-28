@@ -10,6 +10,7 @@ import {
   Clock,
   GripVertical,
   Hash,
+  MoreHorizontal,
   Pencil,
   Repeat,
   Sparkles,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { CategoryGroup, NotificationTemplate, TaskDensity, TaskItem } from '../types/taskflow';
 import {
+  formatCompactMobileDate,
   formatDisplayDate,
   formatShortDateTime,
   formatTaskNotifySummary,
@@ -81,7 +83,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 }) => {
   const [quickSub, setQuickSub] = useState('');
   const [quickSubFocused, setQuickSubFocused] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const quickSubRef = useRef<HTMLInputElement>(null);
+  const mobileCardRef = useRef<HTMLDivElement>(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
   const touchRef = useRef<{ x: number; y: number; lock: 'h' | 'v' | null } | null>(null);
   const hapticFiredRef = useRef<'left' | 'right' | null>(null);
@@ -95,7 +99,32 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     });
   }, [quickSubFocused, registerInlineCancel, task.id]);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const unreg = registerInlineCancel?.(`taskcard_mobile_menu_${task.id}`, () => {
+      setMobileMenuOpen(false);
+    });
+    const onPointerDown = (e: PointerEvent) => {
+      if (mobileCardRef.current && !mobileCardRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      unreg?.();
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [mobileMenuOpen, registerInlineCancel, task.id]);
+
   const prio = getPriorityMeta(task.priority);
+  const priorityAccentClass =
+    task.priority === 'critical'
+      ? 'bg-rose-500 dark:bg-rose-400'
+      : task.priority === 'high'
+      ? 'bg-amber-500 dark:bg-amber-400'
+      : task.priority === 'medium'
+      ? 'bg-sky-500 dark:bg-sky-400'
+      : 'bg-slate-400 dark:bg-slate-500';
   const catColor = getCategoryColor(categories, task.category);
   const hasDl = hasValidDeadline(task);
   const hasRem = !hasDl && hasValidReminder(task);
@@ -257,7 +286,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           variant === 'kanban'
             ? 'rounded-xl p-3'
             : isCompact
-            ? 'rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-1.5'
+            ? 'rounded-lg pl-3 pr-2.5 py-2 sm:px-3 sm:py-1.5'
             : 'rounded-xl p-3 sm:p-4'
         } ${cardSurfaceClass} ${
           selected ? 'ring-2 ring-indigo-500/50 border-indigo-400 dark:border-indigo-600' : ''
@@ -409,180 +438,391 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             )}
           </div>
         ) : isCompact ? (
-          <div className="flex items-center justify-between gap-2">
-            {/* Compact Left */}
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              {draggableCard && (
-                <span
-                  className="hidden sm:inline-flex text-slate-300 dark:text-slate-600 cursor-grab active:cursor-grabbing shrink-0"
-                  title="Seret tugas"
+          <>
+            {/* Mobile-only Priority Accent Bar */}
+            <span
+              aria-hidden="true"
+              className={`sm:hidden absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full ${priorityAccentClass}`}
+            />
+
+            {/* Mobile (< sm) Optimized 2-Row Compact Layout */}
+            <div ref={mobileCardRef} className="sm:hidden">
+              {/* Row 1: Checkbox + Category Dot + Max-Width Title + Single Menu Button */}
+              <div className="flex items-start gap-2">
+                <button
+                  type="button"
+                  onClick={() => onToggleComplete(task.id)}
+                  aria-label={task.status === 'completed' ? 'Aktifkan kembali' : 'Tandai selesai'}
+                  className={`mt-0.5 w-[18px] h-[18px] rounded border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                    task.status === 'completed'
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:border-indigo-500'
+                  }`}
                 >
-                  <GripVertical className="w-3.5 h-3.5" />
-                </span>
+                  {task.status === 'completed' && <Check className="w-3 h-3 stroke-[3]" />}
+                </button>
+
+                <span
+                  className="w-2 h-2 rounded-full shrink-0 mt-1.5"
+                  style={{ backgroundColor: catColor }}
+                  title={task.category || 'Umum'}
+                />
+
+                <h3
+                  className={`flex-1 min-w-0 text-[13.5px] font-semibold leading-snug break-words line-clamp-2 ${
+                    task.status === 'completed'
+                      ? 'line-through text-slate-500 dark:text-slate-400'
+                      : 'text-slate-900 dark:text-slate-100'
+                  }`}
+                >
+                  {task.title}
+                </h3>
+
+                <button
+                  type="button"
+                  data-no-swipe="true"
+                  onClick={() => setMobileMenuOpen((prev) => !prev)}
+                  aria-expanded={mobileMenuOpen}
+                  aria-label="Menu aksi tugas"
+                  className={`w-7 h-7 -mt-0.5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                    mobileMenuOpen
+                      ? 'border-indigo-400 dark:border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Description: full inner width for maximal readability */}
+              {task.description?.trim() && (
+                <p
+                  className="mt-1 text-[11.5px] font-normal leading-snug text-slate-500 dark:text-slate-400 break-words line-clamp-2"
+                  title={task.description}
+                >
+                  {task.description.replace(/\s+/g, ' ').trim()}
+                </p>
               )}
 
-              <button
-                type="button"
-                onClick={() => onToggleComplete(task.id)}
-                aria-label={task.status === 'completed' ? 'Aktifkan kembali' : 'Tandai selesai'}
-                className={`w-[18px] h-[18px] rounded border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                  task.status === 'completed'
-                    ? 'bg-emerald-600 border-emerald-600 text-white'
-                    : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:border-indigo-500'
-                }`}
-              >
-                {task.status === 'completed' && <Check className="w-3 h-3 stroke-[3]" />}
-              </button>
+              {/* Row 2: Concise Schedule + Compact Priority + Sub-metadata */}
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px] leading-tight">
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold tabular-nums whitespace-nowrap ${spotlightClass}`}
+                  title={
+                    hasDl
+                      ? `${getDeadlineCountdownLabel(task)} · ${formatDisplayDate(task.dueDate, task.dueTime)}`
+                      : hasRem
+                      ? `Pengingat · ${formatDisplayDate(task.reminderDate, task.reminderTime)}`
+                      : 'Fleksibel'
+                  }
+                >
+                  {hasDl
+                    ? `${visualState === 'overdue' ? 'Telat · ' : ''}${formatCompactMobileDate(task.dueDate, task.dueTime)}`
+                    : hasRem
+                    ? `${visualState === 'missed_reminder' ? 'Lewat · ' : '⏰ '}${formatCompactMobileDate(task.reminderDate, task.reminderTime)}`
+                    : 'Fleksibel'}
+                </span>
 
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: catColor }}
-                    title={task.category || 'Umum'}
-                  />
-                  <h3
-                    className={`text-[13px] font-semibold truncate min-w-0 ${
-                      task.description?.trim() ? 'max-w-[58%] sm:max-w-[52%] shrink-0' : ''
-                    } ${
-                      task.status === 'completed'
-                        ? 'line-through text-slate-500 dark:text-slate-400'
-                        : 'text-slate-900 dark:text-slate-100'
-                    }`}
+                <span
+                  className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded border text-[10px] leading-none font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
+                >
+                  {prio.label}
+                </span>
+
+                {task.needsDetails && task.status === 'active' && (
+                  <button
+                    type="button"
+                    data-no-swipe="true"
+                    onClick={() => onEdit(task.id)}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10px] leading-none font-semibold text-amber-700 dark:text-amber-300 cursor-pointer"
                   >
-                    {task.title}
-                  </h3>
-                  <span
-                    className={`inline-flex items-center justify-center h-[18px] px-1.5 rounded border text-[10px] leading-none font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
-                  >
-                    {prio.label}
+                    <Sparkles className="w-2.5 h-2.5" />
+                    Lengkapi
+                  </button>
+                )}
+
+                {task.subcategory && (
+                  <span className="font-medium text-slate-600 dark:text-slate-300 truncate max-w-[120px]">
+                    {task.subcategory}
                   </span>
-                  {task.description?.trim() && (
-                    <span
-                      className="text-[11px] font-normal text-slate-500 dark:text-slate-400 truncate min-w-0 flex-1"
-                      title={task.description}
+                )}
+
+                {task.recurrence !== 'none' && (
+                  <span className="inline-flex items-center gap-0.5 text-slate-500 dark:text-slate-400 shrink-0">
+                    <Repeat className="w-2.5 h-2.5" />
+                    {recLabel}
+                  </span>
+                )}
+
+                {subs.length > 0 && (
+                  <span className="font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums shrink-0">
+                    Sub {doneCount}/{subs.length}
+                  </span>
+                )}
+
+                {tags.slice(0, 2).map((tg) => (
+                  <button
+                    key={tg}
+                    type="button"
+                    data-no-swipe="true"
+                    onClick={() => onTagClick && onTagClick(tg)}
+                    className="inline-flex items-center text-emerald-700 dark:text-emerald-300 font-semibold hover:underline cursor-pointer shrink-0"
+                  >
+                    #{tg}
+                  </button>
+                ))}
+                {tags.length > 2 && (
+                  <span className="text-slate-400 shrink-0">+{tags.length - 2}</span>
+                )}
+
+                {task.googleCalendarEventId && (
+                  <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400 font-medium shrink-0">
+                    <CalendarCheck className="w-3 h-3" />
+                    GCal
+                  </span>
+                )}
+              </div>
+
+              {/* Expandable Single-Menu Action Strip */}
+              {mobileMenuOpen && (
+                <div
+                  data-no-swipe="true"
+                  className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-1.5"
+                >
+                  {task.status === 'active' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onEdit(task.id);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
                     >
-                      — {task.description.replace(/\s+/g, ' ').trim()}
-                    </span>
+                      <Pencil className="w-3 h-3" />
+                      Edit
+                    </button>
                   )}
-                  {task.needsDetails && task.status === 'active' && (
+                  {isCalendarConnected && hasDl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onSyncCalendar(task);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      {task.googleCalendarEventId ? (
+                        <CalendarCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <CalendarPlus className="w-3 h-3" />
+                      )}
+                      {task.googleCalendarEventId ? 'Update GCal' : 'GCal'}
+                    </button>
+                  )}
+                  {onMoveToTomorrow && task.status === 'active' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onMoveToTomorrow(task.id);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/70 dark:bg-indigo-950/40 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer"
+                    >
+                      <Calendar className="w-3 h-3" />
+                      Besok
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onDelete(task.id);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-[11px] font-semibold text-rose-600 dark:text-rose-400 cursor-pointer ml-auto"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Hapus
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Tablet & Desktop (sm+) Compact Layout (Unchanged) */}
+            <div className="hidden sm:flex items-center justify-between gap-2">
+              {/* Compact Left */}
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                {draggableCard && (
+                  <span
+                    className="hidden sm:inline-flex text-slate-300 dark:text-slate-600 cursor-grab active:cursor-grabbing shrink-0"
+                    title="Seret tugas"
+                  >
+                    <GripVertical className="w-3.5 h-3.5" />
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onToggleComplete(task.id)}
+                  aria-label={task.status === 'completed' ? 'Aktifkan kembali' : 'Tandai selesai'}
+                  className={`w-[18px] h-[18px] rounded border-2 flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                    task.status === 'completed'
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:border-indigo-500'
+                  }`}
+                >
+                  {task.status === 'completed' && <Check className="w-3 h-3 stroke-[3]" />}
+                </button>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: catColor }}
+                      title={task.category || 'Umum'}
+                    />
+                    <h3
+                      className={`text-[13px] font-semibold truncate min-w-0 ${
+                        task.description?.trim() ? 'max-w-[58%] sm:max-w-[52%] shrink-0' : ''
+                      } ${
+                        task.status === 'completed'
+                          ? 'line-through text-slate-500 dark:text-slate-400'
+                          : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
+                      {task.title}
+                    </h3>
+                    <span
+                      className={`inline-flex items-center justify-center h-[18px] px-1.5 rounded border text-[10px] leading-none font-semibold whitespace-nowrap shrink-0 ${prio.badgeClass}`}
+                    >
+                      {prio.label}
+                    </span>
+                    {task.description?.trim() && (
+                      <span
+                        className="text-[11px] font-normal text-slate-500 dark:text-slate-400 truncate min-w-0 flex-1"
+                        title={task.description}
+                      >
+                        — {task.description.replace(/\s+/g, ' ').trim()}
+                      </span>
+                    )}
+                    {task.needsDetails && task.status === 'active' && (
+                      <button
+                        type="button"
+                        onClick={() => onEdit(task.id)}
+                        title="Input Cepat · Lengkapi detail"
+                        className="inline-flex items-center justify-center gap-0.5 h-[18px] px-1.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10px] leading-none font-semibold text-amber-700 dark:text-amber-300 shrink-0 cursor-pointer"
+                      >
+                        <Sparkles className="w-2.5 h-2.5" />
+                        <span className="hidden md:inline">Lengkapi</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {(task.subcategory ||
+                    subs.length > 0 ||
+                    task.recurrence !== 'none' ||
+                    tags.length > 0 ||
+                    task.googleCalendarEventId) && (
+                    <div className="flex items-center gap-1.5 text-[10.5px] leading-tight text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {task.subcategory && (
+                        <span className="font-medium text-slate-600 dark:text-slate-300 truncate">
+                          {task.subcategory}
+                        </span>
+                      )}
+                      {task.recurrence !== 'none' && (
+                        <span className="inline-flex items-center gap-0.5 shrink-0">
+                          <Repeat className="w-2.5 h-2.5" />
+                          {recLabel}
+                        </span>
+                      )}
+                      {subs.length > 0 && (
+                        <span className="font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums shrink-0">
+                          Sub {doneCount}/{subs.length}
+                        </span>
+                      )}
+                      {tags.slice(0, 2).map((tg) => (
+                        <button
+                          key={tg}
+                          type="button"
+                          onClick={() => onTagClick && onTagClick(tg)}
+                          className="inline-flex items-center text-emerald-700 dark:text-emerald-300 font-semibold hover:underline cursor-pointer shrink-0"
+                        >
+                          #{tg}
+                        </button>
+                      ))}
+                      {tags.length > 2 && (
+                        <span className="text-slate-400 shrink-0">+{tags.length - 2}</span>
+                      )}
+                      {task.googleCalendarEventId && (
+                        <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400 font-medium shrink-0">
+                          <CalendarCheck className="w-3 h-3" />
+                          GCal
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Compact Right: Concise Schedule Pill + Compact Actions */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span
+                  className={`px-2 py-0.5 rounded-md border text-[10.5px] font-bold tabular-nums whitespace-nowrap max-w-[125px] sm:max-w-[175px] truncate ${spotlightClass}`}
+                  title={
+                    hasDl
+                      ? `${getDeadlineCountdownLabel(task)} · ${formatDisplayDate(task.dueDate, task.dueTime)}`
+                      : hasRem
+                      ? `Pengingat · ${formatDisplayDate(task.reminderDate, task.reminderTime)}`
+                      : 'Fleksibel'
+                  }
+                >
+                  {hasDl
+                    ? `${visualState === 'overdue' ? 'TERLAMBAT · ' : ''}${formatDisplayDate(task.dueDate, task.dueTime)}`
+                    : hasRem
+                    ? `${visualState === 'missed_reminder' ? 'TERLEWAT · ' : '⏰ '}${formatDisplayDate(task.reminderDate, task.reminderTime)}`
+                    : 'Fleksibel'}
+                </span>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  {isCalendarConnected && hasDl && (
+                    <button
+                      type="button"
+                      onClick={() => onSyncCalendar(task)}
+                      title={
+                        task.googleCalendarEventId
+                          ? 'Perbarui di Google Calendar'
+                          : 'Kirim ke Google Calendar'
+                      }
+                      className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer flex items-center justify-center"
+                    >
+                      {task.googleCalendarEventId ? (
+                        <CalendarCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <CalendarPlus className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  )}
+                  {task.status === 'active' && (
                     <button
                       type="button"
                       onClick={() => onEdit(task.id)}
-                      title="Input Cepat · Lengkapi detail"
-                      className="inline-flex items-center justify-center gap-0.5 h-[18px] px-1.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10px] leading-none font-semibold text-amber-700 dark:text-amber-300 shrink-0 cursor-pointer"
+                      title="Edit tugas"
+                      className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer flex items-center justify-center"
                     >
-                      <Sparkles className="w-2.5 h-2.5" />
-                      <span className="hidden md:inline">Lengkapi</span>
+                      <Pencil className="w-3.5 h-3.5" />
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => onDelete(task.id)}
+                    title="Hapus tugas (ke Tempat Sampah)"
+                    className="w-7 h-7 rounded-md border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 cursor-pointer flex items-center justify-center"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-
-                {(task.subcategory ||
-                  subs.length > 0 ||
-                  task.recurrence !== 'none' ||
-                  tags.length > 0 ||
-                  task.googleCalendarEventId) && (
-                  <div className="flex items-center gap-1.5 text-[10.5px] leading-tight text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                    {task.subcategory && (
-                      <span className="font-medium text-slate-600 dark:text-slate-300 truncate">
-                        {task.subcategory}
-                      </span>
-                    )}
-                    {task.recurrence !== 'none' && (
-                      <span className="inline-flex items-center gap-0.5 shrink-0">
-                        <Repeat className="w-2.5 h-2.5" />
-                        {recLabel}
-                      </span>
-                    )}
-                    {subs.length > 0 && (
-                      <span className="font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums shrink-0">
-                        Sub {doneCount}/{subs.length}
-                      </span>
-                    )}
-                    {tags.slice(0, 2).map((tg) => (
-                      <button
-                        key={tg}
-                        type="button"
-                        onClick={() => onTagClick && onTagClick(tg)}
-                        className="inline-flex items-center text-emerald-700 dark:text-emerald-300 font-semibold hover:underline cursor-pointer shrink-0"
-                      >
-                        #{tg}
-                      </button>
-                    ))}
-                    {tags.length > 2 && (
-                      <span className="text-slate-400 shrink-0">+{tags.length - 2}</span>
-                    )}
-                    {task.googleCalendarEventId && (
-                      <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400 font-medium shrink-0">
-                        <CalendarCheck className="w-3 h-3" />
-                        GCal
-                      </span>
-                    )}
-                  </div>
-                )}
               </div>
             </div>
-
-            {/* Compact Right: Concise Schedule Pill + Compact Actions */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <span
-                className={`px-2 py-0.5 rounded-md border text-[10.5px] font-bold tabular-nums whitespace-nowrap max-w-[125px] sm:max-w-[175px] truncate ${spotlightClass}`}
-                title={
-                  hasDl
-                    ? `${getDeadlineCountdownLabel(task)} · ${formatDisplayDate(task.dueDate, task.dueTime)}`
-                    : hasRem
-                    ? `Pengingat · ${formatDisplayDate(task.reminderDate, task.reminderTime)}`
-                    : 'Fleksibel'
-                }
-              >
-                {hasDl
-                  ? `${visualState === 'overdue' ? 'TERLAMBAT · ' : ''}${formatDisplayDate(task.dueDate, task.dueTime)}`
-                  : hasRem
-                  ? `${visualState === 'missed_reminder' ? 'TERLEWAT · ' : '⏰ '}${formatDisplayDate(task.reminderDate, task.reminderTime)}`
-                  : 'Fleksibel'}
-              </span>
-
-              <div className="flex items-center gap-1 shrink-0">
-                {isCalendarConnected && hasDl && (
-                  <button
-                    type="button"
-                    onClick={() => onSyncCalendar(task)}
-                    title={
-                      task.googleCalendarEventId
-                        ? 'Perbarui di Google Calendar'
-                        : 'Kirim ke Google Calendar'
-                    }
-                    className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer flex items-center justify-center"
-                  >
-                    {task.googleCalendarEventId ? (
-                      <CalendarCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <CalendarPlus className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                )}
-                {task.status === 'active' && (
-                  <button
-                    type="button"
-                    onClick={() => onEdit(task.id)}
-                    title="Edit tugas"
-                    className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer flex items-center justify-center"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onDelete(task.id)}
-                  title="Hapus tugas (ke Tempat Sampah)"
-                  className="w-7 h-7 rounded-md border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 cursor-pointer flex items-center justify-center"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          </div>
+          </>
         ) : (
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3">
           {/* Left: Drag + Check + Content */}

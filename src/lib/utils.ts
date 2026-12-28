@@ -292,6 +292,42 @@ export function formatDisplayDate(
   return isValidTimeStr(tStr) ? `${f} · ${tStr}` : f;
 }
 
+export function formatCompactMobileDate(
+  dStr: string | null | undefined,
+  tStr?: string | null,
+  fallback = 'Fleksibel',
+  todayStrOverride?: string
+): string {
+  if (!isValidDateStr(dStr)) return fallback;
+  const parsed = new Date(`${dStr}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return fallback;
+
+  const todayRef =
+    todayStrOverride && isValidDateStr(todayStrOverride)
+      ? new Date(`${todayStrOverride}T00:00:00`)
+      : new Date();
+  const safeTodayStr = toDateStr(todayRef);
+  const tomorrowStr = toDateStr(addDays(todayRef, 1));
+
+  let dateLabel: string;
+  if (dStr === safeTodayStr) {
+    dateLabel = 'Hari ini';
+  } else if (dStr === tomorrowStr) {
+    dateLabel = 'Besok';
+  } else {
+    const shortDate = parsed.toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'short',
+    });
+    dateLabel =
+      parsed.getFullYear() !== todayRef.getFullYear()
+        ? `${shortDate} '${String(parsed.getFullYear()).slice(-2)}`
+        : shortDate;
+  }
+
+  return isValidTimeStr(tStr) ? `${dateLabel} · ${tStr}` : dateLabel;
+}
+
 export function formatShortDateTime(iso: string | null | undefined): string {
   if (!iso) return '';
   const dt = new Date(iso);

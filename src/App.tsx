@@ -466,6 +466,7 @@ export default function App() {
     completeTaskId?: string | null;
     snoozeTaskId?: string | null;
     openTaskId?: string | null;
+    openUpdateModal?: boolean;
   }>({});
   const autoArchivedOnceRef = useRef(false);
   const initBackupTriggeredRef = useRef(false);
@@ -496,6 +497,8 @@ export default function App() {
   const lastCategoriesEditAtRef = useRef<number>(0);
   const userRef = useRef<User | null>(user);
   userRef.current = user;
+  const hydratedRef = useRef<boolean>(hydrated);
+  hydratedRef.current = hydrated;
   const dailySyncGateSettledRef = useRef<boolean>(dailySyncGateSettled);
   dailySyncGateSettledRef.current = dailySyncGateSettled;
   const lastDailySyncDateRef = useRef<string | null>(
@@ -4126,6 +4129,10 @@ export default function App() {
       setQuickSheetInitial({ title: '', description: '' });
       setQuickSheetOpen(true);
       touched = true;
+    } else if (actionParam === 'check-update') {
+      setApkUpdateModalOpen(true);
+      void handleCheckApkUpdateRef.current(true);
+      touched = true;
     } else if (actionParam === 'share') {
       const sTitle = params.get('title') || '';
       const sText = params.get('text') || '';
@@ -4186,9 +4193,15 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated]);
 
-  // Execute deferred deep-link notification actions once cloud tasks arrive
+  // Execute deferred deep-link notification actions once hydrated / cloud tasks arrive
   useEffect(() => {
-    if (!hydrated || tasks.length === 0) return;
+    if (!hydrated) return;
+    if (pendingUrlActionsRef.current.openUpdateModal) {
+      pendingUrlActionsRef.current.openUpdateModal = false;
+      setApkUpdateModalOpen(true);
+      void handleCheckApkUpdateRef.current(true);
+    }
+    if (tasks.length === 0) return;
     const pendingCompleteId = pendingUrlActionsRef.current.completeTaskId;
     if (pendingCompleteId) {
       const target = tasks.find((t) => t.id === pendingCompleteId && t.status === 'active');
@@ -4523,6 +4536,15 @@ export default function App() {
           setTaskModalOpen(true);
         } else {
           pendingUrlActionsRef.current.openTaskId = taskId;
+        }
+      },
+      onOpenUpdateModal: () => {
+        launchedFromWidgetRef.current = null;
+        setApkUpdateModalOpen(true);
+        if (hydratedRef.current) {
+          void handleCheckApkUpdateRef.current(true);
+        } else {
+          pendingUrlActionsRef.current.openUpdateModal = true;
         }
       },
     }).then((cleanup) => {

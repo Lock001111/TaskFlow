@@ -16,6 +16,7 @@ import {
   subscribeDesktopUpdateDismissed,
 } from '../lib/desktopBridge';
 import { dispatchSystemPushNotification, isCapacitorNativeRuntime } from '../lib/notifications';
+import { saveNativeUpdateConfig } from '../lib/nativeBridge';
 
 interface UseAppUpdaterOptions {
   hydrated: boolean;
@@ -91,6 +92,13 @@ export function useAppUpdater({
           : isDesktopApp
           ? Boolean(res.desktopDownloadUrl)
           : true;
+
+        if (isNativeAndroid) {
+          saveNativeUpdateConfig({
+            markCheckedNow: true,
+            ...(res.hasUpdate && hasPlatformPackage ? { notifiedVersion: res.latestVersion } : {}),
+          });
+        }
 
         if (res.hasUpdate) {
           const isVersionDismissed =
@@ -263,6 +271,16 @@ export function useAppUpdater({
     window.addEventListener(SW_NEED_REFRESH_EVENT, onSwRefresh);
     return () => window.removeEventListener(SW_NEED_REFRESH_EVENT, onSwRefresh);
   }, [showToast]);
+
+  useEffect(() => {
+    if (!hydrated || !isCapacitorNativeRuntime()) return;
+    saveNativeUpdateConfig({
+      autoCheckApkUpdate: autoCheckApkUpdate !== false,
+      githubUpdateRepo: normalizeGithubRepo(githubUpdateRepo) || '',
+      dismissedVersion: dismissedWebVersion || '',
+      pushEnabled: pushEnabled !== false,
+    });
+  }, [hydrated, autoCheckApkUpdate, githubUpdateRepo, pushEnabled, dismissedWebVersion]);
 
   useEffect(() => {
     if (!hydrated || autoUpdateCheckedRef.current) return;

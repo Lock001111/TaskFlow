@@ -8,8 +8,10 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import com.taskflowpro.app.ApkUpdateHelper;
 import java.util.Calendar;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class WidgetMidnightReceiver extends BroadcastReceiver {
     public static final String ACTION_MIDNIGHT_REFRESH =
@@ -36,6 +38,7 @@ public class WidgetMidnightReceiver extends BroadcastReceiver {
             WidgetPrefs.broadcastUpdateAllWidgetsAsync(appCtx);
         }
         WidgetCloudSyncHelper.ensurePeriodicSyncScheduled(appCtx);
+        ApkUpdateHelper.ensurePeriodicUpdateCheckScheduled(appCtx);
 
         final PendingResult pendingResult = goAsync();
         final AtomicBoolean finished = new AtomicBoolean(false);
@@ -47,7 +50,14 @@ public class WidgetMidnightReceiver extends BroadcastReceiver {
             }
         };
         new Handler(Looper.getMainLooper()).postDelayed(finishOnce, 8500L);
-        WidgetCloudSyncHelper.syncAndPullAsync(appCtx, true, false, finishOnce);
+        final AtomicInteger remaining = new AtomicInteger(2);
+        final Runnable markOneDone = () -> {
+            if (remaining.decrementAndGet() <= 0) {
+                finishOnce.run();
+            }
+        };
+        WidgetCloudSyncHelper.syncAndPullAsync(appCtx, true, false, markOneDone);
+        ApkUpdateHelper.checkUpdateInBackgroundIfDueAsync(appCtx, markOneDone);
     }
 
     public static void scheduleNextMidnightRefresh(Context context) {
