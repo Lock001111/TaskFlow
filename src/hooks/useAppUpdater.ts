@@ -52,6 +52,7 @@ export function useAppUpdater({
     getDismissedWebUpdateVersion()
   );
   const autoUpdateCheckedRef = useRef(false);
+  const apkUpdateCheckingRef = useRef(false);
   const availableApkUpdateRef = useRef<AppUpdateInfo | null>(null);
   availableApkUpdateRef.current = availableApkUpdate;
 
@@ -61,22 +62,16 @@ export function useAppUpdater({
       const isNativeAndroid = isCapacitorNativeRuntime();
       const isDesktopApp = !isNativeAndroid && isTauriDesktopRuntime();
       const isPackagedApp = isNativeAndroid || isDesktopApp;
+      if (isManual && fromTray && isDesktopApp && apkUpdateCheckingRef.current) {
+        return;
+      }
       const currentTheme =
         typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
           ? 'dark'
           : 'light';
+      apkUpdateCheckingRef.current = true;
       setApkUpdateChecking(true);
       setApkUpdateError(null);
-      if (isManual && fromTray && isDesktopApp) {
-        void showDesktopUpdatePopup({
-          updateInfo: availableApkUpdateRef.current,
-          checking: true,
-          errorMsg: null,
-          dismissedWebVersion,
-          githubUpdateRepo,
-          theme: currentTheme,
-        });
-      }
       try {
         const res = await checkLatestApkRelease(githubUpdateRepo, {
           throwIfNoRepo: isManual,
@@ -198,14 +193,6 @@ export function useAppUpdater({
           }
         } else if (isManual) {
           if (fromTray && isDesktopApp) {
-            void showDesktopUpdatePopup({
-              updateInfo: res,
-              checking: false,
-              errorMsg: null,
-              dismissedWebVersion,
-              githubUpdateRepo,
-              theme: currentTheme,
-            });
             void sendDesktopNotification(
               'Aplikasi Sudah Terbaru',
               `Anda sudah memakai versi terbaru v${res.currentVersion}.`,
@@ -220,20 +207,18 @@ export function useAppUpdater({
         setApkUpdateError(msg);
         if (isManual) {
           if (fromTray && isDesktopApp) {
-            void showDesktopUpdatePopup({
-              updateInfo: availableApkUpdateRef.current,
-              checking: false,
-              errorMsg: msg,
-              dismissedWebVersion,
-              githubUpdateRepo,
-              theme: currentTheme,
-            });
+            void sendDesktopNotification(
+              'Gagal Cek Update',
+              msg,
+              { kind: 'reminder', tag: 'tray_update_error' }
+            );
           } else {
             showToast('Gagal Cek Update', msg, 'warning');
             setApkUpdateModalOpen(true);
           }
         }
       } finally {
+        apkUpdateCheckingRef.current = false;
         setApkUpdateChecking(false);
       }
     },

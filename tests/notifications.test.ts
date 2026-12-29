@@ -347,11 +347,21 @@ describe('changelog, Windows updater, tray menu & sidebar cleanup', () => {
     assert.match(rustSrc, /async fn show_update_popup_window/);
     assert.match(rustSrc, /async fn check_github_release/);
     assert.match(rustSrc, /fn toggle_main_window_visibility/);
-    assert.match(rustSrc, /TrayIconEvent::Click/);
+    assert.match(rustSrc, /TrayIconEvent::DoubleClick/);
     assert.match(rustSrc, /window\.is_minimized\(\)/);
 
     const capsSrc = readFileSync('src-tauri/capabilities/default.json', 'utf8');
     assert.match(capsSrc, /"update-popup"/);
+
+    const popupSrc = readFileSync('src/components/DesktopUpdatePopup.tsx', 'utf8');
+    assert.match(popupSrc, /updateInfoRef/);
+    assert.match(popupSrc, /recheckInFlightRef/);
+    assert.doesNotMatch(popupSrc, /\},\s*\[dismissedWebVersion,\s*githubUpdateRepo,\s*updateInfo\]\)/);
+
+    const updaterSrc = readFileSync('src/hooks/useAppUpdater.ts', 'utf8');
+    assert.match(updaterSrc, /apkUpdateCheckingRef/);
+    assert.doesNotMatch(updaterSrc, /checking:\s*true/);
+    assert.match(updaterSrc, /tray_update_latest/);
 
     const bridgeSrc = readFileSync('src/lib/desktopBridge.ts', 'utf8');
     assert.match(bridgeSrc, /'check-update'/);

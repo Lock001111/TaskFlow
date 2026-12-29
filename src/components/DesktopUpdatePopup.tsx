@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ApkUpdateModal } from './ApkUpdateModal';
 import {
   checkLatestApkRelease,
@@ -25,6 +25,14 @@ export const DesktopUpdatePopup: React.FC = () => {
     getDismissedWebUpdateVersion()
   );
   const [githubUpdateRepo, setGithubUpdateRepo] = useState<string | undefined>(undefined);
+
+  const updateInfoRef = useRef<AppUpdateInfo | null>(null);
+  updateInfoRef.current = updateInfo;
+  const dismissedWebVersionRef = useRef<string>(dismissedWebVersion);
+  dismissedWebVersionRef.current = dismissedWebVersion;
+  const githubUpdateRepoRef = useRef<string | undefined>(githubUpdateRepo);
+  githubUpdateRepoRef.current = githubUpdateRepo;
+  const recheckInFlightRef = useRef(false);
 
   const applyTheme = useCallback((theme?: string | null) => {
     const isDark = theme === 'dark';
@@ -60,11 +68,15 @@ export const DesktopUpdatePopup: React.FC = () => {
   }, []);
 
   const handleRecheck = useCallback(async () => {
+    if (recheckInFlightRef.current) return;
+    recheckInFlightRef.current = true;
     setChecking(true);
     setErrorMsg(null);
     const currentTheme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    const repo = githubUpdateRepoRef.current;
+    const dismissed = dismissedWebVersionRef.current;
     try {
-      const res = await checkLatestApkRelease(githubUpdateRepo, {
+      const res = await checkLatestApkRelease(repo, {
         throwIfNoRepo: true,
       });
       setUpdateInfo(res);
@@ -73,25 +85,26 @@ export const DesktopUpdatePopup: React.FC = () => {
         updateInfo: res,
         checking: false,
         errorMsg: null,
-        dismissedWebVersion,
-        githubUpdateRepo,
+        dismissedWebVersion: dismissed,
+        githubUpdateRepo: repo,
         theme: currentTheme,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memeriksa pembaruan aplikasi.';
       setErrorMsg(msg);
       void setDesktopUpdatePopupPayload({
-        updateInfo,
+        updateInfo: updateInfoRef.current,
         checking: false,
         errorMsg: msg,
-        dismissedWebVersion,
-        githubUpdateRepo,
+        dismissedWebVersion: dismissed,
+        githubUpdateRepo: repo,
         theme: currentTheme,
       });
     } finally {
+      recheckInFlightRef.current = false;
       setChecking(false);
     }
-  }, [dismissedWebVersion, githubUpdateRepo, updateInfo]);
+  }, []);
 
   useEffect(() => {
     try {
@@ -118,13 +131,21 @@ export const DesktopUpdatePopup: React.FC = () => {
     void subscribeDesktopUpdatePopupData((payload) => {
       if (active) applyPayload(payload);
     }).then((cleanup) => {
-      unsubData = cleanup;
+      if (!active) {
+        cleanup();
+      } else {
+        unsubData = cleanup;
+      }
     });
 
     void subscribeDesktopUpdatePopupRefresh(() => {
       if (active) void handleRecheck();
     }).then((cleanup) => {
-      unsubRefresh = cleanup;
+      if (!active) {
+        cleanup();
+      } else {
+        unsubRefresh = cleanup;
+      }
     });
 
     return () => {
