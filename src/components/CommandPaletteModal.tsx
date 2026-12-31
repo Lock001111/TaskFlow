@@ -21,7 +21,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { AppView, CategoryGroup, TaskItem, ThemeMode } from '../types/taskflow';
-import { collectKnownTags, getCategoryColor, hasValidDeadline, toDateStr } from '../lib/utils';
+import { collectKnownTags, getCategoryColor, hasValidDeadline, hasValidReminder, toDateStr } from '../lib/utils';
 
 interface CommandPaletteModalProps {
   open: boolean;
@@ -362,6 +362,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   return (
     <div
       style={zIndex ? { zIndex } : undefined}
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-start justify-center p-3 sm:pt-16 overflow-y-auto"
       onClick={onClose}
     >
@@ -488,6 +490,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                       const catColor = getCategoryColor(categories, t.category);
                       const isOver =
                         hasValidDeadline(t) && t.dueDate && t.dueDate < todayStr;
+                      const isRemMissed =
+                        !hasValidDeadline(t) &&
+                        hasValidReminder(t) &&
+                        Boolean(t.reminderDate && t.reminderDate < todayStr);
                       return (
                         <div
                           key={t.id}
@@ -518,8 +524,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                                 {t.subcategory ? ` / ${t.subcategory}` : ''}
                                 {hasValidDeadline(t) && t.dueDate
                                   ? ` · ${t.dueDate}${isOver ? ' (Terlambat)' : ''}`
-                                  : t.hasReminder && t.reminderDate
-                                  ? ` · Pengingat ${t.reminderDate}`
+                                  : hasValidReminder(t) && t.reminderDate
+                                  ? ` · Pengingat ${t.reminderDate}${isRemMissed ? ' (Terlewat)' : ''}`
                                   : ''}
                               </div>
                             </div>

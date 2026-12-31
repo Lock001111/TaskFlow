@@ -35,6 +35,7 @@ import {
   Inbox,
   Layers,
   LayoutList,
+  LogIn,
   Menu,
   Moon,
   Pin,
@@ -55,9 +56,11 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  APP_VERSION,
   DEFAULT_FLOATING_BAR_ACTIONS,
   MAX_CATEGORIES,
   MAX_CATEGORY_LEN,
+  MAX_CLOUD_LOGS,
   MAX_MANAGED_TAGS,
   MAX_NOTIF_TEMPLATES,
   MAX_TASK_TEMPLATES,
@@ -118,8 +121,10 @@ import {
   updateTaskCalendarLinkInCloud,
   updateTaskCycleOrCompleteInCloud,
   updateTaskDetailsInCloud,
+  type MigrationResult,
   type PulledCloudSnapshot,
 } from './lib/firestoreSync';
+import { mergePendingWithCloudTasks } from './lib/syncConflict';
 import {
   analyzeTwoWayCalendarSync,
   createCalendarEventFromTask,
@@ -323,6 +328,12 @@ export default function App() {
   const [calendarAccessToken, setCalendarAccessToken] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>('local');
+  const [authDisconnectedBanner, setAuthDisconnectedBanner] = useState<{
+    at: string;
+    lastEmail: string | null;
+  } | null>(null);
+  const [pendingMigrationCount, setPendingMigrationCount] = useState(0);
+  const [isRetryingSync, setIsRetryingSync] = useState(false);
   const [dailySyncGateSettled, setDailySyncGateSettled] = useState(false);
   const [dailySyncOverlay, setDailySyncOverlay] = useState<{
     open: boolean;
@@ -478,6 +489,28 @@ export default function App() {
   trashedTasksRef.current = trashedTasks;
   const completedHistoryRef = useRef<CompletedHistoryItem[]>(completedHistory);
   completedHistoryRef.current = completedHistory;
+  const archivedHistoryRef = useRef<CompletedHistoryItem[]>(archivedHistory);
+  archivedHistoryRef.current = archivedHistory;
+  const deletedIdsRef = useRef<Record<string, string>>(deletedIds);
+  deletedIdsRef.current = deletedIds;
+  const manualSignOutRef = useRef<boolean>(false);
+  const prevAuthUidRef = useRef<string | null>(null);
+  const prevAuthEmailRef = useRef<string | null>(null);
+  const prevCalendarConnectedRef = useRef<boolean>(false);
+  const calendarDisconnectNotifiedUidRef = useRef<string | null>(null);
+  const lastSystemSyncAlertAtRef = useRef<number>(0);
+  const migrationInFlightRef = useRef<boolean>(false);
+  const pendingMigrationRef = useRef<{
+    tasks: TaskItem[];
+    trashedTasks: TrashedTaskItem[];
+    completedHistory: CompletedHistoryItem[];
+    archivedHistory: CompletedHistoryItem[];
+  }>({
+    tasks: [],
+    trashedTasks: [],
+    completedHistory: [],
+    archivedHistory: [],
+  });
   const lastCloudErrorToastRef = useRef<number>(0);
   const runUrgentCheckRef = useRef<() => Promise<void>>(async () => {});
   const urgentCheckInFlightRef = useRef<boolean>(false);
@@ -612,6 +645,202 @@ export default function App() {
     []
   );
 
+  const pushSyncInAppNotification = useCallback(
+    (entry: {
+      taskId: 'auth_disconnected' | 'calendar_disconnected' | 'sync_alert';
+      title: string;
+      body: string;
+      urgent: boolean;
+    }) => {
+      const nowIso = new Date().toISOString();
+      const newEntry: InAppNotification = {
+        id: uid('notif'),
+        title: entry.title,
+        body: entry.body,
+        taskId: entry.taskId,
+        urgent: entry.urgent,
+        createdAt: nowIso,
+        read: false,
+        kind: 'sync_alert',
+      };
+      setInAppNotifications((prev) => {
+        const filtered = prev.filter((n) => !(n.taskId === entry.taskId && !n.read));
+        return [newEntry, ...filtered].slice(0, 60);
+      });
+    },
+    []
+  );
+
+  const notifySyncIssueSystem = useCallback(
+    (title: string, body: string, tag: string, force = false) => {
+      const now = Date.now();
+      const isHiddenOrDesktop =
+        isTauriDesktopRuntime() ||
+        (typeof document !== 'undefined' && document.visibilityState !== 'visible');
+      if (!force && !isHiddenOrDesktop) return;
+      if (!force && now - lastSystemSyncAlertAtRef.current < 5 * 60_000) return;
+      lastSystemSyncAlertAtRef.current = now;
+      if (isTauriDesktopRuntime()) {
+        void sendDesktopNotification(title, body, { kind: 'reminder', tag });
+      } else {
+        void dispatchSystemPushNotification(
+          title,
+          body,
+          tag,
+          force,
+          tag,
+          undefined,
+          'reminder',
+          undefined,
+          { dedupeTag: true }
+        );
+      }
+    },
+    []
+  );
+
+  const updatePendingMigrationState = useCallback(
+    (next: {
+      tasks: TaskItem[];
+      trashedTasks: TrashedTaskItem[];
+      completedHistory: CompletedHistoryItem[];
+      archivedHistory: CompletedHistoryItem[];
+    }) => {
+      pendingMigrationRef.current = next;
+      const total =
+        next.tasks.length +
+        next.trashedTasks.length +
+        next.completedHistory.length +
+        next.archivedHistory.length;
+      setPendingMigrationCount(total);
+    },
+    []
+  );
+
+  const applyMigrationOutcome = useCallback(
+    (userId: string, res: MigrationResult, opts?: { quietIfEmpty?: boolean }) => {
+      updatePendingMigrationState({
+        tasks: res.pendingTasks,
+        trashedTasks: res.pendingTrash,
+        completedHistory: res.pendingHistory,
+        archivedHistory: res.pendingArchive,
+      });
+
+      const pendingTotal =
+        res.pendingTasks.length +
+        res.pendingTrash.length +
+        res.pendingHistory.length +
+        res.pendingArchive.length;
+      const failedTotal =
+        res.failedTaskIds.length +
+        res.failedTrashIds.length +
+        res.failedHistoryIds.length +
+        res.failedArchiveIds.length;
+      const mergedTotal =
+        res.uploadedTasks +
+        res.updatedTasks +
+        res.uploadedTrash +
+        res.uploadedHistory +
+        res.uploadedArchive;
+
+      if (!res.listFailed && pendingTotal === 0) {
+        migratedUidRef.current = userId;
+      }
+
+      if (res.listFailed || failedTotal > 0 || pendingTotal > 0) {
+        const pendingParts: string[] = [];
+        if (res.pendingTasks.length > 0) pendingParts.push(`${res.pendingTasks.length} tugas`);
+        if (res.pendingTrash.length > 0) pendingParts.push(`${res.pendingTrash.length} sampah`);
+        if (res.pendingHistory.length > 0) pendingParts.push(`${res.pendingHistory.length} riwayat`);
+        if (res.pendingArchive.length > 0) pendingParts.push(`${res.pendingArchive.length} arsip`);
+        const pendingDesc =
+          pendingParts.length > 0
+            ? `${pendingParts.join(', ')} disimpan lokal sementara dan tidak akan tertimpa. Sistem akan mengunggah ulang saat koneksi pulih.`
+            : 'Sebagian data lokal belum selesai diunggah. Data tetap aman di perangkat ini.';
+        showToast('Data Lokal Menunggu Sinkronisasi', pendingDesc, 'warning', { durationMs: 6000 });
+        pushSyncInAppNotification({
+          taskId: 'sync_alert',
+          title: 'Data Lokal Belum Terunggah',
+          body: pendingDesc,
+          urgent: true,
+        });
+        setCloudStatus('error');
+        pendingOnlineAutoSyncRef.current = true;
+        try {
+          window.localStorage.setItem('TaskFlowPro_PendingOnlineSync_v1', '1');
+        } catch {
+          // Ignore storage errors
+        }
+        return;
+      }
+
+      if (mergedTotal > 0 && !opts?.quietIfEmpty) {
+        const parts: string[] = [];
+        if (res.uploadedTasks > 0) parts.push(`${res.uploadedTasks} tugas baru`);
+        if (res.updatedTasks > 0) parts.push(`${res.updatedTasks} tugas diperbarui`);
+        if (res.uploadedTrash > 0) parts.push(`${res.uploadedTrash} sampah`);
+        if (res.uploadedHistory > 0) parts.push(`${res.uploadedHistory} riwayat`);
+        if (res.uploadedArchive > 0) parts.push(`${res.uploadedArchive} arsip`);
+        const summary = `Berhasil menggabungkan ${parts.join(', ')} dari perangkat ini ke cloud tanpa menghapus data perangkat lain.`;
+        showToast('Data Lokal Digabung ke Cloud', summary, 'success', { durationMs: 5500 });
+        pushSyncInAppNotification({
+          taskId: 'sync_alert',
+          title: 'Data Lokal Digabung ke Cloud',
+          body: summary,
+          urgent: false,
+        });
+      }
+    },
+    [pushSyncInAppNotification, showToast, updatePendingMigrationState]
+  );
+
+  const runPendingMigrationRetry = useCallback(
+    async (userId: string, opts?: { quietIfEmpty?: boolean }): Promise<boolean> => {
+      const pending = pendingMigrationRef.current;
+      const hasPending =
+        pending.tasks.length > 0 ||
+        pending.trashedTasks.length > 0 ||
+        pending.completedHistory.length > 0 ||
+        pending.archivedHistory.length > 0;
+      if (!hasPending && migratedUidRef.current === userId) return true;
+      if (migrationInFlightRef.current) return false;
+      migrationInFlightRef.current = true;
+      try {
+        const sourceTasks = hasPending ? pending.tasks : tasksRef.current;
+        const sourceHistory = hasPending ? pending.completedHistory : completedHistoryRef.current;
+        const sourceTrash = hasPending ? pending.trashedTasks : trashedTasksRef.current;
+        const sourceArchive = hasPending ? pending.archivedHistory : archivedHistoryRef.current;
+        const res = await migrateLocalDataToCloud(
+          userId,
+          sourceTasks,
+          sourceHistory,
+          settingsRef.current,
+          deletedIdsRef.current,
+          sourceTrash,
+          sourceArchive
+        );
+        applyMigrationOutcome(userId, res, opts);
+        return (
+          !res.listFailed &&
+          res.pendingTasks.length === 0 &&
+          res.pendingTrash.length === 0 &&
+          res.pendingHistory.length === 0 &&
+          res.pendingArchive.length === 0
+        );
+      } catch (err) {
+        console.error('Retry migration failed:', err);
+        setCloudStatus('error');
+        return false;
+      } finally {
+        migrationInFlightRef.current = false;
+      }
+    },
+    [applyMigrationOutcome]
+  );
+
+  const runPendingMigrationRetryRef = useRef(runPendingMigrationRetry);
+  runPendingMigrationRetryRef.current = runPendingMigrationRetry;
+
   const trackCloudWrite = useCallback(
     (promise: Promise<unknown>, context = 'Sinkronisasi Cloud') => {
       promise
@@ -651,9 +880,10 @@ export default function App() {
             lastCloudErrorToastRef.current = now;
             showToast('Sinkronisasi Cloud Tertunda', detail, 'warning');
           }
+          notifySyncIssueSystem('Sinkronisasi Cloud Tertunda', detail, 'cloud_sync_error');
         });
     },
-    [showToast]
+    [notifySyncIssueSystem, showToast]
   );
 
   const syncNotifStateToCloud = useCallback(
@@ -665,7 +895,12 @@ export default function App() {
     ) => {
       if (!user) return;
       const cloudSafeNotifs = nextNotifs
-        .filter((n) => n.kind !== 'app_update' && n.taskId !== 'app_update')
+        .filter(
+          (n) =>
+            n.kind !== 'app_update' &&
+            n.taskId !== 'app_update' &&
+            n.kind !== 'sync_alert'
+        )
         .slice(0, 40);
       trackCloudWrite(
         syncNotificationsToCloud(
@@ -741,14 +976,14 @@ export default function App() {
 
   const buildPayload = useCallback(
     (overrides?: Partial<PersistedAppPayload>): PersistedAppPayload => ({
-      appVersion: '5.0',
+      appVersion: APP_VERSION,
       exportedAt: new Date().toISOString(),
       lastOwnerUid: user?.uid ?? lastOwnerUidRef.current ?? null,
       tasks,
       trashedTasks,
       completedHistory,
       archivedHistory,
-      activityLogs: activityLogs.slice(0, 500),
+      activityLogs: activityLogs.slice(0, MAX_CLOUD_LOGS),
       deletedIds,
       sentNotifications,
       inAppNotifications: inAppNotifications.slice(0, 80),
@@ -782,7 +1017,7 @@ export default function App() {
         action,
         description,
       };
-      setActivityLogs((prev) => [entry, ...prev].slice(0, 500));
+      setActivityLogs((prev) => [entry, ...prev].slice(0, MAX_CLOUD_LOGS));
       if (user) {
         trackCloudWrite(addActivityLogToCloud(user.uid, entry), 'Log aktivitas cloud');
       }
@@ -1163,8 +1398,13 @@ export default function App() {
       if (snap.notifications) {
         applyCloudNotificationsPayload(snap.notifications);
       }
-      tasksRef.current = snap.tasks;
-      setTasks(snap.tasks);
+      const mergedTasks = mergePendingWithCloudTasks(
+        snap.tasks,
+        pendingMigrationRef.current.tasks,
+        deletedIdsRef.current
+      );
+      tasksRef.current = mergedTasks;
+      setTasks(mergedTasks);
       const validTrash = purgeExpiredTrashedTasks(snap.trashedTasks);
       const validIds = new Set(validTrash.map((item) => item.id));
       snap.trashedTasks.forEach((item) => {
@@ -1278,6 +1518,14 @@ export default function App() {
           try {
             await refreshFirestoreConnection();
             await flushPendingCloudWrites(2000);
+            if (
+              pendingMigrationRef.current.tasks.length > 0 ||
+              pendingMigrationRef.current.trashedTasks.length > 0 ||
+              pendingMigrationRef.current.completedHistory.length > 0 ||
+              pendingMigrationRef.current.archivedHistory.length > 0
+            ) {
+              await runPendingMigrationRetryRef.current(uid, { quietIfEmpty: false });
+            }
             const snap = await pullUserCloudSnapshotFromServer(uid, pullTimeoutMs);
             applyPulledCloudSnapshot(uid, snap);
             const syncedNowMs = Date.now();
@@ -1390,6 +1638,12 @@ export default function App() {
                 { kind: 'reminder', tag: 'tray_sync_offline' }
               );
             }
+          } else {
+            notifySyncIssueSystem(
+              'TaskFlow Pro Belum Sinkron',
+              'Tidak dapat menghubungi cloud. Data lokal tetap aman dan akan disinkronkan ulang otomatis.',
+              'cloud_sync_offline'
+            );
           }
         }
 
@@ -1418,10 +1672,82 @@ export default function App() {
 
     const unsubAuth = subscribeAuthState((authUser, token) => {
       window.clearTimeout(authFallbackTimer);
+      const prevUid = prevAuthUidRef.current;
+      const prevEmail = prevAuthEmailRef.current;
+      const prevCalConnected = prevCalendarConnectedRef.current;
+
       setUser(authUser);
       setCalendarAccessToken(token);
       setAuthResolved(true);
-      if (!authUser) {
+
+      if (authUser) {
+        manualSignOutRef.current = false;
+        setAuthDisconnectedBanner(null);
+        if (
+          prevUid === authUser.uid &&
+          prevCalConnected &&
+          !token &&
+          calendarDisconnectNotifiedUidRef.current !== authUser.uid
+        ) {
+          calendarDisconnectNotifiedUidRef.current = authUser.uid;
+          showToast(
+            'Koneksi Google Calendar Terputus',
+            'Sesi kalender habis. Klik "Hubungkan GCal" di menu samping untuk menyambungkan ulang.',
+            'warning',
+            { durationMs: 6500 }
+          );
+          pushSyncInAppNotification({
+            taskId: 'calendar_disconnected',
+            title: 'Google Calendar Perlu Dihubungkan Ulang',
+            body: 'Sesi akses Google Calendar telah berakhir. Sinkronisasi tugas cloud tetap berjalan normal.',
+            urgent: false,
+          });
+        }
+        if (token) {
+          calendarDisconnectNotifiedUidRef.current = null;
+        }
+        prevAuthUidRef.current = authUser.uid;
+        prevAuthEmailRef.current = authUser.email || authUser.displayName || null;
+        prevCalendarConnectedRef.current = Boolean(token);
+        try {
+          window.localStorage.setItem(
+            'TaskFlowPro_LastActiveAuth_v1',
+            JSON.stringify({
+              uid: authUser.uid,
+              email: prevAuthEmailRef.current,
+            })
+          );
+        } catch {
+          // Ignore storage errors
+        }
+      } else {
+        let persistedLastEmail: string | null = null;
+        let hadPersistedAuth = false;
+        try {
+          const rawLastAuth = window.localStorage.getItem('TaskFlowPro_LastActiveAuth_v1');
+          if (rawLastAuth) {
+            const parsed = JSON.parse(rawLastAuth) as { uid?: string; email?: string | null };
+            if (parsed && typeof parsed.uid === 'string' && parsed.uid.length > 0) {
+              hadPersistedAuth = true;
+              persistedLastEmail = typeof parsed.email === 'string' ? parsed.email : null;
+            }
+          }
+          if (manualSignOutRef.current) {
+            window.localStorage.removeItem('TaskFlowPro_LastActiveAuth_v1');
+          }
+        } catch {
+          // Ignore storage errors
+        }
+        const wasUnexpectedDisconnect = Boolean(
+          (prevUid || hadPersistedAuth) && !manualSignOutRef.current
+        );
+        const disconnectedEmail = prevEmail || persistedLastEmail;
+        prevAuthUidRef.current = null;
+        prevAuthEmailRef.current = null;
+        prevCalendarConnectedRef.current = false;
+        calendarDisconnectNotifiedUidRef.current = null;
+        manualSignOutRef.current = false;
+
         migratedUidRef.current = null;
         resetFirestoreSyncSessionCache();
         setCloudStatus('local');
@@ -1433,6 +1759,25 @@ export default function App() {
         setDailySyncOverlay((prev) => (prev.open ? { ...prev, open: false } : prev));
         dailySyncGateSettledRef.current = true;
         setDailySyncGateSettled(true);
+
+        if (wasUnexpectedDisconnect) {
+          const emailLabel = disconnectedEmail ? ` (${disconnectedEmail})` : '';
+          const msg = `Sesi login Google${emailLabel} terputus atau berakhir. Perubahan baru sementara disimpan lokal — silakan login ulang untuk melanjutkan sinkronisasi cloud.`;
+          setAuthDisconnectedBanner({ at: new Date().toISOString(), lastEmail: disconnectedEmail });
+          showToast('Sesi Google Terputus', msg, 'warning', { durationMs: 7500 });
+          pushSyncInAppNotification({
+            taskId: 'auth_disconnected',
+            title: 'Sesi Login Google Terputus',
+            body: msg,
+            urgent: true,
+          });
+          notifySyncIssueSystem('Sesi Login Google Terputus', msg, 'auth_disconnected', true);
+          try {
+            window.localStorage.removeItem('TaskFlowPro_LastActiveAuth_v1');
+          } catch {
+            // Ignore storage errors
+          }
+        }
       }
     });
     const unsubTokenBridge = subscribeCloudAuthBridge((sessionJson) => {
@@ -1443,7 +1788,7 @@ export default function App() {
       unsubAuth();
       unsubTokenBridge();
     };
-  }, []);
+  }, [notifySyncIssueSystem, pushSyncInAppNotification, showToast]);
 
   useEffect(() => {
     if (!hydrated || !authResolved) return;
@@ -1470,28 +1815,56 @@ export default function App() {
 
     (async () => {
       setCloudStatus('syncing');
-      if (migratedUidRef.current !== user.uid) {
+      if (migratedUidRef.current !== user.uid && !migrationInFlightRef.current) {
+        migrationInFlightRef.current = true;
         try {
+          let migRes: MigrationResult;
           if (isCrossAccountSwitch && activePayloadForMigration) {
-            await migrateLocalDataToCloud(
+            migRes = await migrateLocalDataToCloud(
               user.uid,
               [],
               [],
               activePayloadForMigration.settings,
-              {}
+              {},
+              [],
+              []
             );
           } else {
-            await migrateLocalDataToCloud(
+            migRes = await migrateLocalDataToCloud(
               user.uid,
-              tasks,
-              completedHistory,
-              settings,
-              deletedIds
+              tasksRef.current,
+              completedHistoryRef.current,
+              settingsRef.current,
+              deletedIdsRef.current,
+              trashedTasksRef.current,
+              archivedHistoryRef.current
             );
           }
-          migratedUidRef.current = user.uid;
+          if (!cancelled) {
+            applyMigrationOutcome(user.uid, migRes);
+          }
         } catch (migErr) {
           console.error('Cloud migration warning:', migErr);
+          if (!cancelled) {
+            updatePendingMigrationState({
+              tasks: isCrossAccountSwitch ? [] : [...tasksRef.current],
+              trashedTasks: isCrossAccountSwitch ? [] : [...trashedTasksRef.current],
+              completedHistory: isCrossAccountSwitch ? [] : [...completedHistoryRef.current],
+              archivedHistory: isCrossAccountSwitch ? [] : [...archivedHistoryRef.current],
+            });
+            setCloudStatus('error');
+            const errMsg =
+              'Gagal memeriksa/menggabungkan data lokal ke cloud. Tugas lokal tetap aman dan akan dicoba ulang saat koneksi pulih.';
+            showToast('Migrasi Cloud Tertunda', errMsg, 'warning', { durationMs: 6500 });
+            pushSyncInAppNotification({
+              taskId: 'sync_alert',
+              title: 'Migrasi Cloud Tertunda',
+              body: errMsg,
+              urgent: true,
+            });
+          }
+        } finally {
+          migrationInFlightRef.current = false;
         }
       }
       if (cancelled) return;
@@ -1511,15 +1884,20 @@ export default function App() {
         unsubCloud = subscribeToUserCloudData(user.uid, {
           onWorkspaceUpdate: (partial) => {
             applyCloudWorkspacePartial(partial);
-            setCloudStatus('synced');
+            setCloudStatus((cur) => (pendingMigrationRef.current.tasks.length > 0 ? cur : 'synced'));
           },
           onNotificationsSync: (notifPayload) => {
             applyCloudNotificationsPayload(notifPayload);
           },
           onTasksUpdate: (cloudTasks) => {
-            tasksRef.current = cloudTasks;
-            setTasks(cloudTasks);
-            setCloudStatus('synced');
+            const mergedTasks = mergePendingWithCloudTasks(
+              cloudTasks,
+              pendingMigrationRef.current.tasks,
+              deletedIdsRef.current
+            );
+            tasksRef.current = mergedTasks;
+            setTasks(mergedTasks);
+            setCloudStatus((cur) => (pendingMigrationRef.current.tasks.length > 0 ? cur : 'synced'));
           },
           onTrashUpdate: (cloudTrash) => {
             const validTrash = purgeExpiredTrashedTasks(cloudTrash);
@@ -1564,17 +1942,16 @@ export default function App() {
               }
             }
             const now = Date.now();
+            const msg =
+              err instanceof Error ? err.message : 'Gagal mengambil data terbaru dari server.';
             if (
               (typeof navigator === 'undefined' || navigator.onLine) &&
               now - lastCloudErrorToastRef.current > 20000
             ) {
               lastCloudErrorToastRef.current = now;
-              showToast(
-                'Sinkronisasi Cloud Terganggu',
-                err instanceof Error ? err.message : 'Gagal mengambil data terbaru dari server.',
-                'warning'
-              );
+              showToast('Sinkronisasi Cloud Terganggu', msg, 'warning');
             }
+            notifySyncIssueSystem('Sinkronisasi Cloud Terganggu', msg, 'cloud_listener_error');
           },
         });
       } catch (err) {
@@ -1617,6 +1994,15 @@ export default function App() {
         showToast('Google Calendar', message, 'warning');
         if (message.includes('401')) {
           setCalendarAccessToken(null);
+          if (userRef.current && calendarDisconnectNotifiedUidRef.current !== userRef.current.uid) {
+            calendarDisconnectNotifiedUidRef.current = userRef.current.uid;
+            pushSyncInAppNotification({
+              taskId: 'calendar_disconnected',
+              title: 'Google Calendar Perlu Dihubungkan Ulang',
+              body: 'Sesi Google Calendar kedaluwarsa (401). Silakan hubungkan ulang akun Google Calendar.',
+              urgent: false,
+            });
+          }
         }
       } finally {
         setIsLoadingCalendar(false);
@@ -1717,10 +2103,17 @@ export default function App() {
           sentNotificationsRef.current = nextSentMap;
           setSentNotifications(nextSentMap);
           const clearedCutoff = notificationsClearedAtRef.current;
+          const cutoffMs = clearedCutoff ? Date.parse(clearedCutoff) : NaN;
           const mergedNotifs =
             res.newInApp.length > 0
               ? [...res.newInApp, ...inAppNotificationsRef.current]
-                  .filter((n) => !clearedCutoff || n.createdAt > clearedCutoff)
+                  .filter((n) => {
+                    if (!clearedCutoff) return true;
+                    const nMs = Date.parse(n.createdAt);
+                    return Number.isFinite(nMs) && Number.isFinite(cutoffMs)
+                      ? nMs > cutoffMs
+                      : n.createdAt > clearedCutoff;
+                  })
                   .slice(0, 80)
               : inAppNotificationsRef.current;
           if (res.newInApp.length > 0) {
@@ -2346,9 +2739,12 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     setIsSigningIn(true);
     try {
+      manualSignOutRef.current = false;
       const res = await googleSignIn();
+      setAuthDisconnectedBanner(null);
       setUser(res.user);
       if (res.accessToken) {
+        calendarDisconnectNotifiedUidRef.current = null;
         setCalendarAccessToken(res.accessToken);
         refreshGoogleCalendarData(res.accessToken);
       }
@@ -2369,6 +2765,7 @@ export default function App() {
     setIsSigningIn(true);
     try {
       const res = await connectGoogleCalendar();
+      calendarDisconnectNotifiedUidRef.current = null;
       setCalendarAccessToken(res.accessToken);
       showToast(
         'Google Calendar Terhubung',
@@ -2385,7 +2782,27 @@ export default function App() {
   };
 
   const handleGoogleSignOut = async () => {
-    await googleSignOut();
+    manualSignOutRef.current = true;
+    setAuthDisconnectedBanner(null);
+    try {
+      window.localStorage.removeItem('TaskFlowPro_LastActiveAuth_v1');
+    } catch {
+      // Ignore storage errors
+    }
+    updatePendingMigrationState({
+      tasks: [],
+      trashedTasks: [],
+      completedHistory: [],
+      archivedHistory: [],
+    });
+    try {
+      await googleSignOut();
+    } catch (err) {
+      manualSignOutRef.current = false;
+      const message = err instanceof Error ? err.message : 'Gagal keluar dari akun Google';
+      showToast('Gagal Keluar Akun', message, 'danger');
+      return;
+    }
     setUser(null);
     setCalendarAccessToken(null);
     setCalendars([]);
@@ -4545,6 +4962,22 @@ export default function App() {
           void handleCheckApkUpdateRef.current(true);
         } else {
           pendingUrlActionsRef.current.openUpdateModal = true;
+        }
+      },
+      onOpenRelogin: () => {
+        launchedFromWidgetRef.current = null;
+        setCurrentView('settings');
+        setSettingsTab('sync');
+        if (!userRef.current) {
+          setAuthDisconnectedBanner((prev) =>
+            prev || { at: new Date().toISOString(), lastEmail: prevAuthEmailRef.current }
+          );
+          showToast(
+            'Perlu Login Ulang',
+            'Silakan masuk kembali dengan akun Google agar data HP dan PC sinkron.',
+            'warning',
+            { durationMs: 6500 }
+          );
         }
       },
     }).then((cleanup) => {
@@ -6828,6 +7261,88 @@ export default function App() {
                 </button>
               )}
             </div>
+
+            {/* Auth Disconnect Banner (visible even when sidebar is closed) */}
+            {!user && authDisconnectedBanner && (
+              <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/45 px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-start sm:items-center gap-2 text-xs font-semibold text-rose-800 dark:text-rose-200 min-w-0 flex-1">
+                  <CloudOff className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5 sm:mt-0" />
+                  <span className="leading-snug">
+                    Sesi login Google
+                    {authDisconnectedBanner.lastEmail ? ` (${authDisconnectedBanner.lastEmail})` : ''}{' '}
+                    terputus. Perubahan baru disimpan lokal — login ulang agar tetap sinkron.
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={isSigningIn}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    {isSigningIn ? 'Masuk...' : 'Login Ulang'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuthDisconnectedBanner(null)}
+                    aria-label="Tutup peringatan sesi terputus"
+                    className="p-1.5 rounded-lg text-rose-600 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Cloud Sync Issue / Pending Local Merge Banner */}
+            {user && (cloudStatus === 'error' || pendingMigrationCount > 0) && (
+              <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-start sm:items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200 min-w-0 flex-1">
+                  <CloudOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+                  <span className="leading-snug">
+                    {pendingMigrationCount > 0
+                      ? `${pendingMigrationCount} data lokal belum terunggah ke cloud (aman di perangkat ini, tidak akan tertimpa).`
+                      : 'Sedang tidak sinkron dengan cloud. Perubahan tersimpan lokal hingga koneksi pulih.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isRetryingSync}
+                  onClick={async () => {
+                    if (!user) return;
+                    setIsRetryingSync(true);
+                    setCloudStatus('syncing');
+                    try {
+                      await refreshFirestoreConnection();
+                      await flushPendingCloudWrites(2000);
+                      const ok = await runPendingMigrationRetry(user.uid, { quietIfEmpty: false });
+                      if (ok) {
+                        const pulled = await pullUserCloudSnapshotFromServer(user.uid, 8500);
+                        applyPulledCloudSnapshot(user.uid, pulled);
+                        setCloudStatus('synced');
+                        showToast('Sinkronisasi Pulih', 'Semua data lokal & cloud sudah sinkron.', 'success');
+                      } else {
+                        setCloudStatus('error');
+                      }
+                    } catch (err) {
+                      setCloudStatus('error');
+                      showToast(
+                        'Sinkronisasi Masih Gagal',
+                        err instanceof Error ? err.message : 'Periksa koneksi internet Anda.',
+                        'warning'
+                      );
+                    } finally {
+                      setIsRetryingSync(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer shrink-0 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRetryingSync ? 'animate-spin' : ''}`} />
+                  {isRetryingSync ? 'Menyinkron...' : 'Sinkron Ulang'}
+                </button>
+              </div>
+            )}
 
             {/* Urgent Push Notification Banner */}
             {urgentUnreadCount > 0 && (
@@ -9206,9 +9721,12 @@ export default function App() {
                 calendars={calendars}
                 settings={settings}
                 tasks={tasks}
+                completedHistory={completedHistory}
+                archivedHistory={archivedHistory}
                 internalBackups={internalBackups}
                 pushPermission={pushPermission}
                 trashedCount={trashedTasks.length}
+                activityLogsCount={activityLogs.length}
                 onOpenTrash={() => setTrashModalOpen(true)}
                 onRunAutoArchiveNow={() => runAutoArchive(false)}
                 onEditTask={(id) => {
@@ -9225,13 +9743,16 @@ export default function App() {
                   try {
                     setCloudStatus('syncing');
                     await refreshFirestoreConnection();
-                    await migrateLocalDataToCloud(
+                    const migRes = await migrateLocalDataToCloud(
                       user.uid,
-                      tasks,
-                      completedHistory,
-                      settings,
-                      deletedIds
+                      tasksRef.current,
+                      completedHistoryRef.current,
+                      settingsRef.current,
+                      deletedIdsRef.current,
+                      trashedTasksRef.current,
+                      archivedHistoryRef.current
                     );
+                    applyMigrationOutcome(user.uid, migRes, { quietIfEmpty: true });
                     const pulled = await pullUserCloudSnapshot(user.uid);
                     if (pulled.workspace) {
                       const partial = pulled.workspace;
@@ -9248,21 +9769,39 @@ export default function App() {
                         pinnedHeaders: partial.pinnedHeaders || prev.pinnedHeaders,
                       }));
                     } else {
-                      await syncWorkspaceSettingsToCloud(user.uid, settings);
+                      await syncWorkspaceSettingsToCloud(user.uid, settingsRef.current);
                     }
-                    setTasks(pulled.tasks);
+                    const mergedTasks = mergePendingWithCloudTasks(
+                      pulled.tasks,
+                      pendingMigrationRef.current.tasks,
+                      deletedIdsRef.current
+                    );
+                    tasksRef.current = mergedTasks;
+                    setTasks(mergedTasks);
                     setTrashedTasks(purgeExpiredTrashedTasks(pulled.trashedTasks));
                     setCompletedHistory(pulled.completedHistory);
                     setArchivedHistory(pulled.archivedHistory);
                     if (pulled.activityLogs.length > 0) {
                       setActivityLogs(pulled.activityLogs);
                     }
-                    setCloudStatus('synced');
-                    showToast(
-                      'Sinkronisasi Cloud Selesai',
-                      `${pulled.tasks.length} tugas dimuat dari cloud.`,
-                      'success'
-                    );
+                    const hasPending =
+                      migRes.listFailed ||
+                      migRes.pendingTasks.length > 0 ||
+                      migRes.pendingTrash.length > 0 ||
+                      migRes.pendingHistory.length > 0 ||
+                      migRes.pendingArchive.length > 0;
+                    setCloudStatus(hasPending ? 'error' : 'synced');
+                    if (!hasPending) {
+                      const mergeNotes: string[] = [];
+                      if (migRes.uploadedTasks > 0) mergeNotes.push(`+${migRes.uploadedTasks} baru`);
+                      if (migRes.updatedTasks > 0) mergeNotes.push(`${migRes.updatedTasks} diperbarui`);
+                      const mergeSuffix = mergeNotes.length > 0 ? ` (${mergeNotes.join(', ')})` : '';
+                      showToast(
+                        'Sinkronisasi Cloud Selesai',
+                        `${mergedTasks.length} tugas tersinkron${mergeSuffix}.`,
+                        'success'
+                      );
+                    }
                   } catch (err) {
                     setCloudStatus('error');
                     showToast(
@@ -9702,8 +10241,6 @@ export default function App() {
                     ),
                   });
                 }}
-                completedHistory={completedHistory}
-                archivedHistory={archivedHistory}
                 knownTags={knownTags}
                 onAddManagedTag={handleAddManagedTag}
                 onRenameManagedTag={handleRenameManagedTag}

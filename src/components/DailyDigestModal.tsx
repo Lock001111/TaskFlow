@@ -118,7 +118,7 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
     tasks
       .filter((t) => t.status === 'active' && !selectedSet.has(t.id))
       .forEach((t) => {
-        const d = hasValidDeadline(t) ? t.dueDate : t.hasReminder ? t.reminderDate || null : null;
+        const d = hasValidDeadline(t) ? t.dueDate : hasValidReminder(t) ? t.reminderDate || null : null;
         if (d && loadMap.has(d)) {
           loadMap.set(d, (loadMap.get(d) || 0) + 1);
         }
@@ -146,6 +146,8 @@ export const DailyDigestModal: React.FC<DailyDigestModalProps> = ({
   return (
     <div
       style={zIndex ? { zIndex } : undefined}
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >

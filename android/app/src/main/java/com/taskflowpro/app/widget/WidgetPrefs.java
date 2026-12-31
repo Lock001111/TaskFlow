@@ -1,14 +1,19 @@
 package com.taskflowpro.app.widget;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import com.taskflowpro.app.MainActivity;
 import com.taskflowpro.app.R;
 import org.json.JSONArray;
@@ -39,6 +44,10 @@ public final class WidgetPrefs {
     private static final String CLOUD_AUTH_KEY = "cloud_auth_session_json";
     private static final String LAST_SYNC_AT_MS_KEY = "last_sync_at_ms";
     private static final String LAST_SYNC_STATUS_KEY = "last_sync_status";
+    private static final String AUTH_EXPIRED_NOTIF_SENT_MS_KEY = "auth_expired_notif_sent_ms";
+    private static final long AUTH_EXPIRED_NOTIF_COOLDOWN_MS = 24L * 60L * 60L * 1000L;
+    private static final String AUTH_SYNC_CHANNEL_ID = "taskflow_account_sync";
+    private static final int AUTH_EXPIRED_NOTIF_ID = 74902;
     private static final String CAPACITOR_SNAPSHOT_KEY = "TaskFlowPro_WidgetSnapshot_v1";
 
     public static final String SYNC_STATUS_CLOUD = "cloud";
@@ -178,6 +187,7 @@ public final class WidgetPrefs {
                 editor.remove(SNAPSHOT_KEY)
                     .remove(LAST_SYNC_AT_MS_KEY)
                     .remove(LAST_SYNC_STATUS_KEY)
+                    .remove(AUTH_EXPIRED_NOTIF_SENT_MS_KEY)
                     .apply();
                 shouldBroadcast = true;
             } else {
@@ -194,6 +204,7 @@ public final class WidgetPrefs {
                     editor.putString(SNAPSHOT_KEY, json)
                         .putLong(LAST_SYNC_AT_MS_KEY, nowMs)
                         .putString(LAST_SYNC_STATUS_KEY, SYNC_STATUS_APP)
+                        .remove(AUTH_EXPIRED_NOTIF_SENT_MS_KEY)
                         .apply();
                     if (!nextSig.equals(cachedSnapshotSig) || !SYNC_STATUS_APP.equals(prevStatus)) {
                         cachedSnapshotSig = nextSig;
@@ -204,12 +215,16 @@ public final class WidgetPrefs {
                     editor.putString(SNAPSHOT_KEY, json)
                         .putLong(LAST_SYNC_AT_MS_KEY, nowMs)
                         .putString(LAST_SYNC_STATUS_KEY, SYNC_STATUS_APP)
+                        .remove(AUTH_EXPIRED_NOTIF_SENT_MS_KEY)
                         .apply();
                     shouldBroadcast = true;
                 }
             }
         }
 
+        if (!clearing) {
+            cancelAuthExpiredNotification(appCtx);
+        }
         if (shouldBroadcast) {
             broadcastUpdateAllWidgetsAsync(appCtx);
         }
@@ -410,6 +425,7 @@ public final class WidgetPrefs {
                     .putString(SNAPSHOT_KEY, pulledSnap.toString())
                     .putLong(LAST_SYNC_AT_MS_KEY, nowMs)
                     .putString(LAST_SYNC_STATUS_KEY, SYNC_STATUS_CLOUD)
+                    .remove(AUTH_EXPIRED_NOTIF_SENT_MS_KEY)
                     .apply();
                 if (!nextSig.equals(cachedSnapshotSig) || !SYNC_STATUS_CLOUD.equals(prevStatus) || labelMinuteChanged) {
                     cachedSnapshotSig = nextSig;
@@ -420,6 +436,7 @@ public final class WidgetPrefs {
             }
         }
 
+        cancelAuthExpiredNotification(appCtx);
         if (changed) {
             broadcastUpdateAllWidgetsAsync(appCtx);
         }
@@ -437,12 +454,109 @@ public final class WidgetPrefs {
             if (atMs > 0L) {
                 editor.putLong(LAST_SYNC_AT_MS_KEY, atMs);
             }
+            if (SYNC_STATUS_CLOUD.equals(status) || SYNC_STATUS_APP.equals(status)) {
+                editor.remove(AUTH_EXPIRED_NOTIF_SENT_MS_KEY);
+            }
             editor.apply();
             changed = !status.equals(prevStatus);
+        }
+        if (SYNC_STATUS_AUTH_EXPIRED.equals(status)) {
+            WIDGET_UPDATE_EXECUTOR.execute(() -> maybeShowAuthExpiredNotification(appCtx));
+        } else if (SYNC_STATUS_CLOUD.equals(status) || SYNC_STATUS_APP.equals(status)) {
+            cancelAuthExpiredNotification(appCtx);
         }
         if (changed) {
             broadcastUpdateAllWidgetsAsync(appCtx);
         }
+    }
+
+    private static void cancelAuthExpiredNotification(Context context) {
+        if (context == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(AUTH_EXPIRED_NOTIF_ID);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static void maybeShowAuthExpiredNotification(Context context) {
+        if (context == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                int perm = context.checkSelfPermission("android.permission.POST_NOTIFICATIONS");
+                if (perm != PackageManager.PERMISSION_GRANTED) {
+                    return;
+                }
+            }
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !nm.areNotificationsEnabled()) {
+                return;
+            }
+
+            long nowMs = System.currentTimeMillis();
+            synchronized (PREFS_LOCK) {
+                SharedPreferences p = prefs(context);
+                if (!SYNC_STATUS_AUTH_EXPIRED.equals(p.getString(LAST_SYNC_STATUS_KEY, ""))) {
+                    return;
+                }
+                long lastSentMs = p.getLong(AUTH_EXPIRED_NOTIF_SENT_MS_KEY, 0L);
+                if (lastSentMs > 0L && (nowMs - lastSentMs) < AUTH_EXPIRED_NOTIF_COOLDOWN_MS) {
+                    return;
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel channel = new NotificationChannel(
+                    AUTH_SYNC_CHANNEL_ID,
+                    "Status Akun & Sinkronisasi",
+                    NotificationManager.IMPORTANCE_HIGH
+                );
+                channel.setDescription("Pemberitahuan saat sesi login Google terputus atau perlu masuk ulang");
+                nm.createNotificationChannel(channel);
+            }
+
+            Intent openIntent = new Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("taskflowpro://open?view=settings&tab=sync&action=relogin"),
+                context,
+                MainActivity.class
+            );
+            openIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK |
+                Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            );
+            PendingIntent pendingIntent = PendingIntent.getActivity(
+                context,
+                AUTH_EXPIRED_NOTIF_ID,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+
+            String title = "Sesi Google Terputus · Perlu Login Ulang";
+            String body = "Aplikasi di HP sedang tidak login ke cloud. Ketuk untuk login ulang agar tugas HP dan PC tetap sinkron.";
+
+            Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(context, AUTH_SYNC_CHANNEL_ID)
+                : new Notification.Builder(context);
+
+            builder
+                .setSmallIcon(R.drawable.ic_stat_taskflow)
+                .setColor(Color.parseColor("#E11D48"))
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent);
+
+            nm.notify(AUTH_EXPIRED_NOTIF_ID, builder.build());
+
+            synchronized (PREFS_LOCK) {
+                prefs(context).edit().putLong(AUTH_EXPIRED_NOTIF_SENT_MS_KEY, nowMs).apply();
+            }
+        } catch (Exception ignored) {}
     }
 
     public static long getLastSyncAtMs(Context context) {
@@ -624,19 +738,24 @@ public final class WidgetPrefs {
 
     public static void saveCloudAuthJson(Context context, String json) {
         if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
         boolean triggerSync;
         synchronized (PREFS_LOCK) {
-            SharedPreferences.Editor editor = prefs(context).edit();
+            SharedPreferences.Editor editor = prefs(appCtx).edit();
             if (json == null || json.trim().isEmpty()) {
                 editor.remove(CLOUD_AUTH_KEY);
+                editor.remove(AUTH_EXPIRED_NOTIF_SENT_MS_KEY);
+                editor.remove(LAST_SYNC_STATUS_KEY);
             } else {
                 editor.putString(CLOUD_AUTH_KEY, json);
+                editor.remove(AUTH_EXPIRED_NOTIF_SENT_MS_KEY);
             }
             editor.apply();
-            triggerSync = json != null && !json.trim().isEmpty() && hasPendingCloudSync(context);
+            triggerSync = json != null && !json.trim().isEmpty() && hasPendingCloudSync(appCtx);
         }
+        cancelAuthExpiredNotification(appCtx);
         if (triggerSync) {
-            WidgetCloudSyncHelper.syncPendingAsync(context.getApplicationContext());
+            WidgetCloudSyncHelper.syncPendingAsync(appCtx);
         }
     }
 

@@ -353,7 +353,14 @@ export function usePersistentSnoozes({
         createdAt: nowIso,
         read: false,
       };
-      if (!clearedCutoff || entry.createdAt > clearedCutoff) {
+      const entryMs = Date.parse(entry.createdAt);
+      const cutoffMs = clearedCutoff ? Date.parse(clearedCutoff) : NaN;
+      const isAfterClear =
+        !clearedCutoff ||
+        (Number.isFinite(entryMs) && Number.isFinite(cutoffMs)
+          ? entryMs > cutoffMs
+          : entry.createdAt > clearedCutoff);
+      if (isAfterClear) {
         newInAppEntries.push(entry);
       }
 

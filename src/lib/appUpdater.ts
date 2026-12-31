@@ -200,14 +200,16 @@ export function getDefaultConfiguredGithubRepo(): string {
 export function normalizeGithubRepo(raw?: string | null): string {
   const input = (raw || '').trim();
   if (!input) return '';
+  const validSeg = (seg: string) =>
+    /^[a-zA-Z0-9_.-]+$/.test(seg) && seg !== '.' && seg !== '..';
   const urlMatch = /^https?:\/\/github\.com\/([^/\s#?]+)\/([^/\s#?]+)/i.exec(input);
   if (urlMatch) {
     const owner = urlMatch[1];
     const repo = urlMatch[2].replace(/\.git$/i, '');
-    return `${owner}/${repo}`;
+    return validSeg(owner) && validSeg(repo) ? `${owner}/${repo}` : '';
   }
   const slugMatch = /^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?$/.exec(input);
-  if (slugMatch) {
+  if (slugMatch && validSeg(slugMatch[1]) && validSeg(slugMatch[2])) {
     return `${slugMatch[1]}/${slugMatch[2]}`;
   }
   return '';
@@ -360,9 +362,18 @@ export function getNativeApkUpdateStatus(): NativeApkUpdateStatus | null {
         : 'idle';
     return {
       status: validStatus,
-      progress: typeof parsed.progress === 'number' ? parsed.progress : 0,
-      downloadedBytes: typeof parsed.downloadedBytes === 'number' ? parsed.downloadedBytes : 0,
-      totalBytes: typeof parsed.totalBytes === 'number' ? parsed.totalBytes : 0,
+      progress:
+        typeof parsed.progress === 'number' && Number.isFinite(parsed.progress)
+          ? Math.max(0, Math.min(100, parsed.progress))
+          : 0,
+      downloadedBytes:
+        typeof parsed.downloadedBytes === 'number' && Number.isFinite(parsed.downloadedBytes)
+          ? Math.max(0, parsed.downloadedBytes)
+          : 0,
+      totalBytes:
+        typeof parsed.totalBytes === 'number' && Number.isFinite(parsed.totalBytes)
+          ? Math.max(0, parsed.totalBytes)
+          : 0,
       version: typeof parsed.version === 'string' ? parsed.version : '',
       error: typeof parsed.error === 'string' ? parsed.error : '',
       canInstall: Boolean(parsed.canInstall),

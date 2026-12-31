@@ -17,6 +17,17 @@ const VERSION_INSTALL_HISTORY_KEY = 'TaskFlowPro_VersionInstallHistory_v1';
 
 export const APP_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.2.40',
+    date: '2026-12-31',
+    title: 'Konsistensi Data, Kapasitas Riwayat Cloud Maksimal & Sinkronisasi Widget',
+    highlights: [
+      'Menghapus pemangkasan 200 item saat restore ke cloud dan memaksimalkan kapasitas penyimpanan subkoleksi (5.000 tugas, 10.000 riwayat selesai, 10.000 arsip, 1.000 tempat sampah, 2.000 log aktivitas) lengkap dengan indikator batas & panduan tindakan di Pengaturan → Backup.',
+      'Menambahkan dukungan kolom Pengingat (Reminder) dan Hashtag (#Tag) pada ekspor/impor Excel serta laporan PDF, tetap kompatibel dengan file Excel versi lama.',
+      'Menyelaraskan versi payload aplikasi (APP_VERSION), aturan validasi Firestore (tema & pin header), serta pewarisan hashtag kategori default dan batas 20 tag pada Widget Catat Cepat Android.',
+      'Memperbaiki penggunaan CPU tinggi saat cek update dari System Tray Windows, klik ganda untuk membuka jendela dari tray, notifikasi terputus/sesi habis Google di aplikasi maupun widget Android, serta penggabungan konflik tugas lintas perangkat saat login ulang.',
+    ],
+  },
+  {
     version: '1.2.32',
     date: '2026-12-21',
     title: 'Sinkronisasi Harian, Notifikasi Cerdas & Update Otomatis',

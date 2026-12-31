@@ -17,6 +17,7 @@ import {
   updateDoc,
   waitForPendingWrites,
   where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -24,6 +25,11 @@ import {
   DEFAULT_FLOATING_BAR_ACTIONS,
   MAX_CATEGORIES,
   MAX_CATEGORY_LEN,
+  MAX_CLOUD_ARCHIVE,
+  MAX_CLOUD_HISTORY,
+  MAX_CLOUD_LOGS,
+  MAX_CLOUD_TASKS,
+  MAX_CLOUD_TRASH,
   MAX_DESC_LEN,
   MAX_MANAGED_TAGS,
   MAX_NOTIF_TEMPLATES,
@@ -50,6 +56,7 @@ import {
 } from '../types/taskflow';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { isValidDateStr, isValidTimeStr, normalizeTag, sanitizeId, sanitizeTagList } from './utils';
+import { planHistoryMigration, planTaskMigration, planTrashMigration } from './syncConflict';
 
 const ensuredWorkspaceUids = new Set<string>();
 
@@ -292,7 +299,7 @@ function sanitizeInAppNotificationsForCloud(list?: InAppNotification[]) {
     createdAt: String(n.createdAt || new Date().toISOString()).slice(0, 40),
     read: Boolean(n.read),
     kind:
-      n.kind === 'reminder' || n.kind === 'app_update' || n.kind === 'deadline'
+      n.kind === 'reminder' || n.kind === 'app_update' || n.kind === 'sync_alert' || n.kind === 'deadline'
         ? n.kind
         : 'deadline',
   }));
@@ -374,7 +381,7 @@ function mapCloudNotificationsPayload(d: Record<string, unknown>): {
       createdAt,
       read: Boolean(o.read),
       kind:
-        o.kind === 'reminder' || o.kind === 'app_update' || o.kind === 'deadline'
+        o.kind === 'reminder' || o.kind === 'app_update' || o.kind === 'sync_alert' || o.kind === 'deadline'
           ? o.kind
           : undefined,
     });
@@ -1067,6 +1074,55 @@ export async function deleteTrashedTaskFromCloud(userId: string, taskId: string)
   }
 }
 
+function buildHistoryDocPayload(
+  userId: string,
+  safeId: string,
+  item: CompletedHistoryItem
+): Record<string, unknown> {
+  return {
+    id: safeId,
+    ownerId: userId,
+    taskId: sanitizeId(item.taskId, 'tsk'),
+    title: (item.title || '').slice(0, MAX_TITLE_LEN) || 'Tugas',
+    category: (item.category || 'Umum').slice(0, MAX_CATEGORY_LEN),
+    subcategory: (item.subcategory || '').slice(0, MAX_CATEGORY_LEN),
+    priority: item.priority || 'medium',
+    hasDeadline: Boolean(item.hasDeadline),
+    dueDate: item.dueDate ? item.dueDate.slice(0, 20) : null,
+    dueTime: item.dueTime ? item.dueTime.slice(0, 10) : null,
+    tags: sanitizeTagList(item.tags),
+    recurrence: (item.recurrence || 'none').slice(0, 20),
+    customIntervalValue: Math.max(1, Math.min(3650, Math.round(item.customIntervalValue || 1))),
+    customIntervalUnit: (item.customIntervalUnit || 'days').slice(0, 20),
+    cycleCount: Math.max(1, Math.min(100000, Math.round(item.cycleCount || 1))),
+    subtasksSummary: (item.subtasksSummary || '0/0').slice(0, 40),
+    subtasksSnapshot: (item.subtasksSnapshot || []).slice(0, MAX_SUBTASKS).map(sanitizeSubtaskForCloud),
+    completedAt: item.completedAt.slice(0, 40),
+    wasOnTime: Boolean(item.wasOnTime),
+    createdAt: serverTimestamp(),
+  };
+}
+
+const FIRESTORE_BATCH_CHUNK_SIZE = 400;
+
+async function commitWriteOpsInBatches(
+  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>,
+  fallbackPath: string
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += FIRESTORE_BATCH_CHUNK_SIZE) {
+    const chunk = ops.slice(i, i + FIRESTORE_BATCH_CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const apply of chunk) {
+      apply(batch);
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, fallbackPath);
+    }
+  }
+}
+
 export async function addCompletedHistoryToCloud(
   userId: string,
   item: CompletedHistoryItem
@@ -1074,28 +1130,7 @@ export async function addCompletedHistoryToCloud(
   const safeId = sanitizeId(item.id, 'hist');
   const path = `users/${userId}/completedHistory/${safeId}`;
   try {
-    await setDoc(doc(db, 'users', userId, 'completedHistory', safeId), {
-      id: safeId,
-      ownerId: userId,
-      taskId: sanitizeId(item.taskId, 'tsk'),
-      title: (item.title || '').slice(0, MAX_TITLE_LEN) || 'Tugas',
-      category: (item.category || 'Umum').slice(0, MAX_CATEGORY_LEN),
-      subcategory: (item.subcategory || '').slice(0, MAX_CATEGORY_LEN),
-      priority: item.priority || 'medium',
-      hasDeadline: Boolean(item.hasDeadline),
-      dueDate: item.dueDate ? item.dueDate.slice(0, 20) : null,
-      dueTime: item.dueTime ? item.dueTime.slice(0, 10) : null,
-      tags: sanitizeTagList(item.tags),
-      recurrence: (item.recurrence || 'none').slice(0, 20),
-      customIntervalValue: Math.max(1, Math.min(3650, Math.round(item.customIntervalValue || 1))),
-      customIntervalUnit: (item.customIntervalUnit || 'days').slice(0, 20),
-      cycleCount: Math.max(1, Math.min(100000, Math.round(item.cycleCount || 1))),
-      subtasksSummary: (item.subtasksSummary || '0/0').slice(0, 40),
-      subtasksSnapshot: (item.subtasksSnapshot || []).slice(0, MAX_SUBTASKS).map(sanitizeSubtaskForCloud),
-      completedAt: item.completedAt.slice(0, 40),
-      wasOnTime: Boolean(item.wasOnTime),
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'users', userId, 'completedHistory', safeId), buildHistoryDocPayload(userId, safeId, item));
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -1121,28 +1156,7 @@ export async function addArchivedHistoryToCloud(
   const safeId = sanitizeId(item.id, 'hist');
   const path = `users/${userId}/archivedHistory/${safeId}`;
   try {
-    await setDoc(doc(db, 'users', userId, 'archivedHistory', safeId), {
-      id: safeId,
-      ownerId: userId,
-      taskId: sanitizeId(item.taskId, 'tsk'),
-      title: (item.title || '').slice(0, MAX_TITLE_LEN) || 'Tugas',
-      category: (item.category || 'Umum').slice(0, MAX_CATEGORY_LEN),
-      subcategory: (item.subcategory || '').slice(0, MAX_CATEGORY_LEN),
-      priority: item.priority || 'medium',
-      hasDeadline: Boolean(item.hasDeadline),
-      dueDate: item.dueDate ? item.dueDate.slice(0, 20) : null,
-      dueTime: item.dueTime ? item.dueTime.slice(0, 10) : null,
-      tags: sanitizeTagList(item.tags),
-      recurrence: (item.recurrence || 'none').slice(0, 20),
-      customIntervalValue: Math.max(1, Math.min(3650, Math.round(item.customIntervalValue || 1))),
-      customIntervalUnit: (item.customIntervalUnit || 'days').slice(0, 20),
-      cycleCount: Math.max(1, Math.min(100000, Math.round(item.cycleCount || 1))),
-      subtasksSummary: (item.subtasksSummary || '0/0').slice(0, 40),
-      subtasksSnapshot: (item.subtasksSnapshot || []).slice(0, MAX_SUBTASKS).map(sanitizeSubtaskForCloud),
-      completedAt: item.completedAt.slice(0, 40),
-      wasOnTime: Boolean(item.wasOnTime),
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'users', userId, 'archivedHistory', safeId), buildHistoryDocPayload(userId, safeId, item));
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -1215,70 +1229,249 @@ export async function registerPushDeviceInCloud(
   }
 }
 
+export interface MigrationResult {
+  uploadedTasks: number;
+  updatedTasks: number;
+  uploadedTrash: number;
+  uploadedHistory: number;
+  uploadedArchive: number;
+  skippedSampleCount: number;
+  skippedCloudTrashCount: number;
+  failedTaskIds: string[];
+  failedTrashIds: string[];
+  failedHistoryIds: string[];
+  failedArchiveIds: string[];
+  listFailed: boolean;
+  pendingTasks: TaskItem[];
+  pendingTrash: TrashedTaskItem[];
+  pendingHistory: CompletedHistoryItem[];
+  pendingArchive: CompletedHistoryItem[];
+}
+
 export async function migrateLocalDataToCloud(
   userId: string,
   localTasks: TaskItem[],
   localHistory: CompletedHistoryItem[],
   settings: WorkspaceSettings,
-  deletedIds: Record<string, string> = {}
-): Promise<void> {
+  deletedIds: Record<string, string> = {},
+  localTrashedTasks: TrashedTaskItem[] = [],
+  localArchivedHistory: CompletedHistoryItem[] = []
+): Promise<MigrationResult> {
+  const result: MigrationResult = {
+    uploadedTasks: 0,
+    updatedTasks: 0,
+    uploadedTrash: 0,
+    uploadedHistory: 0,
+    uploadedArchive: 0,
+    skippedSampleCount: 0,
+    skippedCloudTrashCount: 0,
+    failedTaskIds: [],
+    failedTrashIds: [],
+    failedHistoryIds: [],
+    failedArchiveIds: [],
+    listFailed: false,
+    pendingTasks: [],
+    pendingTrash: [],
+    pendingHistory: [],
+    pendingArchive: [],
+  };
+
   await ensureWorkspaceDoc(userId, settings);
+
   const safeTasks = localTasks.filter(
-    (t) => (!t.ownerId || t.ownerId === userId) && !deletedIds[t.id]
+    (t) => (!t.ownerId || t.ownerId === userId) && !deletedIds[t.id] && !deletedIds[sanitizeId(t.id, 'tsk')]
+  );
+  const safeTrash = localTrashedTasks.filter(
+    (t) => (!t.ownerId || t.ownerId === userId) && !deletedIds[t.id] && !deletedIds[sanitizeId(t.id, 'tsk')]
   );
   const safeHistory = localHistory.filter(
-    (h) => (!h.ownerId || h.ownerId === userId) && !deletedIds[h.id]
+    (h) => (!h.ownerId || h.ownerId === userId) && !deletedIds[h.id] && !deletedIds[sanitizeId(h.id, 'hist')]
+  );
+  const safeArchive = localArchivedHistory.filter(
+    (a) => (!a.ownerId || a.ownerId === userId) && !deletedIds[a.id] && !deletedIds[sanitizeId(a.id, 'hist')]
   );
 
-  if (safeTasks.length > 0) {
-    const tasksPath = `users/${userId}/tasks`;
+  const nowIso = new Date().toISOString();
+  let cloudTasks: TaskItem[] = [];
+  let cloudTrash: TrashedTaskItem[] = [];
+  let tasksListed = false;
+  let trashListed = false;
+
+  if (safeTasks.length > 0 || safeTrash.length > 0) {
     try {
       const existingTasksSnap = await getDocsPreferServer(
         query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
       );
-      const existingIds = new Set(existingTasksSnap.docs.map((d) => d.id));
-      const hasCloudTasks = existingIds.size > 0;
-      for (const t of safeTasks) {
-        if (
-          hasCloudTasks &&
-          !t.ownerId &&
-          t.title.trim() === 'Contoh: Review Tagihan & Laporan Bulanan'
-        ) {
-          continue;
-        }
-        if (!existingIds.has(sanitizeId(t.id, 'tsk'))) {
-          try {
-            await createTaskInCloud(userId, t);
-          } catch (itemErr) {
-            console.error(`Gagal migrasi task ${t.id}:`, itemErr);
-          }
+      cloudTasks = existingTasksSnap.docs.map((d) =>
+        mapDocToTaskItem(d.id, d.data() as Record<string, unknown>, nowIso)
+      );
+      tasksListed = true;
+    } catch (err) {
+      result.listFailed = true;
+      console.error('Gagal memuat daftar tugas cloud saat migrasi:', err);
+    }
+
+    try {
+      const existingTrashSnap = await getDocsPreferServer(
+        query(collection(db, 'users', userId, 'trashedTasks'), where('ownerId', '==', userId))
+      );
+      cloudTrash = existingTrashSnap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          ...mapDocToTaskItem(d.id, data, nowIso),
+          deletedAt: typeof data.deletedAt === 'string' ? data.deletedAt : nowIso,
+        };
+      });
+      trashListed = true;
+    } catch (err) {
+      result.listFailed = true;
+      console.error('Gagal memuat daftar sampah cloud saat migrasi:', err);
+    }
+  }
+
+  if (safeTasks.length > 0) {
+    if (!tasksListed) {
+      // Keep every local task pending so incoming snapshots never wipe un-uploaded work.
+      result.pendingTasks = [...safeTasks];
+    } else {
+      const cloudTaskById = new Map(cloudTasks.map((t) => [sanitizeId(t.id, 'tsk'), t]));
+      const plan = planTaskMigration({
+        localTasks: safeTasks,
+        cloudTasks,
+        cloudTrashedTasks: trashListed ? cloudTrash : [],
+        userId,
+        deletedIds,
+      });
+      result.skippedSampleCount = plan.skippedSampleCount;
+      result.skippedCloudTrashCount = plan.skippedCloudTrashCount;
+
+      for (const t of plan.toCreate) {
+        try {
+          await createTaskInCloud(userId, t);
+          result.uploadedTasks += 1;
+        } catch (itemErr) {
+          console.error(`Gagal migrasi task ${t.id}:`, itemErr);
+          result.failedTaskIds.push(t.id);
+          result.pendingTasks.push(t);
         }
       }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, tasksPath);
+
+      for (const t of plan.toUpdate) {
+        try {
+          await updateTaskDetailsInCloud(userId, t);
+          const existing = cloudTaskById.get(sanitizeId(t.id, 'tsk'));
+          if (
+            existing &&
+            (existing.status !== t.status ||
+              existing.cycleCount !== t.cycleCount ||
+              (existing.completedAt || null) !== (t.completedAt || null))
+          ) {
+            await updateTaskCycleOrCompleteInCloud(userId, t);
+          }
+          result.updatedTasks += 1;
+        } catch (itemErr) {
+          console.error(`Gagal memperbarui konflik task ${t.id}:`, itemErr);
+          result.failedTaskIds.push(t.id);
+          result.pendingTasks.push(t);
+        }
+      }
+    }
+  }
+
+  if (safeTrash.length > 0) {
+    if (!tasksListed || !trashListed) {
+      result.pendingTrash = safeTrash.slice(0, MAX_CLOUD_TRASH);
+    } else {
+      const trashToUpload = planTrashMigration({
+        localTrash: safeTrash,
+        cloudTasks,
+        cloudTrash,
+        userId,
+        deletedIds,
+        maxItems: MAX_CLOUD_TRASH,
+      });
+      for (const tr of trashToUpload) {
+        const safeId = sanitizeId(tr.id, 'tsk');
+        try {
+          await setDoc(doc(db, 'users', userId, 'trashedTasks', safeId), {
+            ...sanitizeTaskForCreate(tr, userId),
+            deletedAt: (tr.deletedAt || nowIso).slice(0, 40),
+          });
+          result.uploadedTrash += 1;
+        } catch (itemErr) {
+          console.error(`Gagal migrasi sampah ${tr.id}:`, itemErr);
+          result.failedTrashIds.push(tr.id);
+          result.pendingTrash.push(tr);
+        }
+      }
     }
   }
 
   if (safeHistory.length > 0) {
-    const histPath = `users/${userId}/completedHistory`;
     try {
       const existingHistSnap = await getDocsPreferServer(
         query(collection(db, 'users', userId, 'completedHistory'), where('ownerId', '==', userId))
       );
-      const existingHistIds = new Set(existingHistSnap.docs.map((d) => d.id));
-      for (const h of safeHistory.slice(0, 50)) {
-        if (!existingHistIds.has(sanitizeId(h.id, 'hist'))) {
-          try {
-            await addCompletedHistoryToCloud(userId, h);
-          } catch (itemErr) {
-            console.error(`Gagal migrasi riwayat ${h.id}:`, itemErr);
-          }
+      const cloudHistory = existingHistSnap.docs.map((d) =>
+        mapDocToHistoryItem(d.id, d.data() as Record<string, unknown>)
+      );
+      const histToUpload = planHistoryMigration({
+        localHistory: safeHistory,
+        cloudHistory,
+        userId,
+        deletedIds,
+        maxItems: MAX_CLOUD_HISTORY,
+      });
+      for (const h of histToUpload) {
+        try {
+          await addCompletedHistoryToCloud(userId, h);
+          result.uploadedHistory += 1;
+        } catch (itemErr) {
+          console.error(`Gagal migrasi riwayat ${h.id}:`, itemErr);
+          result.failedHistoryIds.push(h.id);
+          result.pendingHistory.push(h);
         }
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, histPath);
+      result.listFailed = true;
+      result.pendingHistory = safeHistory.slice(0, MAX_CLOUD_HISTORY);
+      console.error('Gagal memuat daftar riwayat cloud saat migrasi:', err);
     }
   }
+
+  if (safeArchive.length > 0) {
+    try {
+      const existingArchiveSnap = await getDocsPreferServer(
+        query(collection(db, 'users', userId, 'archivedHistory'), where('ownerId', '==', userId))
+      );
+      const cloudArchive = existingArchiveSnap.docs.map((d) =>
+        mapDocToHistoryItem(d.id, d.data() as Record<string, unknown>)
+      );
+      const archiveToUpload = planHistoryMigration({
+        localHistory: safeArchive,
+        cloudHistory: cloudArchive,
+        userId,
+        deletedIds,
+        maxItems: MAX_CLOUD_ARCHIVE,
+      });
+      for (const a of archiveToUpload) {
+        try {
+          await addArchivedHistoryToCloud(userId, a);
+          result.uploadedArchive += 1;
+        } catch (itemErr) {
+          console.error(`Gagal migrasi arsip ${a.id}:`, itemErr);
+          result.failedArchiveIds.push(a.id);
+          result.pendingArchive.push(a);
+        }
+      }
+    } catch (err) {
+      result.listFailed = true;
+      result.pendingArchive = safeArchive.slice(0, MAX_CLOUD_ARCHIVE);
+      console.error('Gagal memuat daftar arsip cloud saat migrasi:', err);
+    }
+  }
+
+  return result;
 }
 
 export async function syncRestoredWorkspaceToCloud(
@@ -1288,11 +1481,17 @@ export async function syncRestoredWorkspaceToCloud(
 ): Promise<void> {
   await syncWorkspaceSettingsToCloud(userId, settings);
 
-  // Upsert restored documents first so a mid-flight network error never leaves cloud empty.
-  const restoredTaskIds = new Set(restored.tasks.map((t) => sanitizeId(t.id, 'tsk')));
-  for (const t of restored.tasks) {
-    await createTaskInCloud(userId, t);
+  // Upsert restored documents in chunks (<= 400 writes per batch) so large multi-year backups never lose items.
+  const restoredTasks = (restored.tasks || []).slice(0, MAX_CLOUD_TASKS);
+  const restoredTaskIds = new Set(restoredTasks.map((t) => sanitizeId(t.id, 'tsk')));
+  const taskUpsertOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  for (const t of restoredTasks) {
+    const safeId = sanitizeId(t.id, 'tsk');
+    const ref = doc(db, 'users', userId, 'tasks', safeId);
+    const payload = sanitizeTaskForCreate(t, userId);
+    taskUpsertOps.push((batch) => batch.set(ref, payload));
   }
+  await commitWriteOpsInBatches(taskUpsertOps, `users/${userId}/tasks`);
 
   // Fetch existing immutable collections once so already-present IDs are skipped (allow update: if false).
   const existingTrashSnap = await getDocs(
@@ -1300,57 +1499,69 @@ export async function syncRestoredWorkspaceToCloud(
   );
   const existingTrashIds = new Set(existingTrashSnap.docs.map((d) => d.id));
 
-  const restoredTrashList = restored.trashedTasks || [];
+  const restoredTrashList = (restored.trashedTasks || []).slice(0, MAX_CLOUD_TRASH);
   const restoredTrashIds = new Set(restoredTrashList.map((t) => sanitizeId(t.id, 'tsk')));
+  const trashCreateOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const nowIso = new Date().toISOString();
   for (const tr of restoredTrashList) {
     const safeId = sanitizeId(tr.id, 'tsk');
     if (existingTrashIds.has(safeId)) continue;
-    const trashPath = `users/${userId}/trashedTasks/${safeId}`;
-    try {
-      await setDoc(doc(db, 'users', userId, 'trashedTasks', safeId), {
-        ...sanitizeTaskForCreate(tr, userId),
-        deletedAt: (tr.deletedAt || new Date().toISOString()).slice(0, 40),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, trashPath);
-    }
+    const ref = doc(db, 'users', userId, 'trashedTasks', safeId);
+    const payload = {
+      ...sanitizeTaskForCreate(tr, userId),
+      deletedAt: (tr.deletedAt || nowIso).slice(0, 40),
+    };
+    trashCreateOps.push((batch) => batch.set(ref, payload));
   }
+  await commitWriteOpsInBatches(trashCreateOps, `users/${userId}/trashedTasks`);
 
   const existingCompletedSnap = await getDocs(
     query(collection(db, 'users', userId, 'completedHistory'), where('ownerId', '==', userId))
   );
   const existingCompletedIds = new Set(existingCompletedSnap.docs.map((d) => d.id));
-  for (const h of (restored.completedHistory || []).slice(0, 200)) {
+  const completedCreateOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  for (const h of (restored.completedHistory || []).slice(0, MAX_CLOUD_HISTORY)) {
     const safeId = sanitizeId(h.id, 'hist');
     if (existingCompletedIds.has(safeId)) continue;
-    await addCompletedHistoryToCloud(userId, h);
+    const ref = doc(db, 'users', userId, 'completedHistory', safeId);
+    const payload = buildHistoryDocPayload(userId, safeId, h);
+    completedCreateOps.push((batch) => batch.set(ref, payload));
   }
+  await commitWriteOpsInBatches(completedCreateOps, `users/${userId}/completedHistory`);
 
   const existingArchivedSnap = await getDocs(
     query(collection(db, 'users', userId, 'archivedHistory'), where('ownerId', '==', userId))
   );
   const existingArchivedIds = new Set(existingArchivedSnap.docs.map((d) => d.id));
-  for (const a of (restored.archivedHistory || []).slice(0, 200)) {
+  const archivedCreateOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  for (const a of (restored.archivedHistory || []).slice(0, MAX_CLOUD_ARCHIVE)) {
     const safeId = sanitizeId(a.id, 'hist');
     if (existingArchivedIds.has(safeId)) continue;
-    await addArchivedHistoryToCloud(userId, a);
+    const ref = doc(db, 'users', userId, 'archivedHistory', safeId);
+    const payload = buildHistoryDocPayload(userId, safeId, a);
+    archivedCreateOps.push((batch) => batch.set(ref, payload));
   }
+  await commitWriteOpsInBatches(archivedCreateOps, `users/${userId}/archivedHistory`);
 
   // Delete obsolete tasks & trashedTasks only after restored documents are safely written.
   const existingTasksSnap = await getDocs(
     query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
   );
+  const taskDeleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
   for (const docSnap of existingTasksSnap.docs) {
     if (!restoredTaskIds.has(docSnap.id)) {
-      await deleteTaskFromCloud(userId, docSnap.id);
+      taskDeleteOps.push((batch) => batch.delete(doc(db, 'users', userId, 'tasks', docSnap.id)));
     }
   }
+  await commitWriteOpsInBatches(taskDeleteOps, `users/${userId}/tasks`);
 
+  const trashDeleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
   for (const docSnap of existingTrashSnap.docs) {
     if (!restoredTrashIds.has(docSnap.id)) {
-      await deleteTrashedTaskFromCloud(userId, docSnap.id);
+      trashDeleteOps.push((batch) => batch.delete(doc(db, 'users', userId, 'trashedTasks', docSnap.id)));
     }
   }
+  await commitWriteOpsInBatches(trashDeleteOps, `users/${userId}/trashedTasks`);
 }
 
 export interface CloudListenersCallbacks {
@@ -1545,6 +1756,12 @@ export interface PulledCloudSnapshot {
   activityLogs: ActivityLogItem[];
 }
 
+function safeTimeMs(raw: string | undefined): number {
+  if (!raw) return 0;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 function mapSnapshotDocs(
   wsSnap: Awaited<ReturnType<typeof getDoc>>,
   tasksSnap: Awaited<ReturnType<typeof getDocs>>,
@@ -1556,7 +1773,7 @@ function mapSnapshotDocs(
 ): PulledCloudSnapshot {
   const tasks: TaskItem[] = tasksSnap.docs
     .map((docSnap) => mapDocToTaskItem(docSnap.id, docSnap.data() as Record<string, unknown>, nowIso))
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    .sort((a, b) => safeTimeMs(b.createdAt) - safeTimeMs(a.createdAt));
 
   const trashedTasks: TrashedTaskItem[] = trashSnap.docs
     .map((docSnap) => {
@@ -1566,15 +1783,15 @@ function mapSnapshotDocs(
         deletedAt: typeof d.deletedAt === 'string' ? d.deletedAt : nowIso,
       };
     })
-    .sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
+    .sort((a, b) => safeTimeMs(b.deletedAt) - safeTimeMs(a.deletedAt));
 
   const completedHistory: CompletedHistoryItem[] = histSnap.docs
     .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data() as Record<string, unknown>))
-    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+    .sort((a, b) => safeTimeMs(b.completedAt) - safeTimeMs(a.completedAt));
 
   const archivedHistory: CompletedHistoryItem[] = archiveSnap.docs
     .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data() as Record<string, unknown>))
-    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+    .sort((a, b) => safeTimeMs(b.completedAt) - safeTimeMs(a.completedAt));
 
   const activityLogs: ActivityLogItem[] = logsSnap.docs
     .map((docSnap) => {
@@ -1587,7 +1804,7 @@ function mapSnapshotDocs(
         description: typeof d.description === 'string' ? d.description : '',
       };
     })
-    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+    .sort((a, b) => safeTimeMs(b.timestamp) - safeTimeMs(a.timestamp));
 
   const wsData = wsSnap.exists() ? (wsSnap.data() as Record<string, unknown>) : null;
   return {
@@ -1609,14 +1826,18 @@ export async function pullUserCloudSnapshot(userId: string): Promise<PulledCloud
   const [wsSnap, tasksSnap, trashSnap, histSnap, archiveSnap, logsSnap] = await Promise.all([
     getDoc(doc(db, 'users', userId)),
     getDocs(
-      query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
+      query(
+        collection(db, 'users', userId, 'tasks'),
+        where('ownerId', '==', userId),
+        limit(MAX_CLOUD_TASKS)
+      )
     ),
     getDocs(
       query(
         collection(db, 'users', userId, 'trashedTasks'),
         where('ownerId', '==', userId),
         orderBy('deletedAt', 'desc'),
-        limit(250)
+        limit(MAX_CLOUD_TRASH)
       )
     ),
     getDocs(
@@ -1624,7 +1845,7 @@ export async function pullUserCloudSnapshot(userId: string): Promise<PulledCloud
         collection(db, 'users', userId, 'completedHistory'),
         where('ownerId', '==', userId),
         orderBy('completedAt', 'desc'),
-        limit(500)
+        limit(MAX_CLOUD_HISTORY)
       )
     ),
     getDocs(
@@ -1632,7 +1853,7 @@ export async function pullUserCloudSnapshot(userId: string): Promise<PulledCloud
         collection(db, 'users', userId, 'archivedHistory'),
         where('ownerId', '==', userId),
         orderBy('completedAt', 'desc'),
-        limit(500)
+        limit(MAX_CLOUD_ARCHIVE)
       )
     ),
     getDocs(
@@ -1640,7 +1861,7 @@ export async function pullUserCloudSnapshot(userId: string): Promise<PulledCloud
         collection(db, 'users', userId, 'activityLogs'),
         where('ownerId', '==', userId),
         orderBy('timestamp', 'desc'),
-        limit(300)
+        limit(MAX_CLOUD_LOGS)
       )
     ),
   ]);
@@ -1662,14 +1883,18 @@ export async function pullUserCloudSnapshotFromServer(
       Promise.all([
         getDocFromServer(doc(db, 'users', userId)),
         getDocsFromServer(
-          query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId))
+          query(
+            collection(db, 'users', userId, 'tasks'),
+            where('ownerId', '==', userId),
+            limit(MAX_CLOUD_TASKS)
+          )
         ),
         getDocsFromServer(
           query(
             collection(db, 'users', userId, 'trashedTasks'),
             where('ownerId', '==', userId),
             orderBy('deletedAt', 'desc'),
-            limit(250)
+            limit(MAX_CLOUD_TRASH)
           )
         ),
         getDocsFromServer(
@@ -1677,7 +1902,7 @@ export async function pullUserCloudSnapshotFromServer(
             collection(db, 'users', userId, 'completedHistory'),
             where('ownerId', '==', userId),
             orderBy('completedAt', 'desc'),
-            limit(500)
+            limit(MAX_CLOUD_HISTORY)
           )
         ),
         getDocsFromServer(
@@ -1685,7 +1910,7 @@ export async function pullUserCloudSnapshotFromServer(
             collection(db, 'users', userId, 'archivedHistory'),
             where('ownerId', '==', userId),
             orderBy('completedAt', 'desc'),
-            limit(500)
+            limit(MAX_CLOUD_ARCHIVE)
           )
         ),
         getDocsFromServer(
@@ -1693,7 +1918,7 @@ export async function pullUserCloudSnapshotFromServer(
             collection(db, 'users', userId, 'activityLogs'),
             where('ownerId', '==', userId),
             orderBy('timestamp', 'desc'),
-            limit(300)
+            limit(MAX_CLOUD_LOGS)
           )
         ),
       ]),
@@ -1766,13 +1991,17 @@ export function subscribeToUserCloudData(
   const tasksPath = `users/${userId}/tasks`;
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'users', userId, 'tasks'), where('ownerId', '==', userId)),
+      query(
+        collection(db, 'users', userId, 'tasks'),
+        where('ownerId', '==', userId),
+        limit(MAX_CLOUD_TASKS)
+      ),
       (snap) => {
         const nowIso = new Date().toISOString();
         const tasks: TaskItem[] = snap.docs.map((docSnap) =>
           mapDocToTaskItem(docSnap.id, docSnap.data(), nowIso)
         );
-        tasks.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        tasks.sort((a, b) => safeTimeMs(b.createdAt) - safeTimeMs(a.createdAt));
         callbacks.onTasksUpdate(tasks);
       },
       (err) => {
@@ -1790,7 +2019,7 @@ export function subscribeToUserCloudData(
           collection(db, 'users', userId, 'trashedTasks'),
           where('ownerId', '==', userId),
           orderBy('deletedAt', 'desc'),
-          limit(250)
+          limit(MAX_CLOUD_TRASH)
         ),
         (snap) => {
           const nowIso = new Date().toISOString();
@@ -1801,7 +2030,7 @@ export function subscribeToUserCloudData(
               deletedAt: typeof d.deletedAt === 'string' ? d.deletedAt : nowIso,
             };
           });
-          trashed.sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
+          trashed.sort((a, b) => safeTimeMs(b.deletedAt) - safeTimeMs(a.deletedAt));
           callbacks.onTrashUpdate?.(trashed);
         },
         (err) => {
@@ -1819,12 +2048,12 @@ export function subscribeToUserCloudData(
         collection(db, 'users', userId, 'completedHistory'),
         where('ownerId', '==', userId),
         orderBy('completedAt', 'desc'),
-        limit(500)
+        limit(MAX_CLOUD_HISTORY)
       ),
       (snap) => {
         const items: CompletedHistoryItem[] = snap.docs
           .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data()))
-          .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+          .sort((a, b) => safeTimeMs(b.completedAt) - safeTimeMs(a.completedAt));
         callbacks.onHistoryUpdate(items);
       },
       (err) => {
@@ -1842,12 +2071,12 @@ export function subscribeToUserCloudData(
           collection(db, 'users', userId, 'archivedHistory'),
           where('ownerId', '==', userId),
           orderBy('completedAt', 'desc'),
-          limit(500)
+          limit(MAX_CLOUD_ARCHIVE)
         ),
         (snap) => {
           const items: CompletedHistoryItem[] = snap.docs
             .map((docSnap) => mapDocToHistoryItem(docSnap.id, docSnap.data()))
-            .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+            .sort((a, b) => safeTimeMs(b.completedAt) - safeTimeMs(a.completedAt));
           callbacks.onArchiveUpdate?.(items);
         },
         (err) => {
@@ -1865,7 +2094,7 @@ export function subscribeToUserCloudData(
         collection(db, 'users', userId, 'activityLogs'),
         where('ownerId', '==', userId),
         orderBy('timestamp', 'desc'),
-        limit(300)
+        limit(MAX_CLOUD_LOGS)
       ),
       (snap) => {
         const nowIso = new Date().toISOString();
@@ -1880,7 +2109,7 @@ export function subscribeToUserCloudData(
               description: typeof d.description === 'string' ? d.description : '',
             };
           })
-          .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+          .sort((a, b) => safeTimeMs(b.timestamp) - safeTimeMs(a.timestamp));
         callbacks.onLogsUpdate(logs);
       },
       (err) => {

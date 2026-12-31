@@ -155,7 +155,24 @@ public class WidgetQuickAddActivity extends AppCompatActivity {
         out.hasReminder = hasRem;
         out.reminderDate = hasRem ? selectedDate : null;
         out.reminderTime = hasRem ? safeTime : null;
-        out.tags = parsed.tags;
+        java.util.List<String> mergedTags = new java.util.ArrayList<>();
+        if (parsed.tags != null) {
+            for (String tg : parsed.tags) {
+                String clean = QuickTaskParser.normalizeTag(tg);
+                if (!clean.isEmpty() && !mergedTags.contains(clean) && mergedTags.size() < QuickTaskParser.MAX_TAGS) {
+                    mergedTags.add(clean);
+                }
+            }
+        }
+        if (snapshot != null && out.category != null && !out.category.isEmpty()) {
+            for (String catTag : snapshot.getCategoryTags(out.category)) {
+                String clean = QuickTaskParser.normalizeTag(catTag);
+                if (!clean.isEmpty() && !mergedTags.contains(clean) && mergedTags.size() < QuickTaskParser.MAX_TAGS) {
+                    mergedTags.add(clean);
+                }
+            }
+        }
+        out.tags = mergedTags;
         return out;
     }
 

@@ -309,7 +309,9 @@ export const QuickCategoryFilterModal: React.FC<QuickCategoryFilterModalProps> =
   return (
     <div
       style={zIndex ? { zIndex } : undefined}
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

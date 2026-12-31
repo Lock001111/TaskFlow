@@ -239,8 +239,8 @@ export const SettingsSyncTab: React.FC<SettingsSyncTabProps> = ({
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
               {runtimeMode === 'capacitor-native'
-                ? 'Aplikasi berjalan di mode Android Hybrid (Capacitor). Tersedia 3 pilihan Widget Layar Utama (Daftar Tugas, Fokus Ringkas, & Catat Cepat) dengan opsi filter, tema terang/gelap, dan tombol + Catat Cepat.'
-                : 'Bridge snapshot fokus harian & antrean quick-capture sudah aktif untuk 3 pilihan Widget Android (Daftar Tugas, Fokus Ringkas, & Catat Cepat).'}
+                ? 'Aplikasi berjalan di mode Android Hybrid (Capacitor). Tersedia 5 pilihan Widget Layar Utama (Daftar Tugas, Fokus Ringkas, Grup & Kategori, Catat Cepat, & Tombol Catat) dengan opsi filter, tema terang/gelap, dan tombol + Catat Cepat.'
+                : 'Bridge snapshot fokus harian & antrean quick-capture sudah aktif untuk 5 pilihan Widget Android (Daftar Tugas, Fokus Ringkas, Grup & Kategori, Catat Cepat, & Tombol Catat).'}
             </p>
           </div>
           <span className="px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">

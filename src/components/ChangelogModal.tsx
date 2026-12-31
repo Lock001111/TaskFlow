@@ -10,6 +10,7 @@ import {
   getEffectiveInstalledVersion,
   subscribeInstalledVersionChange,
 } from '../lib/appUpdater';
+import { toDateStr } from '../lib/utils';
 
 interface ChangelogModalProps {
   open: boolean;
@@ -56,7 +57,7 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({
       version: latestRemoteRelease.version.replace(/^v/i, ''),
       date: latestRemoteRelease.publishedAt
         ? latestRemoteRelease.publishedAt.slice(0, 10)
-        : new Date().toISOString().slice(0, 10),
+        : toDateStr(new Date()),
       title: 'Rilis Terbaru dari GitHub',
       highlights:
         parsedHighlights.length > 0
@@ -70,7 +71,9 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
       style={{ zIndex }}
       onClick={onClose}
     >

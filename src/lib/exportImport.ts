@@ -16,16 +16,19 @@ import {
   getPriorityMeta,
   getRecurrenceLabel,
   hasValidDeadline,
+  hasValidReminder,
   isValidDateStr,
   isValidTimeStr,
   parseDueTimestamp,
+  sanitizeTagList,
   toDateStr,
   uid,
 } from './utils';
 import type { CustomIntervalUnit, RecurrenceType } from '../types/taskflow';
 
 const MAX_EXCEL_IMPORT_BYTES = 10 * 1024 * 1024;
-const MAX_EXCEL_IMPORT_ROWS = 1000;
+const MAX_EXCEL_IMPORT_ROWS = 5000;
+const MAX_PDF_HISTORY_ROWS = 500;
 
 function escapeSpreadsheetCell(val: unknown): string {
   const str = String(val ?? '');
@@ -97,7 +100,7 @@ export async function exportTasksToExcel(params: {
 
   if (scope !== 'history_only') {
     const ws = wb.addWorksheet('Daftar Tugas', { views: [{ state: 'frozen', ySplit: 4 }] });
-    ws.mergeCells('A1:J1');
+    ws.mergeCells('A1:L1');
     const tc = ws.getCell('A1');
     tc.value = title.toUpperCase();
     tc.font = { size: 15, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -105,7 +108,7 @@ export async function exportTasksToExcel(params: {
     tc.alignment = { vertical: 'middle', indent: 1 };
     ws.getRow(1).height = 32;
 
-    ws.mergeCells('A2:J2');
+    ws.mergeCells('A2:L2');
     const mc = ws.getCell('A2');
     mc.value = `Diekspor: ${new Date().toLocaleString('id-ID')} | Tugas: ${tasksToPrint.length}`;
     mc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0E7FF' } };
@@ -117,9 +120,11 @@ export async function exportTasksToExcel(params: {
       'Judul Tugas',
       'Deskripsi',
       'Kategori & Sub',
+      'Hashtag',
       'Prioritas',
       'Deadline',
       'Jam',
+      'Pengingat',
       'Pengulangan',
       'Notifikasi',
       'Status & Subtask',
@@ -133,9 +138,21 @@ export async function exportTasksToExcel(params: {
     });
 
     const nowMs = Date.now();
+    const todayStr = toDateStr(new Date(nowMs));
     tasksToPrint.forEach((t, i) => {
       const prio = getPriorityMeta(t.priority);
       const hasDl = hasValidDeadline(t);
+      const hasRem = hasValidReminder(t);
+      const hasSched = hasDl || hasRem;
+      const tagsLabel =
+        Array.isArray(t.tags) && t.tags.length > 0
+          ? sanitizeTagList(t.tags)
+              .map((tg) => `#${tg}`)
+              .join(', ')
+          : '-';
+      const remLabel = hasRem && t.reminderDate
+        ? `${t.reminderDate} ${t.reminderTime || '09:00'}`
+        : '-';
       const subT =
         (t.subtasks || [])
           .map(
@@ -146,11 +163,14 @@ export async function exportTasksToExcel(params: {
           )
           .join('\n') || '-';
       const dueMs = parseDueTimestamp(t);
+      const isMissedRem = !hasDl && hasRem && Boolean(t.reminderDate && t.reminderDate < todayStr);
       const stLabel =
         t.status === 'completed'
           ? '[SELESAI]'
           : hasDl && dueMs !== null && dueMs < nowMs
           ? '[TERLAMBAT]'
+          : isMissedRem
+          ? '[TERLEWAT]'
           : '[AKTIF]';
 
       const r = ws.addRow([
@@ -158,20 +178,22 @@ export async function exportTasksToExcel(params: {
         escapeSpreadsheetCell(t.title),
         escapeSpreadsheetCell(t.description || '-'),
         escapeSpreadsheetCell(`${t.category || 'Umum'}${t.subcategory ? ` > ${t.subcategory}` : ''}`),
+        escapeSpreadsheetCell(tagsLabel),
         prio.label,
         hasDl ? t.dueDate : 'Tanpa Deadline',
         hasDl ? t.dueTime || '09:00' : '-',
-        hasDl
+        escapeSpreadsheetCell(remLabel),
+        hasSched
           ? getRecurrenceLabel(t.recurrence, t.customIntervalValue || 1, t.customIntervalUnit)
           : '-',
-        hasDl ? escapeSpreadsheetCell(formatTaskNotifySummary(t) || '-') : '-',
+        hasSched ? escapeSpreadsheetCell(formatTaskNotifySummary(t) || '-') : '-',
         escapeSpreadsheetCell(`${stLabel}\n${subT}`),
       ]);
       r.eachCell((c, col) => {
         c.border = thin;
         c.alignment = {
           vertical: 'top',
-          horizontal: col === 1 || col === 6 || col === 7 ? 'center' : 'left',
+          horizontal: col === 1 || col === 7 || col === 8 || col === 9 ? 'center' : 'left',
           wrapText: true,
         };
         c.fill = {
@@ -187,14 +209,16 @@ export async function exportTasksToExcel(params: {
       { width: 30 },
       { width: 26 },
       { width: 20 },
+      { width: 20 },
       { width: 12 },
       { width: 16 },
       { width: 9 },
       { width: 18 },
+      { width: 18 },
       { width: 22 },
       { width: 40 },
     ];
-    ws.autoFilter = 'A4:J4';
+    ws.autoFilter = 'A4:L4';
   }
 
   if (scope === 'all_with_history' || scope === 'history_only') {
@@ -277,12 +301,15 @@ export function exportTasksToPdf(params: {
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
   doc.text(
-    `Tugas: ${tasksToPrint.length}  |  Riwayat Selesai: ${completedHistory.length}  |  Pembuat: ${author}`,
+    `Tugas: ${tasksToPrint.length}  |  Riwayat Selesai: ${completedHistory.length}${
+      completedHistory.length > MAX_PDF_HISTORY_ROWS ? ` (tampil ${MAX_PDF_HISTORY_ROWS} terbaru)` : ''
+    }  |  Pembuat: ${author}`,
     19,
     46
   );
 
   let y = 61;
+  const todayStrPdf = toDateStr(new Date());
   if (scope !== 'history_only') {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
@@ -291,25 +318,42 @@ export function exportTasksToPdf(params: {
     autoTable(doc, {
       startY: y + 4,
       margin: { top: 30, bottom: 20, left: 14, right: 14 },
-      head: [['No', 'Tugas', 'Deadline', 'Prioritas', 'Ulang', 'Status', 'Subtask']],
+      head: [['No', 'Tugas', 'Deadline / Pengingat', 'Prioritas', 'Ulang', 'Status', 'Subtask']],
       body: tasksToPrint.length
         ? tasksToPrint.map((t, i) => {
             const hasDl = hasValidDeadline(t);
+            const hasRem = hasValidReminder(t);
+            const hasSched = hasDl || hasRem;
             const dueMs = parseDueTimestamp(t);
             const isOver = t.status === 'active' && hasDl && dueMs !== null && dueMs < Date.now();
+            const isMissedRem =
+              t.status === 'active' && !hasDl && hasRem && Boolean(t.reminderDate && t.reminderDate < todayStrPdf);
+            const tagsLine =
+              Array.isArray(t.tags) && t.tags.length > 0
+                ? `\n${sanitizeTagList(t.tags)
+                    .map((tg) => `#${tg}`)
+                    .join(' ')}`
+                : '';
+            const scheduleCell = hasDl
+              ? `${t.dueDate}\n${t.dueTime || '09:00'}${
+                  hasRem && t.reminderDate ? `\nRem: ${t.reminderDate} ${t.reminderTime || '09:00'}` : ''
+                }`
+              : hasRem && t.reminderDate
+              ? `Rem: ${t.reminderDate}\n${t.reminderTime || '09:00'}`
+              : 'Tanpa DL';
             return [
               i + 1,
-              `${t.title}\n(${t.category})`,
-              hasDl ? `${t.dueDate}\n${t.dueTime}` : 'Tanpa DL',
+              `${t.title}\n(${t.category})${tagsLine}`,
+              scheduleCell,
               getPriorityMeta(t.priority).label,
-              hasDl
+              hasSched
                 ? getRecurrenceLabel(
                     t.recurrence,
                     t.customIntervalValue || 1,
                     t.customIntervalUnit
                   )
                 : '-',
-              t.status === 'completed' ? 'Selesai' : isOver ? 'Terlambat' : 'Aktif',
+              t.status === 'completed' ? 'Selesai' : isOver ? 'Terlambat' : isMissedRem ? 'Terlewat' : 'Aktif',
               (t.subtasks || [])
                 .map((s) => `[${s.done ? 'v' : 'BELUM'}] ${s.title}`)
                 .join('\n') || '-',
@@ -331,13 +375,21 @@ export function exportTasksToPdf(params: {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
     doc.setTextColor(6, 95, 70);
-    doc.text('Bagian 2: Riwayat Tugas Selesai', 14, y);
+    doc.text(
+      `Bagian 2: Riwayat Tugas Selesai${
+        completedHistory.length > MAX_PDF_HISTORY_ROWS
+          ? ` (Menampilkan ${MAX_PDF_HISTORY_ROWS} dari ${completedHistory.length} terbaru — gunakan Excel untuk lengkap)`
+          : ''
+      }`,
+      14,
+      y
+    );
     autoTable(doc, {
       startY: y + 4,
       margin: { top: 30, bottom: 20, left: 14, right: 14 },
       head: [['No', 'Selesai', 'Judul', 'Kategori', 'Deadline', 'Ketepatan']],
       body: completedHistory.length
-        ? completedHistory.slice(0, 100).map((h, i) => {
+        ? completedHistory.slice(0, MAX_PDF_HISTORY_ROWS).map((h, i) => {
             const hasHistDl = h.hasDeadline !== false && Boolean(h.dueDate);
             return [
               i + 1,
@@ -387,9 +439,11 @@ export async function downloadExcelImportTemplate() {
     'Judul Tugas',
     'Deskripsi',
     'Kategori (> Subkategori)',
+    'Hashtag (pisahkan koma)',
     'Prioritas',
     'Deadline (YYYY-MM-DD / Tanpa Deadline)',
     'Jam',
+    'Pengingat (YYYY-MM-DD HH:mm / -)',
     'Pengulangan',
     'Notifikasi',
     'Subtask (;)',
@@ -398,12 +452,27 @@ export async function downloadExcelImportTemplate() {
     'Meeting Evaluasi',
     'Progres Q4',
     'Kerja > Meeting',
+    '#kantor, #q4',
     'Tinggi',
     toDateStr(new Date(Date.now() + 86400000)),
     '10:00',
+    '-',
     'Mingguan',
     'H-1, on_time',
     'Siapkan slide; Share link',
+  ]);
+  ws.addRow([
+    'Cek Email Tagihan',
+    'Pengingat tanpa deadline',
+    'Keuangan > Tagihan',
+    '#bulanan',
+    'Sedang',
+    'Tanpa Deadline',
+    '-',
+    `${toDateStr(new Date(Date.now() + 86400000))} 08:30`,
+    'Bulanan',
+    'on_time',
+    '-',
   ]);
   const buf = await wb.xlsx.writeBuffer();
   downloadBlob(
@@ -438,48 +507,87 @@ export async function parseExcelImportFile(file: File): Promise<TaskItem[]> {
   }
   let hIdx = 1;
   let mode: 'template' | 'export' = 'template';
+  const colMap: Partial<Record<
+    'title' | 'desc' | 'cat' | 'tags' | 'prio' | 'deadline' | 'time' | 'reminder' | 'recurrence' | 'notif' | 'subtasks',
+    number
+  >> = {};
   const imported: TaskItem[] = [];
   const nowIso = new Date().toISOString();
 
   ws.eachRow((r, rn) => {
     const f = extractCellText(r.getCell(1).value).toLowerCase();
     const s = extractCellText(r.getCell(2).value).toLowerCase();
-    if (f === 'no' && s.includes('judul')) {
-      hIdx = rn;
-      mode = 'export';
-    } else if (f.includes('judul')) {
-      hIdx = rn;
-      mode = 'template';
+    const isHeaderRow = (f === 'no' && s.includes('judul')) || f.includes('judul');
+    if (!isHeaderRow) return;
+    hIdx = rn;
+    mode = f === 'no' ? 'export' : 'template';
+    const maxCol = Math.max(r.cellCount, 14);
+    for (let col = 1; col <= maxCol; col++) {
+      const h = extractCellText(r.getCell(col).value).toLowerCase();
+      if (!h) continue;
+      if (h.includes('judul')) colMap.title = col;
+      else if (h.includes('deskripsi')) colMap.desc = col;
+      else if (h.includes('kategori')) colMap.cat = col;
+      else if (h.includes('hashtag') || h === 'tag' || h.includes('tags')) colMap.tags = col;
+      else if (h.includes('prioritas')) colMap.prio = col;
+      else if (h.includes('deadline')) colMap.deadline = col;
+      else if (h === 'jam' || h.startsWith('jam ')) colMap.time = col;
+      else if (h.includes('pengingat') || h.includes('reminder')) colMap.reminder = col;
+      else if (h.includes('pengulangan') || h.includes('ulang')) colMap.recurrence = col;
+      else if (h.includes('notifikasi') || h.includes('notif')) colMap.notif = col;
+      else if (h.includes('subtask') || h.includes('status')) colMap.subtasks = col;
     }
   });
+
+  const parseReminderCell = (raw: string): { date: string; time: string } | null => {
+    const clean = raw.replace(/^'/, '').trim();
+    if (!clean || clean === '-' || clean.toLowerCase().includes('tanpa')) return null;
+    const m = /^(\d{4}-\d{2}-\d{2})(?:[\sT·]+(\d{2}:\d{2}))?/.exec(clean);
+    if (!m || !isValidDateStr(m[1])) return null;
+    const tm = m[2] && isValidTimeStr(m[2]) ? m[2] : '09:00';
+    return { date: m[1], time: tm };
+  };
 
   ws.eachRow((r, rn) => {
     if (rn <= hIdx || imported.length >= MAX_EXCEL_IMPORT_ROWS) return;
     const o = mode === 'export' ? 1 : 0;
-    const rawTitle = extractCellText(r.getCell(1 + o).value).replace(/^'/, '');
+    const getCell = (key: keyof typeof colMap, fallbackCol: number) =>
+      colMap[key] !== undefined ? extractCellText(r.getCell(colMap[key]!).value) : extractCellText(r.getCell(fallbackCol).value);
+
+    const rawTitle = getCell('title', 1 + o).replace(/^'/, '');
     const title = rawTitle.trim().slice(0, MAX_TITLE_LEN);
     if (!title) return;
 
-    const desc = extractCellText(r.getCell(2 + o).value).replace(/^'/, '').slice(0, MAX_DESC_LEN);
-    const [rawCat, rawSub] = (extractCellText(r.getCell(3 + o).value).replace(/^'/, '') || 'Umum')
+    const desc = getCell('desc', 2 + o).replace(/^'/, '').slice(0, MAX_DESC_LEN);
+    const [rawCat, rawSub] = (getCell('cat', 3 + o).replace(/^'/, '') || 'Umum')
       .split('>')
       .map((x) => x.trim());
     const cat = (rawCat || 'Umum').slice(0, MAX_CATEGORY_LEN) || 'Umum';
     const sub = (rawSub || '').slice(0, MAX_CATEGORY_LEN);
-    const prioR = extractCellText(r.getCell(4 + o).value).toLowerCase();
-    const dateR = extractCellText(r.getCell(5 + o).value);
-    const timeR = extractCellText(r.getCell(6 + o).value).slice(0, 5) || '09:00';
-    const recR = extractCellText(r.getCell(7 + o).value).toLowerCase();
-    const notifR = extractCellText(r.getCell(8 + o).value).replace(/^'/, '');
-    const subR = extractCellText(r.getCell(9 + o).value).replace(/^'/, '');
+    const rawTags = colMap.tags !== undefined ? getCell('tags', colMap.tags).replace(/^'/, '') : '';
+    const tags =
+      rawTags && rawTags !== '-'
+        ? sanitizeTagList(rawTags.split(/[,;\s]+/).filter(Boolean))
+        : [];
+    const prioR = getCell('prio', 4 + o).toLowerCase();
+    const dateR = getCell('deadline', 5 + o).replace(/^'/, '').trim();
+    const timeR = getCell('time', 6 + o).replace(/^'/, '').trim().slice(0, 5) || '09:00';
+    const parsedRem =
+      colMap.reminder !== undefined ? parseReminderCell(getCell('reminder', colMap.reminder)) : null;
+    const recR = getCell('recurrence', 7 + o).toLowerCase();
+    const notifR = getCell('notif', 8 + o).replace(/^'/, '');
+    const subR = getCell('subtasks', 9 + o).replace(/^'/, '');
 
-    const hasDl = !(!dateR || dateR === '-' || dateR.toLowerCase().includes('tanpa'));
+    const hasDl = !(!dateR || dateR === '-' || dateR.toLowerCase().includes('tanpa')) && isValidDateStr(dateR);
+    const hasRem = !hasDl && Boolean(parsedRem);
+    const hasSched = hasDl || hasRem;
+
     const subs: TaskItem['subtasks'] = [];
     if (subR && subR !== '-') {
       (subR.includes('\n') ? subR.split('\n') : subR.split(';')).forEach((l) => {
         if (subs.length >= MAX_SUBTASKS) return;
         const trimmedLine = l.trim();
-        if (!trimmedLine || /^\[(?:SELESAI|TERLAMBAT|AKTIF)\]$/i.test(trimmedLine)) return;
+        if (!trimmedLine || /^\[(?:SELESAI|TERLAMBAT|TERLEWAT|AKTIF)\]$/i.test(trimmedLine)) return;
         const isDone = /^\[(?:v|✓)\]/i.test(trimmedLine);
         const c = trimmedLine.replace(/^\[(v|✓|BELUM|\s)\]\s*/i, '').trim().slice(0, MAX_TITLE_LEN);
         if (c) {
@@ -493,7 +601,7 @@ export async function parseExcelImportFile(file: File): Promise<TaskItem[]> {
       });
     }
 
-    const parsedRec = hasDl
+    const parsedRec = hasSched
       ? parseImportedRecurrence(recR)
       : { recurrence: 'none' as RecurrenceType, customIntervalValue: 1, customIntervalUnit: 'days' as CustomIntervalUnit };
 
@@ -513,19 +621,25 @@ export async function parseExcelImportFile(file: File): Promise<TaskItem[]> {
       hasDeadline: hasDl,
       dueDate: hasDl ? (isValidDateStr(dateR) ? dateR : toDateStr(new Date())) : null,
       dueTime: hasDl ? (isValidTimeStr(timeR) ? timeR : '09:00') : null,
+      hasReminder: hasRem,
+      reminderDate: hasRem && parsedRem ? parsedRem.date : null,
+      reminderTime: hasRem && parsedRem ? parsedRem.time : null,
+      tags,
       recurrence: parsedRec.recurrence,
       customIntervalValue: parsedRec.customIntervalValue,
       customIntervalUnit: parsedRec.customIntervalUnit,
-      autoRegenerate: hasDl && parsedRec.recurrence !== 'none',
+      autoRegenerate: hasSched && parsedRec.recurrence !== 'none',
       resetSubtasksOnRepeat: true,
-      notifyOffsets: hasDl
+      notifyOffsets: hasSched
         ? notifR && notifR !== '-'
           ? notifR
               .split(',')
               .map((x) => x.trim().slice(0, 40))
               .filter(Boolean)
               .slice(0, 20)
-          : ['H-1', 'on_time']
+          : hasDl
+          ? ['H-1', 'on_time']
+          : ['on_time']
         : [],
       customNotifs: [],
       subtasks: subs,

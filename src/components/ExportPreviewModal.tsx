@@ -6,8 +6,9 @@ import {
   formatTaskNotifySummary,
   getPriorityMeta,
   getRecurrenceLabel,
+  getTaskOverdueKind,
   hasValidDeadline,
-  parseDueTimestamp,
+  hasValidReminder,
 } from '../lib/utils';
 
 interface ExportPreviewModalProps {
@@ -44,6 +45,8 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
   return (
     <div
       style={zIndex ? { zIndex } : undefined}
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-0 sm:p-4"
       onClick={onClose}
     >
@@ -106,12 +109,16 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
                       ) : (
                         tasksToPrint.map((t, idx) => {
                           const hasDl = hasValidDeadline(t);
-                          const dueMs = parseDueTimestamp(t);
+                          const hasRem = !hasDl && hasValidReminder(t);
+                          const hasSched = hasDl || hasRem;
+                          const overdueKind = getTaskOverdueKind(t, nowMs);
                           const st =
                             t.status === 'completed'
                               ? 'SELESAI'
-                              : hasDl && dueMs !== null && dueMs < nowMs
+                              : overdueKind === 'deadline'
                               ? 'TERLAMBAT'
+                              : overdueKind === 'reminder'
+                              ? 'TERLEWAT'
                               : 'AKTIF';
                           return (
                             <tr
@@ -125,15 +132,24 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
                                   {t.category}
                                   {t.subcategory ? ` > ${t.subcategory}` : ''}
                                 </div>
+                                {t.tags && t.tags.length > 0 && (
+                                  <div className="text-[10px] text-indigo-700 font-medium">
+                                    {t.tags.map((tg) => `#${tg}`).join(' ')}
+                                  </div>
+                                )}
                               </td>
                               <td className="p-2 text-center tabular-nums">
-                                {hasDl ? `${t.dueDate} ${t.dueTime || ''}` : 'Tanpa DL'}
+                                {hasDl
+                                  ? `${t.dueDate} ${t.dueTime || ''}`
+                                  : hasRem
+                                  ? `Rem: ${t.reminderDate} ${t.reminderTime || '09:00'}`
+                                  : 'Tanpa DL'}
                               </td>
                               <td className="p-2 text-center font-semibold">
                                 {getPriorityMeta(t.priority).label}
                               </td>
                               <td className="p-2 text-center">
-                                {hasDl
+                                {hasSched
                                   ? getRecurrenceLabel(
                                       t.recurrence,
                                       t.customIntervalValue || 1,
@@ -169,6 +185,16 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
               <div className="p-4 pt-2 space-y-2">
                 <div className="text-xs font-bold text-emerald-900">
                   Bagian 2: Riwayat Selesai ({completedHistory.length})
+                  {completedHistory.length > 30 && (
+                    <span className="font-normal text-slate-500">
+                      {' '}
+                      · pratinjau menampilkan 30 terbaru (
+                      {type === 'pdf'
+                        ? 'file PDF memuat maks. 500 terbaru'
+                        : 'file Excel memuat seluruh riwayat'}
+                      )
+                    </span>
+                  )}
                 </div>
                 <div className="overflow-x-auto max-h-48 border border-slate-200 rounded">
                   <table className="w-full text-[11px] border-collapse">

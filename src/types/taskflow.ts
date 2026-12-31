@@ -120,6 +120,17 @@ export const MAX_QUICK_PRESETS = 40;
 export const MAX_QUICK_CAT_FILTERS = 30;
 export const MAX_MANAGED_TAGS = 100;
 
+// Kapasitas penyimpanan cloud & lokal (subkoleksi dokumen terpisah, tanpa batas 1 MB per dokumen)
+export const MAX_CLOUD_TASKS = 5000;
+export const MAX_CLOUD_TRASH = 1000;
+export const MAX_CLOUD_HISTORY = 10000;
+export const MAX_CLOUD_ARCHIVE = 10000;
+export const MAX_CLOUD_LOGS = 2000;
+export const MAX_DELETED_IDS = 10000;
+export const MAX_SENT_NOTIFS = 5000;
+export const CLOUD_CAPACITY_WARN_RATIO = 0.8;
+export const CLOUD_CAPACITY_CRITICAL_RATIO = 0.95;
+
 export interface SubtaskItem {
   id: string;
   title: string;
@@ -249,7 +260,7 @@ export interface InAppNotification {
   createdAt: string;
   read: boolean;
   snoozedUntil?: string | null;
-  kind?: 'deadline' | 'reminder' | 'app_update';
+  kind?: 'deadline' | 'reminder' | 'app_update' | 'sync_alert';
 }
 
 export interface ActiveSnoozeItem {

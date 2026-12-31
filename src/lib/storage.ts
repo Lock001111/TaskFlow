@@ -1,5 +1,6 @@
 import {
   ALL_FLOATING_BAR_ACTIONS,
+  APP_VERSION,
   DEFAULT_CATEGORIES,
   DEFAULT_FLOATING_BAR_ACTIONS,
   DEFAULT_NOTIF_TEMPLATES,
@@ -7,11 +8,18 @@ import {
   DEFAULT_TASK_TEMPLATES,
   MAX_CATEGORIES,
   MAX_CATEGORY_LEN,
+  MAX_CLOUD_ARCHIVE,
+  MAX_CLOUD_HISTORY,
+  MAX_CLOUD_LOGS,
+  MAX_CLOUD_TASKS,
+  MAX_CLOUD_TRASH,
+  MAX_DELETED_IDS,
   MAX_DESC_LEN,
   MAX_MANAGED_TAGS,
   MAX_NOTIF_TEMPLATES,
   MAX_QUICK_CAT_FILTERS,
   MAX_QUICK_PRESETS,
+  MAX_SENT_NOTIFS,
   MAX_SUBTASKS,
   MAX_TASK_TEMPLATES,
   MAX_TITLE_LEN,
@@ -74,6 +82,7 @@ function openDatabase(): Promise<IDBDatabase | null> {
     };
     req.onsuccess = (e) => resolve((e.target as IDBOpenDBRequest).result);
     req.onerror = () => resolve(null);
+    req.onblocked = () => resolve(null);
   });
   return dbPromise;
 }
@@ -101,6 +110,7 @@ async function idbPut(storeName: string, key: string, value: unknown): Promise<b
       tx.objectStore(storeName).put(value, key);
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
     } catch {
       resolve(false);
     }
@@ -581,7 +591,7 @@ export function sanitizeImportedPayload(
   const nowIso = new Date().toISOString();
   const tasks: TaskItem[] = [];
   const seenTaskIds = new Set<string>();
-  for (const item of src.tasks.slice(0, 2500)) {
+  for (const item of src.tasks.slice(0, MAX_CLOUD_TASKS)) {
     const t = sanitizeTaskRecord(item, currentUid, nowIso);
     if (t && !seenTaskIds.has(t.id)) {
       seenTaskIds.add(t.id);
@@ -592,7 +602,7 @@ export function sanitizeImportedPayload(
   const trashedRaw = Array.isArray(src.trashedTasks) ? src.trashedTasks : [];
   const trashedParsed: TrashedTaskItem[] = [];
   const seenTrashIds = new Set<string>();
-  for (const item of trashedRaw.slice(0, 500)) {
+  for (const item of trashedRaw.slice(0, MAX_CLOUD_TRASH)) {
     const base = sanitizeTaskRecord(item, currentUid, nowIso);
     if (base && !seenTrashIds.has(base.id) && !seenTaskIds.has(base.id)) {
       seenTrashIds.add(base.id);
@@ -608,7 +618,7 @@ export function sanitizeImportedPayload(
   const completedHistory: CompletedHistoryItem[] = [];
   const seenHistIds = new Set<string>();
   const histRaw = Array.isArray(src.completedHistory) ? src.completedHistory : [];
-  for (const item of histRaw.slice(0, 2000)) {
+  for (const item of histRaw.slice(0, MAX_CLOUD_HISTORY)) {
     const h = sanitizeHistoryRecord(item, currentUid, nowIso);
     if (h && !seenHistIds.has(h.id)) {
       seenHistIds.add(h.id);
@@ -619,7 +629,7 @@ export function sanitizeImportedPayload(
   const archivedHistory: CompletedHistoryItem[] = [];
   const seenArchIds = new Set<string>();
   const archRaw = Array.isArray(src.archivedHistory) ? src.archivedHistory : [];
-  for (const item of archRaw.slice(0, 2000)) {
+  for (const item of archRaw.slice(0, MAX_CLOUD_ARCHIVE)) {
     const h = sanitizeHistoryRecord(item, currentUid, nowIso);
     if (h && !seenArchIds.has(h.id) && !seenHistIds.has(h.id)) {
       seenArchIds.add(h.id);
@@ -629,7 +639,7 @@ export function sanitizeImportedPayload(
 
   const activityLogs: ActivityLogItem[] = [];
   const logsRaw = Array.isArray(src.activityLogs) ? src.activityLogs : [];
-  for (const item of logsRaw.slice(0, 500)) {
+  for (const item of logsRaw.slice(0, MAX_CLOUD_LOGS)) {
     if (!item || typeof item !== 'object') continue;
     const l = item as Record<string, unknown>;
     activityLogs.push({
@@ -644,7 +654,7 @@ export function sanitizeImportedPayload(
   const deletedIds: Record<string, string> = {};
   if (src.deletedIds && typeof src.deletedIds === 'object' && !Array.isArray(src.deletedIds)) {
     Object.entries(src.deletedIds as Record<string, unknown>)
-      .slice(0, 2000)
+      .slice(0, MAX_DELETED_IDS)
       .forEach(([k, v]) => {
         if (k && typeof v === 'string') {
           deletedIds[sanitizeId(k, 'del')] = v.slice(0, 40);
@@ -659,7 +669,7 @@ export function sanitizeImportedPayload(
     !Array.isArray(src.sentNotifications)
   ) {
     Object.entries(src.sentNotifications as Record<string, unknown>)
-      .slice(0, 2000)
+      .slice(0, MAX_SENT_NOTIFS)
       .forEach(([k, v]) => {
         if (k && typeof v === 'string') {
           sentNotifications[k.slice(0, 200)] = v.slice(0, 40);
@@ -681,7 +691,7 @@ export function sanitizeImportedPayload(
       createdAt: typeof n.createdAt === 'string' ? n.createdAt.slice(0, 40) : nowIso,
       read: Boolean(n.read),
       snoozedUntil: typeof n.snoozedUntil === 'string' ? n.snoozedUntil.slice(0, 40) : null,
-      ...(n.kind === 'deadline' || n.kind === 'reminder' || n.kind === 'app_update'
+      ...(n.kind === 'deadline' || n.kind === 'reminder' || n.kind === 'app_update' || n.kind === 'sync_alert'
         ? { kind: n.kind }
         : {}),
     });
@@ -696,7 +706,7 @@ export function sanitizeImportedPayload(
   );
 
   return {
-    appVersion: typeof src.appVersion === 'string' ? src.appVersion.slice(0, 20) : '5.0',
+    appVersion: typeof src.appVersion === 'string' ? src.appVersion.slice(0, 20) : APP_VERSION,
     exportedAt: typeof src.exportedAt === 'string' ? src.exportedAt.slice(0, 40) : nowIso,
     lastOwnerUid: currentUid ?? null,
     tasks,
@@ -809,7 +819,7 @@ export function createCleanGuestPayload(preserveTheme?: 'light' | 'dark'): Persi
     def.theme = preserveTheme;
   }
   return {
-    appVersion: '5.0',
+    appVersion: APP_VERSION,
     exportedAt: nowIso,
     lastOwnerUid: null,
     tasks: [],
@@ -830,7 +840,7 @@ export function createInitialSeedPayload(): PersistedAppPayload {
   const tomorrow = new Date(Date.now() + 86400000);
   const nowIso = new Date().toISOString();
   return {
-    appVersion: '5.0',
+    appVersion: APP_VERSION,
     exportedAt: nowIso,
     lastOwnerUid: null,
     tasks: [
@@ -928,9 +938,24 @@ export async function loadLocalState(): Promise<{
     saved = createInitialSeedPayload();
   } else {
     const defSettings = createDefaultSettings();
+    saved.appVersion = typeof saved.appVersion === 'string' && saved.appVersion.trim() ? saved.appVersion : APP_VERSION;
     saved.lastOwnerUid = typeof saved.lastOwnerUid === 'string' ? saved.lastOwnerUid : null;
+    saved.tasks = Array.isArray(saved.tasks) ? saved.tasks : [];
+    saved.completedHistory = Array.isArray(saved.completedHistory) ? saved.completedHistory : [];
     saved.trashedTasks = purgeExpiredTrashedTasks(Array.isArray(saved.trashedTasks) ? saved.trashedTasks : []);
     saved.archivedHistory = Array.isArray(saved.archivedHistory) ? saved.archivedHistory : [];
+    saved.activityLogs = Array.isArray(saved.activityLogs) ? saved.activityLogs : [];
+    const rawDeleted: unknown = saved.deletedIds;
+    saved.deletedIds =
+      rawDeleted && typeof rawDeleted === 'object' && !Array.isArray(rawDeleted)
+        ? (rawDeleted as Record<string, string>)
+        : {};
+    const rawSent: unknown = saved.sentNotifications;
+    saved.sentNotifications =
+      rawSent && typeof rawSent === 'object' && !Array.isArray(rawSent)
+        ? (rawSent as Record<string, string>)
+        : {};
+    saved.inAppNotifications = Array.isArray(saved.inAppNotifications) ? saved.inAppNotifications : [];
     saved.notificationsClearedAt =
       typeof saved.notificationsClearedAt === 'string' ? saved.notificationsClearedAt.slice(0, 40) : null;
     saved.activeSnoozes = sanitizeActiveSnoozes(saved.activeSnoozes);

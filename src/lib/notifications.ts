@@ -970,17 +970,21 @@ export async function evaluateDueAndUrgentNotifications(params: {
   }
 
   for (const p of pendingPushes) {
-    await dispatchPushFn(
-      p.title,
-      p.body,
-      p.key,
-      p.isUrgent,
-      p.taskId,
-      undefined,
-      p.kind,
-      p.snoozeMins,
-      { dedupeTag: true }
-    );
+    try {
+      await dispatchPushFn(
+        p.title,
+        p.body,
+        p.key,
+        p.isUrgent,
+        p.taskId,
+        undefined,
+        p.kind,
+        p.snoozeMins,
+        { dedupeTag: true }
+      );
+    } catch (err) {
+      console.warn('Gagal mengirim push notification:', err);
+    }
   }
 
   if (hasDeadlineAlert) {

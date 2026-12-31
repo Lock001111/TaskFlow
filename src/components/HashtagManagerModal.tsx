@@ -386,6 +386,8 @@ export const HashtagManagerModal: React.FC<HashtagManagerModalProps> = ({
   return (
     <div
       style={zIndex ? { zIndex } : undefined}
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >

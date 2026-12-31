@@ -195,6 +195,7 @@ interface SettingsViewProps {
   onImportJsonBackup: (file: File) => void;
   onEditTask?: (taskId: string) => void;
   trashedCount?: number;
+  activityLogsCount?: number;
   onOpenTrash?: () => void;
   onRunAutoArchiveNow?: () => void;
   apkUpdateChecking?: boolean;
@@ -276,6 +277,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onImportJsonBackup,
   onEditTask,
   trashedCount = 0,
+  activityLogsCount = 0,
   onOpenTrash,
   onRunAutoArchiveNow,
   apkUpdateChecking = false,
@@ -3028,6 +3030,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             settings={settings}
             internalBackups={internalBackups}
             trashedCount={trashedCount}
+            tasksCount={tasks.length}
+            completedHistoryCount={completedHistory.length}
+            archivedHistoryCount={archivedHistory.length}
+            activityLogsCount={activityLogsCount}
             onUpdateSettings={onUpdateSettings}
             onRunFullBackup={onRunFullBackup}
             onPickBackupFolder={onPickBackupFolder}

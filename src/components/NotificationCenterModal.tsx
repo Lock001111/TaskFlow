@@ -89,6 +89,8 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   return (
     <div
       style={zIndex ? { zIndex } : undefined}
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-0 sm:p-4"
       onClick={onClose}
     >
@@ -266,12 +268,22 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
             <div className="space-y-2">
               {notifications.map((n) => {
                 const isAppUpdate = n.kind === 'app_update' || n.taskId === 'app_update';
-                const notifKind: 'deadline' | 'reminder' | 'app_update' = isAppUpdate
+                const isSyncAlert =
+                  n.kind === 'sync_alert' ||
+                  n.taskId === 'auth_disconnected' ||
+                  n.taskId === 'calendar_disconnected' ||
+                  n.taskId === 'sync_alert';
+                const notifKind: 'deadline' | 'reminder' | 'app_update' | 'sync_alert' = isAppUpdate
                   ? 'app_update'
+                  : isSyncAlert
+                  ? 'sync_alert'
                   : n.kind || (n.title.startsWith('Pengingat') ? 'reminder' : 'deadline');
-                const matchedTask = n.taskId ? tasks.find((t) => t.id === n.taskId) : undefined;
+                const matchedTask =
+                  n.taskId && !isAppUpdate && !isSyncAlert
+                    ? tasks.find((t) => t.id === n.taskId)
+                    : undefined;
                 const snoozeMins =
-                  notifKind === 'app_update'
+                  notifKind === 'app_update' || notifKind === 'sync_alert'
                     ? deadlineSnoozeMinutes
                     : resolveTaskSnoozeMinutes(
                         matchedTask,
@@ -287,6 +299,10 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                     className={`p-3 rounded-lg border space-y-1.5 ${
                       isAppUpdate
                         ? 'bg-indigo-50/80 dark:bg-indigo-950/35 border-indigo-200 dark:border-indigo-800/80'
+                        : isSyncAlert
+                        ? n.urgent
+                          ? 'bg-amber-50/90 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800/80'
+                          : 'bg-sky-50/70 dark:bg-sky-950/30 border-sky-200 dark:border-sky-800/80'
                         : n.urgent
                         ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/80'
                         : notifKind === 'reminder'
@@ -303,6 +319,10 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                           className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
                             isAppUpdate
                               ? 'bg-indigo-600 text-white'
+                              : isSyncAlert
+                              ? n.urgent
+                                ? 'bg-amber-600 text-white'
+                                : 'bg-sky-600 text-white'
                               : notifKind === 'reminder'
                               ? 'bg-teal-100 dark:bg-teal-900/60 text-teal-700 dark:text-teal-300'
                               : 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300'
@@ -314,11 +334,13 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                               : isTauriDesktopRuntime()
                               ? 'UPDATE DESKTOP'
                               : 'UPDATE WEB'
+                            : isSyncAlert
+                            ? 'AKUN / SYNC'
                             : notifKind === 'reminder'
                             ? 'REMINDER'
                             : 'DEADLINE'}
                         </span>
-                        {n.urgent && !isAppUpdate && (
+                        {n.urgent && !isAppUpdate && !isSyncAlert && (
                           <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
                             MENDESAK
                           </span>
@@ -348,7 +370,8 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                       ) : (
                         n.taskId &&
                         n.taskId !== 'test' &&
-                        !isAppUpdate && (
+                        !isAppUpdate &&
+                        !isSyncAlert && (
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"

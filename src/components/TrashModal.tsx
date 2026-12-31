@@ -45,6 +45,8 @@ export const TrashModal: React.FC<TrashModalProps> = ({
   return (
     <div
       style={zIndex ? { zIndex } : undefined}
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
@@ -112,10 +114,10 @@ export const TrashModal: React.FC<TrashModalProps> = ({
               </div>
             ) : (
               filtered.map((item) => {
-                const daysElapsed = Math.max(
-                  0,
-                  Math.floor((nowMs - new Date(item.deletedAt).getTime()) / 86400000)
-                );
+                const deletedMs = Date.parse(item.deletedAt);
+                const daysElapsed = Number.isFinite(deletedMs)
+                  ? Math.max(0, Math.floor((nowMs - deletedMs) / 86400000))
+                  : 0;
                 const daysLeft = Math.max(0, TRASH_RETENTION_DAYS - daysElapsed);
                 const catColor = getCategoryColor(categories, item.category);
                 return (

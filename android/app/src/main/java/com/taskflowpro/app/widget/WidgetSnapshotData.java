@@ -19,6 +19,7 @@ public class WidgetSnapshotData {
     public final List<String> categories;
     public final Map<String, String> categoryColors;
     public final Map<String, List<String>> categorySubcategories;
+    public final Map<String, List<String>> categoryTags;
     public final List<String> knownTags;
     public final String quickAddDefaultTimeMode;
     public final String quickAddDefaultTimeFixed;
@@ -204,6 +205,48 @@ public class WidgetSnapshotData {
         List<WidgetTaskRow> topTasks,
         List<WidgetTaskRow> activeTasks
     ) {
+        this(
+            todayStr,
+            todayActiveCount,
+            overdueCount,
+            overdueDeadlineCount,
+            overdueReminderCount,
+            inboxPendingCount,
+            activeCount,
+            categories,
+            categoryColors,
+            categorySubcategories,
+            new LinkedHashMap<String, List<String>>(),
+            knownTags,
+            quickAddDefaultTimeMode,
+            quickAddDefaultTimeFixed,
+            quickAddDefaultTimeOffsetMinutes,
+            defaultNotifyOffsets,
+            topTasks,
+            activeTasks
+        );
+    }
+
+    public WidgetSnapshotData(
+        String todayStr,
+        int todayActiveCount,
+        int overdueCount,
+        int overdueDeadlineCount,
+        int overdueReminderCount,
+        int inboxPendingCount,
+        int activeCount,
+        List<String> categories,
+        Map<String, String> categoryColors,
+        Map<String, List<String>> categorySubcategories,
+        Map<String, List<String>> categoryTags,
+        List<String> knownTags,
+        String quickAddDefaultTimeMode,
+        String quickAddDefaultTimeFixed,
+        int quickAddDefaultTimeOffsetMinutes,
+        List<String> defaultNotifyOffsets,
+        List<WidgetTaskRow> topTasks,
+        List<WidgetTaskRow> activeTasks
+    ) {
         this.todayStr = todayStr != null ? todayStr : "";
         this.todayActiveCount = todayActiveCount;
         this.overdueCount = overdueCount;
@@ -214,6 +257,7 @@ public class WidgetSnapshotData {
         this.categories = categories != null ? categories : new ArrayList<>();
         this.categoryColors = categoryColors != null ? categoryColors : new LinkedHashMap<>();
         this.categorySubcategories = categorySubcategories != null ? categorySubcategories : new LinkedHashMap<>();
+        this.categoryTags = categoryTags != null ? categoryTags : new LinkedHashMap<>();
         this.knownTags = knownTags != null ? knownTags : new ArrayList<>();
         this.quickAddDefaultTimeMode = (quickAddDefaultTimeMode != null && !quickAddDefaultTimeMode.trim().isEmpty())
             ? quickAddDefaultTimeMode.trim()
@@ -282,6 +326,18 @@ public class WidgetSnapshotData {
         List<String> direct = categorySubcategories.get(catName);
         if (direct != null) return direct;
         for (Map.Entry<String, List<String>> entry : categorySubcategories.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(catName)) {
+                return entry.getValue();
+            }
+        }
+        return new ArrayList<>();
+    }
+
+    public List<String> getCategoryTags(String catName) {
+        if (catName == null || catName.trim().isEmpty()) return new ArrayList<>();
+        List<String> direct = categoryTags.get(catName);
+        if (direct != null) return direct;
+        for (Map.Entry<String, List<String>> entry : categoryTags.entrySet()) {
             if (entry.getKey().equalsIgnoreCase(catName)) {
                 return entry.getValue();
             }
@@ -375,6 +431,28 @@ public class WidgetSnapshotData {
                 }
             }
 
+            Map<String, List<String>> catTags = new LinkedHashMap<>();
+            JSONObject catTagsObj = obj.optJSONObject("categoryTags");
+            if (catTagsObj != null) {
+                Iterator<String> keys = catTagsObj.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    JSONArray tArr = catTagsObj.optJSONArray(key);
+                    if (!key.isEmpty() && tArr != null) {
+                        List<String> tList = new ArrayList<>();
+                        for (int j = 0; j < tArr.length() && tList.size() < QuickTaskParser.MAX_TAGS; j++) {
+                            String tg = QuickTaskParser.normalizeTag(tArr.optString(j, ""));
+                            if (!tg.isEmpty() && !tList.contains(tg)) {
+                                tList.add(tg);
+                            }
+                        }
+                        if (!tList.isEmpty()) {
+                            catTags.put(key, tList);
+                        }
+                    }
+                }
+            }
+
             List<String> tags = new ArrayList<>();
             JSONArray tagArr = obj.optJSONArray("knownTags");
             if (tagArr != null) {
@@ -421,6 +499,7 @@ public class WidgetSnapshotData {
                 cats,
                 catColors,
                 catSubs,
+                catTags,
                 tags,
                 defTimeMode,
                 defTimeFixed,

@@ -3,7 +3,7 @@ import type {
   GoogleCalendarInfo,
   TaskItem,
 } from '../types/taskflow';
-import { hasValidDeadline, isSafeHttpUrl, isValidDateStr, isValidTimeStr, toDateStr } from './utils';
+import { hasValidDeadline, hasValidReminder, isSafeHttpUrl, isValidDateStr, isValidTimeStr, toDateStr } from './utils';
 
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
 
@@ -139,14 +139,14 @@ function buildEventPayloadFromTask(task: TaskItem) {
   const rawDate =
     hasValidDeadline(task) && task.dueDate
       ? task.dueDate
-      : task.hasReminder && task.reminderDate
+      : hasValidReminder(task) && task.reminderDate
       ? task.reminderDate
       : toDateStr(new Date());
   const date = isValidDateStr(rawDate) ? rawDate : toDateStr(new Date());
   const rawTime =
     hasValidDeadline(task) && task.dueTime
       ? task.dueTime
-      : task.hasReminder && task.reminderTime
+      : hasValidReminder(task) && task.reminderTime
       ? task.reminderTime
       : '09:00';
   const time = isValidTimeStr(rawTime) ? rawTime : '09:00';
@@ -205,8 +205,12 @@ export async function createCalendarEventFromTask(
     throw new Error(`Gagal membuat acara di Google Calendar (${res.status}): ${errText}`);
   }
   const data = await res.json();
+  const eventId = typeof data?.id === 'string' ? data.id.trim() : '';
+  if (!eventId) {
+    throw new Error('Google Calendar tidak mengembalikan ID acara yang valid.');
+  }
   return {
-    eventId: String(data.id),
+    eventId,
     htmlLink: isSafeHttpUrl(data.htmlLink) ? data.htmlLink : undefined,
     updated: data.updated ? String(data.updated) : new Date().toISOString(),
   };
@@ -278,7 +282,11 @@ export async function createStandaloneCalendarEvent(
     throw new Error(`Gagal menambahkan jadwal Google Calendar (${res.status}): ${errText}`);
   }
   const data = await res.json();
-  return { eventId: String(data.id) };
+  const eventId = typeof data?.id === 'string' ? data.id.trim() : '';
+  if (!eventId) {
+    throw new Error('Google Calendar tidak mengembalikan ID jadwal yang valid.');
+  }
+  return { eventId };
 }
 
 export async function deleteCalendarEvent(
@@ -333,6 +341,12 @@ function stripTaskFlowPrefix(summary: string): string {
   return summary.replace(/^\[TaskFlow\]\s*/i, '').trim() || 'Tanpa Judul';
 }
 
+function safeTimeMs(raw: string | undefined): number {
+  if (!raw) return 0;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 export function analyzeTwoWayCalendarSync(
   tasks: TaskItem[],
   googleEvents: GoogleCalendarEvent[],
@@ -358,7 +372,7 @@ export function analyzeTwoWayCalendarSync(
         categoryCalendarMap
       );
       if (!task.googleCalendarEventId) {
-        if (hasValidDeadline(task) || (task.hasReminder && task.reminderDate)) {
+        if (hasValidDeadline(task) || hasValidReminder(task)) {
           unlinkedCreates.push({ task, calendarId: targetCalId });
         }
         return;
@@ -369,12 +383,12 @@ export function analyzeTwoWayCalendarSync(
 
       const taskDate = hasValidDeadline(task)
         ? task.dueDate
-        : task.hasReminder
+        : hasValidReminder(task)
         ? task.reminderDate || null
         : null;
       const taskTime = hasValidDeadline(task)
         ? task.dueTime || '09:00'
-        : task.hasReminder
+        : hasValidReminder(task)
         ? task.reminderTime || '09:00'
         : '09:00';
 
@@ -390,11 +404,9 @@ export function analyzeTwoWayCalendarSync(
         return;
       }
 
-      const evUpdatedMs = ev.updated ? new Date(ev.updated).getTime() : 0;
-      const lastSyncedMs = task.googleCalendarUpdatedAt
-        ? new Date(task.googleCalendarUpdatedAt).getTime()
-        : 0;
-      const taskUpdatedMs = task.updatedAt ? new Date(task.updatedAt).getTime() : 0;
+      const evUpdatedMs = safeTimeMs(ev.updated);
+      const lastSyncedMs = safeTimeMs(task.googleCalendarUpdatedAt);
+      const taskUpdatedMs = safeTimeMs(task.updatedAt);
 
       const googleIsNewer =
         evUpdatedMs > lastSyncedMs + 5000 && evUpdatedMs >= taskUpdatedMs;

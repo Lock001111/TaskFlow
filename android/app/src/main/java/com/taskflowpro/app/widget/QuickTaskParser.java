@@ -14,6 +14,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class QuickTaskParser {
+    public static final int MAX_TAGS = 20;
+
     public static class ParsedResult {
         public String title = "";
         public String category; // nullable when not matched
@@ -343,7 +345,7 @@ public final class QuickTaskParser {
         return working.substring(0, m.start()) + prefix + working.substring(m.end());
     }
 
-    private static String normalizeTag(String raw) {
+    public static String normalizeTag(String raw) {
         if (raw == null) return "";
         String clean = raw.replaceAll("^#+", "")
             .trim()
@@ -506,7 +508,7 @@ public final class QuickTaskParser {
                 }
             } else {
                 String cleanTag = normalizeTag(body);
-                if (!cleanTag.isEmpty() && !out.tags.contains(cleanTag)) {
+                if (!cleanTag.isEmpty() && !out.tags.contains(cleanTag) && out.tags.size() < MAX_TAGS) {
                     out.tags.add(cleanTag);
                 }
             }
@@ -1199,6 +1201,7 @@ public final class QuickTaskParser {
                 }
             });
             for (String tg : sortedTags) {
+                if (out.tags.size() >= MAX_TAGS) break;
                 String cleanTag = normalizeTag(tg);
                 if (cleanTag.isEmpty() || out.tags.contains(cleanTag)) continue;
                 Matcher bareTagMatcher = buildPhrasePattern(cleanTag).matcher(working);

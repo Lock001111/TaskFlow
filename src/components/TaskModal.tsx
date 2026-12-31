@@ -644,7 +644,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   return (
     <div
       style={zIndex ? { zIndex } : undefined}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-0 sm:p-4"
       onClick={onClose}
     >
       <form

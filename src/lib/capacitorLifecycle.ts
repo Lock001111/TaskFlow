@@ -46,6 +46,7 @@ export async function setupCapacitorAppListeners(callbacks: {
   onOpenQuickSheet?: (fromWidget: boolean) => void;
   onOpenTaskId?: (taskId: string, fromWidget: boolean) => void;
   onOpenUpdateModal?: () => void;
+  onOpenRelogin?: () => void;
 }): Promise<() => Promise<void>> {
   if (!Capacitor.isNativePlatform()) {
     return async () => {};
@@ -79,6 +80,8 @@ export async function setupCapacitorAppListeners(callbacks: {
         callbacks.onOpenQuickSheet?.(fromWidget);
       } else if (actionParam === 'check-update') {
         callbacks.onOpenUpdateModal?.();
+      } else if (actionParam === 'relogin') {
+        callbacks.onOpenRelogin?.();
       }
       const qcText = parsed.searchParams.get('quickcapture') || parsed.searchParams.get('text');
       if (qcText && qcText.trim()) {

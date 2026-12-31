@@ -1,11 +1,25 @@
 import React from 'react';
-import { Download, FolderOpen, RotateCcw, Trash2, Upload } from 'lucide-react';
-import type { InternalBackupEntry, WorkspaceSettings } from '../../types/taskflow';
+import { AlertTriangle, Database, Download, FolderOpen, RotateCcw, Trash2, Upload } from 'lucide-react';
+import {
+  CLOUD_CAPACITY_CRITICAL_RATIO,
+  CLOUD_CAPACITY_WARN_RATIO,
+  MAX_CLOUD_ARCHIVE,
+  MAX_CLOUD_HISTORY,
+  MAX_CLOUD_LOGS,
+  MAX_CLOUD_TASKS,
+  MAX_CLOUD_TRASH,
+  type InternalBackupEntry,
+  type WorkspaceSettings,
+} from '../../types/taskflow';
 
 interface SettingsBackupTabProps {
   settings: WorkspaceSettings;
   internalBackups: InternalBackupEntry[];
   trashedCount: number;
+  tasksCount?: number;
+  completedHistoryCount?: number;
+  archivedHistoryCount?: number;
+  activityLogsCount?: number;
   onUpdateSettings: (partial: Partial<WorkspaceSettings>) => void;
   onRunFullBackup: (trigger: string, writeLocal: boolean) => void;
   onPickBackupFolder: () => void;
@@ -18,10 +32,22 @@ interface SettingsBackupTabProps {
   onRunAutoArchiveNow?: () => void;
 }
 
+interface CapacityMeterItem {
+  key: string;
+  label: string;
+  count: number;
+  max: number;
+  actionHint: string;
+}
+
 export const SettingsBackupTab: React.FC<SettingsBackupTabProps> = ({
   settings,
   internalBackups,
   trashedCount,
+  tasksCount = 0,
+  completedHistoryCount = 0,
+  archivedHistoryCount = 0,
+  activityLogsCount = 0,
   onUpdateSettings,
   onRunFullBackup,
   onPickBackupFolder,
@@ -33,8 +59,183 @@ export const SettingsBackupTab: React.FC<SettingsBackupTabProps> = ({
   onOpenTrash,
   onRunAutoArchiveNow,
 }) => {
+  const capacityItems: CapacityMeterItem[] = [
+    {
+      key: 'tasks',
+      label: 'Tugas (Aktif & Selesai)',
+      count: tasksCount,
+      max: MAX_CLOUD_TASKS,
+      actionHint: 'Hapus tugas lama yang sudah tidak relevan atau ekspor ke Excel/JSON.',
+    },
+    {
+      key: 'completed',
+      label: 'Riwayat Selesai',
+      count: completedHistoryCount,
+      max: MAX_CLOUD_HISTORY,
+      actionHint: 'Jalankan "Arsipkan Sekarang" atau aktifkan Pengarsipan Otomatis agar pindah ke Arsip.',
+    },
+    {
+      key: 'archived',
+      label: 'Arsip Riwayat',
+      count: archivedHistoryCount,
+      max: MAX_CLOUD_ARCHIVE,
+      actionHint: 'Ekspor Backup JSON / Excel sebagai arsip permanen lalu bersihkan arsip terlama bila perlu.',
+    },
+    {
+      key: 'trash',
+      label: 'Tempat Sampah',
+      count: trashedCount,
+      max: MAX_CLOUD_TRASH,
+      actionHint: 'Buka Tempat Sampah lalu kosongkan item yang tidak akan dipulihkan.',
+    },
+    {
+      key: 'logs',
+      label: 'Log Aktivitas',
+      count: activityLogsCount,
+      max: MAX_CLOUD_LOGS,
+      actionHint: 'Log terbaru disimpan otomatis; entri paling lama akan diganti otomatis di lokal.',
+    },
+  ];
+
+  const itemsNearLimit = capacityItems.filter(
+    (item) => item.count / item.max >= CLOUD_CAPACITY_WARN_RATIO
+  );
+  const hasCriticalItem = capacityItems.some(
+    (item) => item.count / item.max >= CLOUD_CAPACITY_CRITICAL_RATIO
+  );
+
   return (
     <div className="space-y-4">
+      {/* Indikator Kapasitas Data Cloud & Lokal */}
+      <div
+        className={`rounded-xl border p-4 space-y-3 ${
+          hasCriticalItem
+            ? 'border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30'
+            : itemsNearLimit.length > 0
+            ? 'border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30'
+            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40'
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-0.5 min-w-[200px] flex-1">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              Kapasitas Data Cloud & Lokal
+            </h3>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              Setiap tugas & riwayat disimpan sebagai dokumen terpisah di cloud (tidak terpotong 200 item saat restore).
+            </p>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold border ${
+              hasCriticalItem
+                ? 'border-rose-300 dark:border-rose-700 bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-200'
+                : itemsNearLimit.length > 0
+                ? 'border-amber-300 dark:border-amber-700 bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200'
+                : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+            }`}
+          >
+            {hasCriticalItem
+              ? 'Hampir Penuh'
+              : itemsNearLimit.length > 0
+              ? 'Mendekati Limit'
+              : 'Kapasitas Aman'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {capacityItems.map((item) => {
+            const ratio = Math.min(1, item.max > 0 ? item.count / item.max : 0);
+            const pct = Math.min(100, Math.round(ratio * 100));
+            const isCritical = ratio >= CLOUD_CAPACITY_CRITICAL_RATIO;
+            const isWarn = ratio >= CLOUD_CAPACITY_WARN_RATIO;
+            return (
+              <div
+                key={item.key}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                    {item.label}
+                  </span>
+                  <span
+                    className={`font-bold tabular-nums shrink-0 ${
+                      isCritical
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : isWarn
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {pct}%
+                  </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      isCritical
+                        ? 'bg-rose-500'
+                        : isWarn
+                        ? 'bg-amber-500'
+                        : 'bg-indigo-500'
+                    }`}
+                    style={{ width: `${Math.max(item.count > 0 ? 2 : 0, pct)}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  <span>{item.count.toLocaleString('id-ID')} item</span>
+                  <span>Maks {item.max.toLocaleString('id-ID')}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {itemsNearLimit.length > 0 ? (
+          <div className="rounded-lg border border-amber-300/80 dark:border-amber-800 bg-white/90 dark:bg-slate-900/90 p-3 text-[11px] space-y-1.5">
+            <div className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              Tindakan Disarankan (Mulai ≥80% dari batas maksimal):
+            </div>
+            <ul className="list-disc pl-4 space-y-1 text-slate-700 dark:text-slate-300">
+              {itemsNearLimit.map((item) => (
+                <li key={`warn_${item.key}`}>
+                  <span className="font-semibold">{item.label}</span> ({item.count.toLocaleString('id-ID')}/{item.max.toLocaleString('id-ID')}):{' '}
+                  {item.actionHint}
+                </li>
+              ))}
+            </ul>
+            {((itemsNearLimit.some((i) => i.key === 'completed') && onRunAutoArchiveNow) ||
+              (itemsNearLimit.some((i) => i.key === 'trash') && onOpenTrash)) && (
+              <div className="pt-1.5 flex flex-wrap items-center gap-2">
+                {itemsNearLimit.some((i) => i.key === 'completed') && onRunAutoArchiveNow && (
+                  <button
+                    type="button"
+                    onClick={onRunAutoArchiveNow}
+                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    Arsipkan Sekarang
+                  </button>
+                )}
+                {itemsNearLimit.some((i) => i.key === 'trash') && onOpenTrash && (
+                  <button
+                    type="button"
+                    onClick={onOpenTrash}
+                    className="px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-800 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Buka Tempat Sampah
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Jika salah satu kategori mencapai 80% batas, aplikasi akan memberi peringatan untuk mengarsipkan riwayat lama, mengekspor JSON/Excel sebagai cadangan eksternal, atau mengosongkan Tempat Sampah.
+          </p>
+        )}
+      </div>
+
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">

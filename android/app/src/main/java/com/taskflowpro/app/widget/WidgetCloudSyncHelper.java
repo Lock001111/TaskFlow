@@ -201,10 +201,30 @@ public final class WidgetCloudSyncHelper {
         } catch (Exception ignored) {}
     }
 
-    private static JSONObject ensureValidAuth(Context context) {
+    private static final class TokenExchangeResult {
+        final JSONObject payload;
+        final boolean authRejected;
+
+        TokenExchangeResult(JSONObject payload, boolean authRejected) {
+            this.payload = payload;
+            this.authRejected = authRejected;
+        }
+    }
+
+    private static final class AuthCheckResult {
+        final JSONObject auth;
+        final boolean authRejected;
+
+        AuthCheckResult(JSONObject auth, boolean authRejected) {
+            this.auth = auth;
+            this.authRejected = authRejected;
+        }
+    }
+
+    private static AuthCheckResult ensureValidAuthDetailed(Context context) {
         String authRaw = WidgetPrefs.getCloudAuthJson(context);
         if (authRaw == null || authRaw.trim().isEmpty()) {
-            return null;
+            return new AuthCheckResult(null, false);
         }
         try {
             JSONObject auth = new JSONObject(authRaw);
@@ -217,53 +237,61 @@ public final class WidgetCloudSyncHelper {
             auth.put("databaseId", databaseId);
 
             if (uid.isEmpty() || apiKey.isEmpty() || projectId.isEmpty()) {
-                return null;
+                return new AuthCheckResult(null, true);
             }
 
             String idToken = auth.optString("idToken", "").trim();
             long expiresAt = auth.optLong("expiresAt", 0L);
             if (idToken.isEmpty() || System.currentTimeMillis() + 60_000L >= expiresAt) {
                 if (refreshToken.isEmpty()) {
-                    return null;
+                    return new AuthCheckResult(null, true);
                 }
-                JSONObject refreshed = exchangeRefreshToken(apiKey, refreshToken);
-                if (refreshed == null) {
-                    return null;
+                TokenExchangeResult ex = exchangeRefreshToken(apiKey, refreshToken);
+                if (ex.payload == null) {
+                    return new AuthCheckResult(null, ex.authRejected);
                 }
+                JSONObject refreshed = ex.payload;
                 idToken = refreshed.optString("id_token", "");
                 String nextRefresh = refreshed.optString("refresh_token", refreshToken);
                 long expiresInSec = Long.parseLong(refreshed.optString("expires_in", "3600"));
                 if (idToken.isEmpty()) {
-                    return null;
+                    return new AuthCheckResult(null, true);
                 }
                 auth.put("idToken", idToken);
                 auth.put("refreshToken", nextRefresh);
                 auth.put("expiresAt", System.currentTimeMillis() + (expiresInSec * 1000L));
                 WidgetPrefs.saveCloudAuthJson(context, auth.toString());
             }
-            return auth;
+            return new AuthCheckResult(auth, false);
         } catch (Exception ignored) {
-            return null;
+            return new AuthCheckResult(null, false);
         }
     }
 
-    private static String refreshAndUpdateAuth(Context context, JSONObject auth) {
+    private static TokenExchangeResult refreshAndUpdateAuthDetailed(Context context, JSONObject auth) {
         try {
             String apiKey = auth.optString("apiKey", "").trim();
             String refreshToken = auth.optString("refreshToken", "").trim();
-            if (apiKey.isEmpty() || refreshToken.isEmpty()) return null;
-            JSONObject refreshed = exchangeRefreshToken(apiKey, refreshToken);
-            if (refreshed == null) return null;
+            if (apiKey.isEmpty() || refreshToken.isEmpty()) {
+                return new TokenExchangeResult(null, true);
+            }
+            TokenExchangeResult ex = exchangeRefreshToken(apiKey, refreshToken);
+            if (ex.payload == null) {
+                return ex;
+            }
+            JSONObject refreshed = ex.payload;
             String idToken = refreshed.optString("id_token", "");
-            if (idToken.isEmpty()) return null;
+            if (idToken.isEmpty()) {
+                return new TokenExchangeResult(null, true);
+            }
             long expiresInSec = Long.parseLong(refreshed.optString("expires_in", "3600"));
             auth.put("idToken", idToken);
             auth.put("refreshToken", refreshed.optString("refresh_token", refreshToken));
             auth.put("expiresAt", System.currentTimeMillis() + (expiresInSec * 1000L));
             WidgetPrefs.saveCloudAuthJson(context, auth.toString());
-            return idToken;
+            return new TokenExchangeResult(refreshed, false);
         } catch (Exception ignored) {
-            return null;
+            return new TokenExchangeResult(null, false);
         }
     }
 
@@ -277,8 +305,18 @@ public final class WidgetCloudSyncHelper {
                 return true;
             }
 
-            JSONObject auth = ensureValidAuth(context);
+            AuthCheckResult authRes = ensureValidAuthDetailed(context);
+            JSONObject auth = authRes.auth;
             if (auth == null) {
+                if (WidgetPrefs.getCloudAuthJson(context) != null) {
+                    WidgetPrefs.recordSyncStatus(
+                        context,
+                        authRes.authRejected
+                            ? WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED
+                            : WidgetPrefs.SYNC_STATUS_OFFLINE,
+                        0L
+                    );
+                }
                 return false;
             }
 
@@ -295,16 +333,21 @@ public final class WidgetCloudSyncHelper {
 
                     int status = commitTaskToFirestore(context, projectId, databaseId, uid, taskId, idToken, task);
                     if (status == 401) {
-                        String nextToken = refreshAndUpdateAuth(context, auth);
-                        if (nextToken != null) {
-                            idToken = nextToken;
+                        TokenExchangeResult refreshRes = refreshAndUpdateAuthDetailed(context, auth);
+                        if (refreshRes.payload != null) {
+                            idToken = refreshRes.payload.optString("id_token", idToken);
                             status = commitTaskToFirestore(context, projectId, databaseId, uid, taskId, idToken, task);
+                        } else if (refreshRes.authRejected) {
+                            WidgetPrefs.recordSyncStatus(context, WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED, 0L);
                         }
                     }
 
                     if (status == 200 || status == 409) {
                         WidgetPrefs.markCloudSyncedTask(context, taskId);
                     } else {
+                        if (status == 401) {
+                            WidgetPrefs.recordSyncStatus(context, WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED, 0L);
+                        }
                         allOk = false;
                     }
                 }
@@ -331,9 +374,9 @@ public final class WidgetCloudSyncHelper {
                         historyId
                     );
                     if (res.httpCode == 401) {
-                        String nextToken = refreshAndUpdateAuth(context, auth);
-                        if (nextToken != null) {
-                            idToken = nextToken;
+                        TokenExchangeResult refreshRes = refreshAndUpdateAuthDetailed(context, auth);
+                        if (refreshRes.payload != null) {
+                            idToken = refreshRes.payload.optString("id_token", idToken);
                             res = commitTaskCompletionToFirestore(
                                 projectId,
                                 databaseId,
@@ -343,6 +386,8 @@ public final class WidgetCloudSyncHelper {
                                 completedAt,
                                 historyId
                             );
+                        } else if (refreshRes.authRejected) {
+                            WidgetPrefs.recordSyncStatus(context, WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED, 0L);
                         }
                     }
 
@@ -360,6 +405,9 @@ public final class WidgetCloudSyncHelper {
                             allOk = false;
                         }
                     } else {
+                        if (res.httpCode == 401) {
+                            WidgetPrefs.recordSyncStatus(context, WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED, 0L);
+                        }
                         allOk = false;
                     }
                 }
@@ -377,10 +425,17 @@ public final class WidgetCloudSyncHelper {
     public static boolean pullSnapshotFromFirestore(Context context) {
         if (context == null) return false;
         synchronized (SYNC_LOCK) {
-        JSONObject auth = ensureValidAuth(context);
+        AuthCheckResult authRes = ensureValidAuthDetailed(context);
+        JSONObject auth = authRes.auth;
         if (auth == null) {
             if (WidgetPrefs.getCloudAuthJson(context) != null) {
-                WidgetPrefs.recordSyncStatus(context, WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED, 0L);
+                WidgetPrefs.recordSyncStatus(
+                    context,
+                    authRes.authRejected
+                        ? WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED
+                        : WidgetPrefs.SYNC_STATUS_OFFLINE,
+                    0L
+                );
             }
             return false;
         }
@@ -390,30 +445,35 @@ public final class WidgetCloudSyncHelper {
             String projectId = auth.optString("projectId", "").trim();
             String databaseId = auth.optString("databaseId", "(default)").trim();
             String idToken = auth.optString("idToken", "").trim();
+            boolean refreshAuthRejected = false;
 
             // 1. Fetch workspace categories (optional, graceful fallback to local snapshot)
             HttpResult wsRes = fetchWorkspaceDoc(projectId, databaseId, uid, idToken);
             if (wsRes.code == 401) {
-                String nextToken = refreshAndUpdateAuth(context, auth);
-                if (nextToken != null) {
-                    idToken = nextToken;
+                TokenExchangeResult refreshRes = refreshAndUpdateAuthDetailed(context, auth);
+                if (refreshRes.payload != null) {
+                    idToken = refreshRes.payload.optString("id_token", idToken);
                     wsRes = fetchWorkspaceDoc(projectId, databaseId, uid, idToken);
+                } else if (refreshRes.authRejected) {
+                    refreshAuthRejected = true;
                 }
             }
 
             // 2. Run query on users/{uid}/tasks where ownerId == uid
             HttpResult tasksRes = queryActiveUserTasks(projectId, databaseId, uid, idToken);
             if (tasksRes.code == 401) {
-                String nextToken = refreshAndUpdateAuth(context, auth);
-                if (nextToken != null) {
-                    idToken = nextToken;
+                TokenExchangeResult refreshRes = refreshAndUpdateAuthDetailed(context, auth);
+                if (refreshRes.payload != null) {
+                    idToken = refreshRes.payload.optString("id_token", idToken);
                     tasksRes = queryActiveUserTasks(projectId, databaseId, uid, idToken);
+                } else if (refreshRes.authRejected) {
+                    refreshAuthRejected = true;
                 }
             }
             if (tasksRes.code < 200 || tasksRes.code >= 300 || tasksRes.body == null) {
                 WidgetPrefs.recordSyncStatus(
                     context,
-                    tasksRes.code == 401
+                    (tasksRes.code == 401 || refreshAuthRejected)
                         ? WidgetPrefs.SYNC_STATUS_AUTH_EXPIRED
                         : WidgetPrefs.SYNC_STATUS_OFFLINE,
                     0L
@@ -425,6 +485,7 @@ public final class WidgetCloudSyncHelper {
             List<String> categories = new ArrayList<>();
             Map<String, String> categoryColors = new LinkedHashMap<>();
             Map<String, List<String>> categorySubcategories = new LinkedHashMap<>();
+            Map<String, List<String>> categoryTags = new LinkedHashMap<>();
             List<String> knownTags = new ArrayList<>();
             List<String> defaultNotifyOffsets = new ArrayList<>();
             String defTimeMode = "fixed";
@@ -433,7 +494,7 @@ public final class WidgetCloudSyncHelper {
 
             WidgetSnapshotData prev = WidgetPrefs.loadSnapshot(context);
             if (wsRes.code >= 200 && wsRes.code < 300 && wsRes.body != null) {
-                parseWorkspaceCategories(wsRes.body, categories, categoryColors, categorySubcategories);
+                parseWorkspaceCategories(wsRes.body, categories, categoryColors, categorySubcategories, categoryTags);
                 String[] timeSettings = parseWorkspaceQuickAddMeta(wsRes.body, knownTags, defaultNotifyOffsets);
                 defTimeMode = timeSettings[0];
                 defTimeFixed = timeSettings[1];
@@ -454,6 +515,7 @@ public final class WidgetCloudSyncHelper {
                     categories.addAll(prev.categories);
                     categoryColors.putAll(prev.categoryColors);
                     categorySubcategories.putAll(prev.categorySubcategories);
+                    categoryTags.putAll(prev.categoryTags);
                 } else {
                     categories.addAll(Arrays.asList("Umum", "Pekerjaan", "Pribadi", "Belanja", "Kesehatan", "Keuangan"));
                 }
@@ -587,6 +649,11 @@ public final class WidgetCloudSyncHelper {
                 catSubsJson.put(e.getKey(), new JSONArray(e.getValue()));
             }
 
+            JSONObject catTagsJson = new JSONObject();
+            for (Map.Entry<String, List<String>> e : categoryTags.entrySet()) {
+                catTagsJson.put(e.getKey(), new JSONArray(e.getValue()));
+            }
+
             JSONObject snap = new JSONObject();
             snap.put("version", 1);
             snap.put("generatedAt", WidgetPrefs.formatUtcIso(new Date()));
@@ -600,6 +667,9 @@ public final class WidgetCloudSyncHelper {
             snap.put("categories", new JSONArray(categories));
             snap.put("categoryColors", catColorsJson);
             snap.put("categorySubcategories", catSubsJson);
+            if (!categoryTags.isEmpty()) {
+                snap.put("categoryTags", catTagsJson);
+            }
             if (!knownTags.isEmpty()) {
                 snap.put("knownTags", new JSONArray(knownTags));
             }
@@ -758,7 +828,8 @@ public final class WidgetCloudSyncHelper {
         String docJson,
         List<String> outNames,
         Map<String, String> outColors,
-        Map<String, List<String>> outSubs
+        Map<String, List<String>> outSubs,
+        Map<String, List<String>> outTags
     ) {
         try {
             JSONObject doc = new JSONObject(docJson);
@@ -801,6 +872,27 @@ public final class WidgetCloudSyncHelper {
                         }
                         if (!subs.isEmpty()) {
                             outSubs.put(name, subs);
+                        }
+                    }
+                }
+
+                JSONObject catTagsWrap = cFields.optJSONObject("tags");
+                if (outTags != null && catTagsWrap != null) {
+                    JSONObject tagArrVal = catTagsWrap.optJSONObject("arrayValue");
+                    JSONArray tagVals = tagArrVal != null ? tagArrVal.optJSONArray("values") : null;
+                    if (tagVals != null) {
+                        List<String> cTags = new ArrayList<>();
+                        for (int j = 0; j < tagVals.length() && cTags.size() < QuickTaskParser.MAX_TAGS; j++) {
+                            JSONObject tv = tagVals.optJSONObject(j);
+                            if (tv != null) {
+                                String tg = QuickTaskParser.normalizeTag(tv.optString("stringValue", ""));
+                                if (!tg.isEmpty() && !cTags.contains(tg)) {
+                                    cTags.add(tg);
+                                }
+                            }
+                        }
+                        if (!cTags.isEmpty()) {
+                            outTags.put(name, cTags);
                         }
                     }
                 }
@@ -952,7 +1044,7 @@ public final class WidgetCloudSyncHelper {
         return "#64748B";
     }
 
-    private static JSONObject exchangeRefreshToken(String apiKey, String refreshToken) {
+    private static TokenExchangeResult exchangeRefreshToken(String apiKey, String refreshToken) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL("https://securetoken.googleapis.com/v1/token?key=" + URLEncoder.encode(apiKey, "UTF-8"));
@@ -970,13 +1062,15 @@ public final class WidgetCloudSyncHelper {
             int code = conn.getResponseCode();
             String response = readBody(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
             if (code >= 200 && code < 300 && response != null) {
-                return new JSONObject(response);
+                return new TokenExchangeResult(new JSONObject(response), false);
             }
+            boolean rejected = (code == 400 || code == 401 || code == 403);
+            return new TokenExchangeResult(null, rejected);
         } catch (Exception ignored) {
+            return new TokenExchangeResult(null, false);
         } finally {
             if (conn != null) conn.disconnect();
         }
-        return null;
     }
 
     private static int commitTaskToFirestore(
@@ -1069,10 +1163,14 @@ public final class WidgetCloudSyncHelper {
 
             JSONArray tagsSrc = task.optJSONArray("tags");
             JSONArray tagVals = new JSONArray();
+            List<String> seenTags = new ArrayList<>();
             if (tagsSrc != null) {
-                for (int i = 0; i < Math.min(20, tagsSrc.length()); i++) {
-                    String tg = tagsSrc.optString(i, "").trim();
-                    if (!tg.isEmpty()) tagVals.put(strVal(tg));
+                for (int i = 0; i < tagsSrc.length() && seenTags.size() < QuickTaskParser.MAX_TAGS; i++) {
+                    String tg = QuickTaskParser.normalizeTag(tagsSrc.optString(i, ""));
+                    if (!tg.isEmpty() && !seenTags.contains(tg)) {
+                        seenTags.add(tg);
+                        tagVals.put(strVal(tg));
+                    }
                 }
             }
             fields.put("tags", arrayVal(tagVals));
@@ -1228,36 +1326,58 @@ public final class WidgetCloudSyncHelper {
         }
     }
 
+    private static void addMonthsClamped(Calendar cal, int origDay, int monthsToAdd) {
+        cal.set(Calendar.DAY_OF_MONTH, 1);
+        cal.add(Calendar.MONTH, monthsToAdd);
+        int maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH);
+        cal.set(Calendar.DAY_OF_MONTH, Math.min(origDay, maxDay));
+    }
+
     private static String computeNextCycleDate(
         String baseDateStr,
         String recurrence,
         int customValue,
         String customUnit
     ) {
-        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
         Calendar cal = Calendar.getInstance();
+        cal.setLenient(false);
         if (isValidDateStr(baseDateStr)) {
             try {
-                Date parsed = fmt.parse(baseDateStr);
-                if (parsed != null) cal.setTime(parsed);
-            } catch (Exception ignored) {}
+                String[] parts = baseDateStr.split("-");
+                int y = Integer.parseInt(parts[0]);
+                int m = Integer.parseInt(parts[1]);
+                int d = Integer.parseInt(parts[2]);
+                cal.set(y, m - 1, d, 0, 0, 0);
+                cal.set(Calendar.MILLISECOND, 0);
+                // Force strict validation
+                cal.getTime();
+            } catch (Exception ignored) {
+                cal = Calendar.getInstance();
+            }
         }
-        int step = Math.max(1, customValue);
+        int origDay = cal.get(Calendar.DAY_OF_MONTH);
+        int step = Math.max(1, Math.min(3650, customValue));
         if ("daily".equals(recurrence)) {
             cal.add(Calendar.DAY_OF_MONTH, 1);
         } else if ("weekly".equals(recurrence)) {
             cal.add(Calendar.DAY_OF_MONTH, 7);
         } else if ("monthly".equals(recurrence)) {
-            cal.add(Calendar.MONTH, 1);
+            addMonthsClamped(cal, origDay, 1);
         } else if ("yearly".equals(recurrence)) {
-            cal.add(Calendar.YEAR, 1);
+            addMonthsClamped(cal, origDay, 12);
         } else if ("custom".equals(recurrence)) {
             if ("weeks".equals(customUnit)) cal.add(Calendar.DAY_OF_MONTH, step * 7);
-            else if ("months".equals(customUnit)) cal.add(Calendar.MONTH, step);
-            else if ("years".equals(customUnit)) cal.add(Calendar.YEAR, step);
+            else if ("months".equals(customUnit)) addMonthsClamped(cal, origDay, step);
+            else if ("years".equals(customUnit)) addMonthsClamped(cal, origDay, step * 12);
             else cal.add(Calendar.DAY_OF_MONTH, step);
         }
-        return fmt.format(cal.getTime());
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        );
     }
 
     private static CompletionSyncResult commitTaskCompletionToFirestore(

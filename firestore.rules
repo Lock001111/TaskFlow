@@ -29,7 +29,7 @@ service cloud.firestore {
       return isValidId(data.ownerId) &&
         data.ownerId == userId &&
         data.ownerId == request.auth.uid &&
-        (!('theme' in data) || (data.theme is string && data.theme in ['light', 'dark', 'system', 'auto'])) &&
+        (!('theme' in data) || (data.theme is string && data.theme in ['light', 'dark'])) &&
         (!('soundEnabled' in data) || data.soundEnabled is bool) &&
         (!('pushEnabled' in data) || data.pushEnabled is bool) &&
         (!('deadlineSnoozeMinutes' in data) || ((data.deadlineSnoozeMinutes is int || data.deadlineSnoozeMinutes is number) && data.deadlineSnoozeMinutes >= 1 && data.deadlineSnoozeMinutes <= 10080)) &&
@@ -78,7 +78,7 @@ service cloud.firestore {
         (!('syncedNotifications' in data) || (data.syncedNotifications is list && data.syncedNotifications.size() <= 100)) &&
         (!('syncedSentNotifKeys' in data) || (data.syncedSentNotifKeys is list && data.syncedSentNotifKeys.size() <= 200)) &&
         (!('activeSnoozes' in data) || (data.activeSnoozes is list && data.activeSnoozes.size() <= 100)) &&
-        (!('pinnedHeaders' in data) || data.pinnedHeaders is map || data.pinnedHeaders is bool) &&
+        (!('pinnedHeaders' in data) || data.pinnedHeaders is map) &&
         (!('sentNotifications' in data) || data.sentNotifications is map);
     }
 

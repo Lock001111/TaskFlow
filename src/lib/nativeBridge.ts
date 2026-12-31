@@ -55,6 +55,7 @@ export interface WidgetFocusSnapshot {
   categories?: string[];
   categoryColors?: Record<string, string>;
   categorySubcategories?: Record<string, string[]>;
+  categoryTags?: Record<string, string[]>;
   knownTags?: string[];
   defaultNotifyOffsets?: string[];
   quickAddDefaultTimeMode?: QuickAddDefaultTimeMode;
@@ -175,12 +176,22 @@ export function buildWidgetFocusSnapshot(
   const catList = Array.isArray(categories) ? categories : [];
   const categoryColors: Record<string, string> = {};
   const categorySubcategories: Record<string, string[]> = {};
+  const categoryTags: Record<string, string[]> = {};
   for (const cat of catList) {
     if (cat?.name && cat?.color) {
       categoryColors[cat.name] = cat.color;
     }
     if (cat?.name && Array.isArray(cat.subcategories) && cat.subcategories.length > 0) {
       categorySubcategories[cat.name] = cat.subcategories.filter((s) => Boolean(s && s.trim()));
+    }
+    if (cat?.name && Array.isArray(cat.tags) && cat.tags.length > 0) {
+      const cleanTags = cat.tags
+        .map((tg) => String(tg || '').replace(/^#+/, '').trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 20);
+      if (cleanTags.length > 0) {
+        categoryTags[cat.name] = Array.from(new Set(cleanTags));
+      }
     }
   }
 
@@ -251,6 +262,7 @@ export function buildWidgetFocusSnapshot(
           categories: catList.map((c) => c.name),
           categoryColors,
           categorySubcategories,
+          ...(Object.keys(categoryTags).length > 0 ? { categoryTags } : {}),
         }
       : {}),
     ...(Array.isArray(knownTags) && knownTags.length > 0
