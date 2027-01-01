@@ -347,6 +347,10 @@ describe('changelog, Windows updater, tray menu & sidebar cleanup', () => {
     assert.match(rustSrc, /async fn show_update_popup_window/);
     assert.match(rustSrc, /async fn check_github_release/);
     assert.match(rustSrc, /fn toggle_main_window_visibility/);
+    assert.match(rustSrc, /fn reveal_popup_window/);
+    assert.match(rustSrc, /__TASKFLOW_WINDOW__/);
+    assert.match(rustSrc, /spawn_blocking\(move \|\| \{\s*open_or_focus_update_popup/);
+    assert.doesNotMatch(rustSrc, /\.skip_taskbar\(true\)/);
     assert.match(rustSrc, /TrayIconEvent::DoubleClick/);
     assert.match(rustSrc, /window\.is_minimized\(\)/);
 
@@ -369,6 +373,7 @@ describe('changelog, Windows updater, tray menu & sidebar cleanup', () => {
 
     const mainSrc = readFileSync('src/main.tsx', 'utf8');
     assert.match(mainSrc, /DesktopUpdatePopup/);
+    assert.match(mainSrc, /__TASKFLOW_WINDOW__/);
 
     const appSrc = readFileSync('src/App.tsx', 'utf8');
     assert.doesNotMatch(appSrc, /<span>Log Perubahan<\/span>/);

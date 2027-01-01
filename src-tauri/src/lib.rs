@@ -61,6 +61,8 @@ struct DesktopState {
     update_popup_payload: Mutex<Option<String>>,
     last_maximized: AtomicBool,
     pending_maximize: AtomicBool,
+    quick_add_creating: AtomicBool,
+    update_popup_creating: AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -414,32 +416,73 @@ fn toggle_main_window_visibility(app: &AppHandle) {
     show_main_window(app);
 }
 
-fn show_quick_add_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("quick-add") {
-        let _ = window.center();
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        let _ = window.emit("taskflow://quick-add-reset", ());
-        return;
-    }
+struct CreatingPopupGuard<'a>(&'a AtomicBool);
 
+impl Drop for CreatingPopupGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn notify_popup_error(app: &AppHandle, title: &str, message: &str) {
+    let _ = app
+        .notification()
+        .builder()
+        .title(title)
+        .body(message)
+        .show();
+}
+
+fn reveal_popup_window(app: &AppHandle, label: &'static str, window: &tauri::WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.center();
+    let _ = window.set_always_on_top(true);
+    let _ = window.show();
+    let _ = window.set_focus();
+
+    // Windows tray context menu teardown (TrackPopupMenu) can briefly reclaim foreground focus
+    // right after a menu click; nudge focus again only if the popup is still open.
     let app_handle = app.clone();
-    tauri::async_runtime::spawn(async move {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(140));
+        if let Some(win) = app_handle.get_webview_window(label) {
+            if win.is_visible().unwrap_or(false) {
+                let _ = win.set_always_on_top(true);
+                let _ = win.set_focus();
+            }
+        }
+    });
+}
+
+fn show_quick_add_window(app: &AppHandle) {
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        // Give Windows TrackPopupMenu a brief moment to finish closing so it does not
+        // immediately reclaim foreground focus or bury the popup window.
+        std::thread::sleep(Duration::from_millis(60));
+
         if let Some(window) = app_handle.get_webview_window("quick-add") {
-            let _ = window.center();
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
+            reveal_popup_window(&app_handle, "quick-add", &window);
             let _ = window.emit("taskflow://quick-add-reset", ());
             return;
         }
+
+        let state = app_handle.state::<DesktopState>();
+        if state
+            .quick_add_creating
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let _guard = CreatingPopupGuard(&state.quick_add_creating);
 
         let mut builder = WebviewWindowBuilder::new(
             &app_handle,
             "quick-add",
             WebviewUrl::App("index.html?window=quick-add".into()),
         )
+        .initialization_script("window.__TASKFLOW_WINDOW__ = 'quick-add';")
         .title("Catat Tugas Baru — TaskFlow Pro")
         .inner_size(520.0, 540.0)
         .resizable(false)
@@ -447,27 +490,37 @@ fn show_quick_add_window(app: &AppHandle) {
         .minimizable(false)
         .always_on_top(true)
         .center()
-        .skip_taskbar(true)
-        .visible(true);
+        .focused(true)
+        .visible(false);
 
         if let Some(icon) = app_handle.default_window_icon().cloned() {
             builder = match builder.icon(icon) {
                 Ok(with_icon) => with_icon,
-                Err(_) => return,
+                Err(err) => {
+                    notify_popup_error(
+                        &app_handle,
+                        "Gagal Membuka Tambah Tugas",
+                        &format!("Ikon jendela tidak dapat dimuat: {err}"),
+                    );
+                    return;
+                }
             };
         }
 
         match builder.build() {
             Ok(window) => {
-                let _ = window.set_focus();
+                reveal_popup_window(&app_handle, "quick-add", &window);
             }
-            Err(_) => {
+            Err(err) => {
                 if let Some(window) = app_handle.get_webview_window("quick-add") {
-                    let _ = window.center();
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
+                    reveal_popup_window(&app_handle, "quick-add", &window);
                     let _ = window.emit("taskflow://quick-add-reset", ());
+                } else {
+                    notify_popup_error(
+                        &app_handle,
+                        "Gagal Membuka Tambah Tugas",
+                        &format!("Jendela Catat Cepat tidak dapat dibuat: {err}"),
+                    );
                 }
             }
         }
@@ -482,10 +535,7 @@ fn open_or_focus_update_popup(app: &AppHandle, payload_json: Option<String>) {
     }
 
     if let Some(window) = app.get_webview_window("update-popup") {
-        let _ = window.center();
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+        reveal_popup_window(app, "update-popup", &window);
         if let Some(payload) = payload_json {
             let _ = window.emit("taskflow://update-popup-data", payload);
         } else {
@@ -494,11 +544,22 @@ fn open_or_focus_update_popup(app: &AppHandle, payload_json: Option<String>) {
         return;
     }
 
+    let state = app.state::<DesktopState>();
+    if state
+        .update_popup_creating
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let _guard = CreatingPopupGuard(&state.update_popup_creating);
+
     let mut builder = WebviewWindowBuilder::new(
         app,
         "update-popup",
         WebviewUrl::App("index.html?window=update-popup".into()),
     )
+    .initialization_script("window.__TASKFLOW_WINDOW__ = 'update-popup';")
     .title("Pembaruan Aplikasi — TaskFlow Pro")
     .inner_size(540.0, 560.0)
     .resizable(false)
@@ -506,29 +567,39 @@ fn open_or_focus_update_popup(app: &AppHandle, payload_json: Option<String>) {
     .minimizable(false)
     .always_on_top(true)
     .center()
-    .skip_taskbar(true)
-    .visible(true);
+    .focused(true)
+    .visible(false);
 
     if let Some(icon) = app.default_window_icon().cloned() {
         builder = match builder.icon(icon) {
             Ok(with_icon) => with_icon,
-            Err(_) => return,
+            Err(err) => {
+                notify_popup_error(
+                    app,
+                    "Gagal Membuka Cek Update",
+                    &format!("Ikon jendela tidak dapat dimuat: {err}"),
+                );
+                return;
+            }
         };
     }
 
     match builder.build() {
         Ok(window) => {
-            let _ = window.set_focus();
+            reveal_popup_window(app, "update-popup", &window);
         }
-        Err(_) => {
+        Err(err) => {
             if let Some(window) = app.get_webview_window("update-popup") {
-                let _ = window.center();
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+                reveal_popup_window(app, "update-popup", &window);
                 if let Some(payload) = payload_json {
                     let _ = window.emit("taskflow://update-popup-data", payload);
                 }
+            } else {
+                notify_popup_error(
+                    app,
+                    "Gagal Membuka Cek Update",
+                    &format!("Jendela Pembaruan tidak dapat dibuat: {err}"),
+                );
             }
         }
     }
@@ -595,7 +666,11 @@ fn submit_quick_add_task(app: AppHandle, payload_json: String) -> Result<(), Str
 
 #[tauri::command]
 async fn show_update_popup_window(app: AppHandle, payload_json: Option<String>) {
-    open_or_focus_update_popup(&app, payload_json);
+    let app_handle = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        open_or_focus_update_popup(&app_handle, payload_json);
+    })
+    .await;
 }
 
 #[tauri::command]
@@ -1312,6 +1387,8 @@ pub fn run() {
             update_popup_payload: Mutex::new(None),
             last_maximized: AtomicBool::new(false),
             pending_maximize: AtomicBool::new(false),
+            quick_add_creating: AtomicBool::new(false),
+            update_popup_creating: AtomicBool::new(false),
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             toggle_main_window_visibility(app);

@@ -15,10 +15,15 @@ import { DesktopQuickAddPopup } from './components/DesktopQuickAddPopup';
 import { DesktopUpdatePopup } from './components/DesktopUpdatePopup';
 import { isTauriDesktopRuntime } from './lib/desktopBridge';
 
-const windowParam =
-  typeof window !== 'undefined' && isTauriDesktopRuntime()
-    ? new URLSearchParams(window.location.search).get('window')
+const injectedWindowParam =
+  typeof window !== 'undefined'
+    ? (window as Window & { __TASKFLOW_WINDOW__?: string }).__TASKFLOW_WINDOW__ ?? null
     : null;
+const windowParam =
+  injectedWindowParam ||
+  (typeof window !== 'undefined' && isTauriDesktopRuntime()
+    ? new URLSearchParams(window.location.search).get('window')
+    : null);
 const isQuickAddPopupWindow = windowParam === 'quick-add';
 const isUpdatePopupWindow = windowParam === 'update-popup';
 const isStandalonePopupWindow = isQuickAddPopupWindow || isUpdatePopupWindow;
